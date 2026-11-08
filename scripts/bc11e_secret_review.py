@@ -199,6 +199,85 @@ EXPECTED_BASELINE = {
     "ALL_REAL_IMPORT_ALLOWED_FALSE": True,
 }
 
+# ---------------------------------------------------------------------------
+# Stage B constants (approved, read-only real source content scan)
+# ---------------------------------------------------------------------------
+
+MODE_STAGE_B = "APPROVED_READ_ONLY_SOURCE_CONTENT_SCAN"
+
+TASK_ID_STAGE_B = "TRADINGAI-WORK-BC-11E7A-STAGE-B-REAL-SECRET-SCAN-1"
+VERDICT_STAGE_B_COMPLETE = "BC11E7A_STAGE_B_REAL_SCAN_COMPLETE"
+VERDICT_STAGE_B_PARTIAL = "BC11E7A_STAGE_B_PARTIAL_REVIEW_REQUIRED"
+
+SCAN_RESULTS_SCHEMA_VERSION = "tradingai-bc11e7a-real-scan-results/v1"
+FINDINGS_SUMMARY_SCHEMA_VERSION = "tradingai-bc11e7a-secret-findings-summary/v1"
+PROVENANCE_EVIDENCE_SCHEMA_VERSION = (
+    "tradingai-bc11e7a-provenance-evidence-review/v1"
+)
+IMPORT_ELIGIBILITY_SCHEMA_VERSION = (
+    "tradingai-bc11e7a-import-eligibility-review/v1"
+)
+
+DEFAULT_SECRET_SCAN_PLAN_PATH = DEFAULT_OUTPUT_DIR / SCAN_PLAN_JSON_NAME
+DEFAULT_DETECTION_POLICY_PATH = DEFAULT_OUTPUT_DIR / DETECTION_POLICY_JSON_NAME
+DEFAULT_PROVENANCE_PLAN_PATH = DEFAULT_OUTPUT_DIR / PROVENANCE_PLAN_JSON_NAME
+DEFAULT_REDACTION_POLICY_PATH = DEFAULT_OUTPUT_DIR / REDACTION_POLICY_JSON_NAME
+DEFAULT_STAGE_A_FINAL_PATH = DEFAULT_OUTPUT_DIR / FINAL_MD_NAME
+
+REAL_SCAN_RESULTS_JSON_NAME = "BC11E7A_REAL_SCAN_RESULTS.json"
+SECRET_FINDINGS_SUMMARY_JSON_NAME = "BC11E7A_SECRET_FINDINGS_SUMMARY.json"
+PROVENANCE_EVIDENCE_JSON_NAME = "BC11E7A_PROVENANCE_EVIDENCE_REVIEW.json"
+IMPORT_ELIGIBILITY_JSON_NAME = "BC11E7A_IMPORT_ELIGIBILITY_REVIEW.json"
+STAGE_B_FINAL_MD_NAME = "BC11E7A_STAGE_B_FINAL.md"
+
+EXPECTED_TARGET_COUNT = 491
+EXPECTED_SOURCE_REFERENCE_COUNT = 6646
+
+SCAN_COMPLETED_NO_FINDINGS = "SCAN_COMPLETED_NO_FINDINGS"
+SCAN_COMPLETED_FINDINGS = "SCAN_COMPLETED_FINDINGS"
+SCAN_FAILED = "SCAN_FAILED"
+SOURCE_CHANGED = "SOURCE_CHANGED"
+SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
+SOURCE_REJECTED = "SOURCE_REJECTED"
+
+SCAN_COMPLETED_STATUSES: tuple[str, ...] = (
+    SCAN_COMPLETED_NO_FINDINGS,
+    SCAN_COMPLETED_FINDINGS,
+)
+SCAN_RESULT_STATUSES: tuple[str, ...] = (
+    *SCAN_COMPLETED_STATUSES,
+    SCAN_FAILED,
+    SOURCE_CHANGED,
+    SOURCE_UNAVAILABLE,
+    SOURCE_REJECTED,
+)
+
+ELIGIBLE_CANDIDATE = "ELIGIBLE_CANDIDATE"
+REDACTION_REQUIRED = "REDACTION_REQUIRED"
+MANUAL_REVIEW_REQUIRED = "MANUAL_REVIEW_REQUIRED"
+
+PROVENANCE_CURSOR_CANDIDATE = "CURSOR_CANDIDATE"
+PROVENANCE_OPENCODE_CANDIDATE = "OPENCODE_CANDIDATE"
+PROVENANCE_OTHER_AGENT_CANDIDATE = "OTHER_AGENT_CANDIDATE"
+PROVENANCE_CHATGPT_CANDIDATE = "CHATGPT_CANDIDATE"
+PROVENANCE_UNKNOWN_CLASS = "UNKNOWN"
+PROVENANCE_CONFIRMED = "CONFIRMED"
+PROVENANCE_CLASS_ORDER: tuple[str, ...] = (
+    PROVENANCE_CURSOR_CANDIDATE,
+    PROVENANCE_OPENCODE_CANDIDATE,
+    PROVENANCE_CHATGPT_CANDIDATE,
+    PROVENANCE_OTHER_AGENT_CANDIDATE,
+)
+
+REQUIRED_STAGE_B_CANDIDATE_FIELDS = (
+    "content_hash",
+    "representative_source_id",
+    "absolute_path",
+    "source_root",
+    "size_bytes",
+    "mtime",
+)
+
 REQUIRED_CONTENT_RECORD_FIELDS = (
     "content_hash",
     "representative_source_id",
@@ -1915,6 +1994,927 @@ def write_stage_a_outputs(
     return {key: str(path) for key, path in paths.items()}
 
 
+# ---------------------------------------------------------------------------
+# F. Stage B approved, read-only real source content scan
+# ---------------------------------------------------------------------------
+
+
+def _empty_severity_counts() -> dict[str, int]:
+    return {severity: 0 for severity in SEVERITY_ORDER}
+
+
+def _stage_b_rejection_status(code: str) -> str:
+    if code in {
+        REJECT_METADATA_CHANGED,
+        REJECT_DEVICE_OR_INODE_CHANGED,
+        REJECT_CHANGED_DURING_READ,
+    }:
+        return SOURCE_CHANGED
+    if code == REJECT_FILE_NOT_FOUND:
+        return SOURCE_UNAVAILABLE
+    if code in {REJECT_OPEN_FAILED, REJECT_STAT_FAILED}:
+        return SCAN_FAILED
+    return SOURCE_REJECTED
+
+
+# Only explicit self-identification lines confirm a producing tool. A bare
+# mention of a tool name, the filename, or the save location never confirms.
+_PROVENANCE_STRONG_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    PROVENANCE_CURSOR_CANDIDATE: (
+        re.compile(
+            r"(?im)^\s*(?:generated|produced|created|authored|written|prepared)"
+            r"\s+by\s*[:=\-]?\s*cursor\b"
+        ),
+        re.compile(
+            r"(?im)^\s*(?:agent|tool|assistant|author|model|provider)"
+            r"\s*[:=]\s*cursor\b"
+        ),
+    ),
+    PROVENANCE_OPENCODE_CANDIDATE: (
+        re.compile(
+            r"(?im)^\s*(?:generated|produced|created|authored|written|prepared)"
+            r"\s+by\s*[:=\-]?\s*opencode\b"
+        ),
+        re.compile(
+            r"(?im)^\s*(?:agent|tool|assistant|author|model|provider)"
+            r"\s*[:=]\s*opencode\b"
+        ),
+    ),
+    PROVENANCE_CHATGPT_CANDIDATE: (
+        re.compile(
+            r"(?im)^\s*(?:generated|produced|created|authored|written|prepared)"
+            r"\s+by\s*[:=\-]?\s*(?:chatgpt|openai)\b"
+        ),
+        re.compile(
+            r"(?im)^\s*(?:agent|tool|assistant|author|model|provider)"
+            r"\s*[:=]\s*(?:chatgpt|openai)\b"
+        ),
+    ),
+    PROVENANCE_OTHER_AGENT_CANDIDATE: (
+        re.compile(
+            r"(?im)^\s*(?:generated|produced|created|authored|written|prepared)"
+            r"\s+by\s*[:=\-]?\s*(?:claude|anthropic|aider|codex|gemini|copilot|"
+            r"devin|windsurf|cline|continue)\b"
+        ),
+        re.compile(
+            r"(?im)^\s*(?:agent|tool|assistant|author|model|provider)"
+            r"\s*[:=]\s*(?:claude|anthropic|aider|codex|gemini|copilot|"
+            r"devin|windsurf|cline|continue)\b"
+        ),
+    ),
+}
+
+_PROVENANCE_WEAK_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    PROVENANCE_CURSOR_CANDIDATE: (
+        re.compile(r"(?im)^.*\bcursor\b.*\b(?:agent|tool|session|model|author)\b.*$"),
+    ),
+    PROVENANCE_OPENCODE_CANDIDATE: (
+        re.compile(r"(?im)^.*\bopencode\b.*\b(?:agent|tool|session|model|author)\b.*$"),
+    ),
+    PROVENANCE_CHATGPT_CANDIDATE: (
+        re.compile(r"(?im)^.*\bchatgpt\b.*\b(?:agent|tool|session|model|author)\b.*$"),
+    ),
+    PROVENANCE_OTHER_AGENT_CANDIDATE: (
+        re.compile(
+            r"(?im)^.*\b(?:claude|anthropic|aider|codex|gemini|copilot)\b"
+            r".*\b(?:agent|tool|session|model|author)\b.*$"
+        ),
+    ),
+}
+
+
+def _evidence_counts(
+    text: str, patterns: dict[str, tuple[re.Pattern[str], ...]]
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for classification in PROVENANCE_CLASS_ORDER:
+        total = 0
+        for pattern in patterns.get(classification, ()):  # pragma: no branch
+            total += sum(1 for _ in pattern.finditer(text))
+        counts[classification] = total
+    return counts
+
+
+def _unknown_provenance(
+    content_hash: str,
+    representative_source_id: str,
+    *,
+    body_read: bool,
+) -> dict:
+    return {
+        "content_hash": content_hash,
+        "representative_source_id": representative_source_id,
+        "classification": PROVENANCE_UNKNOWN_CLASS,
+        "classifications": [PROVENANCE_UNKNOWN_CLASS],
+        "provenance_status": PROVENANCE_UNKNOWN_CLASS,
+        "confirmed": False,
+        "confirmed_cursor": False,
+        "confirmed_opencode": False,
+        "confirmed_chatgpt": False,
+        "confirmed_other_agent": False,
+        "strong_signal_counts": {
+            classification: 0 for classification in PROVENANCE_CLASS_ORDER
+        },
+        "weak_signal_counts": {
+            classification: 0 for classification in PROVENANCE_CLASS_ORDER
+        },
+        "body_read": body_read,
+        "review_required": True,
+        "review_status": REVIEW_NOT_STARTED,
+        "evidence_policy": {
+            "filename_alone_is_sufficient": False,
+            "save_location_alone_is_sufficient": False,
+            "bare_tool_mention_is_sufficient": False,
+            "requires_explicit_self_identification": True,
+            "requires_operator_confirmation": True,
+        },
+        "historical_record": True,
+        "historical_runtime_authority": False,
+        "source_truth_class": SOURCE_TRUTH_CLASS,
+        "authority_scope": AUTHORITY_SCOPE,
+    }
+
+
+def classify_provenance_evidence(
+    text: str, *, content_hash: str, representative_source_id: str
+) -> dict:
+    """Return safe provenance evidence. Never stores body text or secrets."""
+
+    evidence = _unknown_provenance(
+        content_hash, representative_source_id, body_read=True
+    )
+    strong = _evidence_counts(text, _PROVENANCE_STRONG_PATTERNS)
+    weak = _evidence_counts(text, _PROVENANCE_WEAK_PATTERNS)
+    evidence["strong_signal_counts"] = strong
+    evidence["weak_signal_counts"] = weak
+
+    strong_classes = [
+        classification
+        for classification in PROVENANCE_CLASS_ORDER
+        if strong.get(classification, 0) > 0
+    ]
+    weak_classes = [
+        classification
+        for classification in PROVENANCE_CLASS_ORDER
+        if weak.get(classification, 0) > 0
+    ]
+
+    if len(strong_classes) == 1:
+        classification = strong_classes[0]
+        evidence["classification"] = classification
+        evidence["classifications"] = [classification]
+        evidence["provenance_status"] = PROVENANCE_CONFIRMED
+        evidence["confirmed"] = True
+        evidence["confirmed_cursor"] = (
+            classification == PROVENANCE_CURSOR_CANDIDATE
+        )
+        evidence["confirmed_opencode"] = (
+            classification == PROVENANCE_OPENCODE_CANDIDATE
+        )
+        evidence["confirmed_chatgpt"] = (
+            classification == PROVENANCE_CHATGPT_CANDIDATE
+        )
+        evidence["confirmed_other_agent"] = (
+            classification == PROVENANCE_OTHER_AGENT_CANDIDATE
+        )
+    elif len(weak_classes) == 1:
+        evidence["classification"] = weak_classes[0]
+        evidence["classifications"] = [weak_classes[0]]
+    return evidence
+
+
+def scan_target(
+    candidate: dict,
+    *,
+    approved_roots: tuple[str | Path, ...] = (),
+    max_bytes: int = MAX_SCAN_BYTES,
+) -> dict:
+    """Read one representative source file read-only and detect secrets."""
+
+    content_hash = str(candidate["content_hash"])
+    representative = str(candidate["representative_source_id"])
+    result: dict = {
+        "content_hash": content_hash,
+        "representative_source_id": representative,
+        "absolute_path": str(candidate["absolute_path"]),
+        "source_root": str(candidate["source_root"]),
+        "size_bytes": candidate.get("size_bytes"),
+        "mtime": candidate.get("mtime"),
+        "scan_status": None,
+        "finding_count": 0,
+        "severity_counts": _empty_severity_counts(),
+        "confidence_counts": {},
+        "highest_severity": None,
+        "findings": [],
+        "review_required": True,
+        "approved": False,
+        "import_ready": False,
+        "real_import_allowed": False,
+        "source_metadata_match": False,
+        "content_hash_verified": False,
+        "rejection_reason": None,
+        "failure_reason": None,
+        "provenance_evidence": _unknown_provenance(
+            content_hash, representative, body_read=False
+        ),
+        "import_eligibility": None,
+        "eligibility_reasons": [],
+    }
+
+    expected_size = (
+        int(candidate["size_bytes"])
+        if candidate.get("size_bytes") is not None
+        else None
+    )
+    expected_mtime = str(candidate["mtime"]) if candidate.get("mtime") else None
+
+    hasher = hashlib.sha256()
+    buffer = bytearray()
+    try:
+        for chunk in iter_verified_chunks(
+            candidate["absolute_path"],
+            candidate["source_root"],
+            approved_roots=approved_roots,
+            max_bytes=max_bytes,
+            expected_size=expected_size,
+            expected_mtime=expected_mtime,
+        ):
+            hasher.update(chunk)
+            buffer.extend(chunk)
+    except ScanRejected as exc:
+        result["scan_status"] = _stage_b_rejection_status(exc.code)
+        result["rejection_reason"] = exc.code
+        return result
+    except OSError as exc:
+        result["scan_status"] = SCAN_FAILED
+        result["failure_reason"] = type(exc).__name__
+        return result
+
+    result["source_metadata_match"] = True
+    if hasher.hexdigest() != content_hash:
+        result["scan_status"] = SOURCE_CHANGED
+        result["rejection_reason"] = "CONTENT_HASH_MISMATCH"
+        return result
+
+    result["content_hash_verified"] = True
+    text = bytes(buffer).decode("utf-8", errors="replace")
+    del buffer
+    try:
+        internal = scan_text(text)
+        findings = serialize_findings(internal, content_hash=content_hash)
+        del internal
+        summary = summarize_findings(findings)
+        provenance = classify_provenance_evidence(
+            text,
+            content_hash=content_hash,
+            representative_source_id=representative,
+        )
+    finally:
+        del text
+
+    severity_counts = _empty_severity_counts()
+    severity_counts.update(
+        {
+            str(key): int(value)
+            for key, value in summary["by_severity"].items()
+            if key in severity_counts
+        }
+    )
+    result["findings"] = findings
+    result["finding_count"] = int(summary["finding_count"])
+    result["severity_counts"] = severity_counts
+    result["confidence_counts"] = dict(summary["by_confidence"])
+    result["highest_severity"] = summary["highest_severity"]
+    result["provenance_evidence"] = provenance
+    result["scan_status"] = (
+        SCAN_COMPLETED_FINDINGS if findings else SCAN_COMPLETED_NO_FINDINGS
+    )
+    return result
+
+
+def classify_import_eligibility(target: dict) -> tuple[str, list[str]]:
+    status = target["scan_status"]
+    if status == SCAN_COMPLETED_NO_FINDINGS:
+        return ELIGIBLE_CANDIDATE, [
+            "SECRET_SCAN_COMPLETED_NO_FINDINGS",
+            "NOT_AN_IMPORT_APPROVAL",
+            "OPERATOR_REVIEW_NOT_STARTED",
+        ]
+    if status == SCAN_COMPLETED_FINDINGS:
+        actions = {
+            str(finding.get("default_action"))
+            for finding in target.get("findings", [])
+        }
+        if ACTION_EXCLUDE in actions or ACTION_REVIEW in actions:
+            return MANUAL_REVIEW_REQUIRED, [
+                "SECRET_FINDING_REQUIRES_MANUAL_REVIEW",
+                "NOT_AN_IMPORT_APPROVAL",
+            ]
+        return REDACTION_REQUIRED, [
+            "SECRET_FINDING_REDACTION_REQUIRED",
+            "NOT_AN_IMPORT_APPROVAL",
+        ]
+    if status == SCAN_FAILED:
+        return MANUAL_REVIEW_REQUIRED, ["SCAN_FAILED", "NOT_AN_IMPORT_APPROVAL"]
+    if status == SOURCE_CHANGED:
+        return MANUAL_REVIEW_REQUIRED, [
+            "SOURCE_CHANGED",
+            "NOT_AN_IMPORT_APPROVAL",
+        ]
+    if status == SOURCE_UNAVAILABLE:
+        return SOURCE_UNAVAILABLE, ["SOURCE_UNAVAILABLE", "NOT_AN_IMPORT_APPROVAL"]
+    if status == SOURCE_REJECTED:
+        return SOURCE_REJECTED, ["SOURCE_REJECTED", "NOT_AN_IMPORT_APPROVAL"]
+    return MANUAL_REVIEW_REQUIRED, ["UNRECOGNIZED_SCAN_STATUS", "NOT_AN_IMPORT_APPROVAL"]
+
+
+def validate_stage_b_plan(
+    scan_plan: dict,
+    provenance_plan: dict,
+    hash_results: dict,
+    manifest_review: dict,
+    *,
+    expected_targets: int = EXPECTED_TARGET_COUNT,
+    expected_references: int = EXPECTED_SOURCE_REFERENCE_COUNT,
+) -> dict:
+    candidates = scan_plan.get("candidates")
+    references = scan_plan.get("source_references")
+    _require(isinstance(candidates, list), "secret_scan_plan", "candidates is not a list")
+    _require(
+        isinstance(references, list),
+        "secret_scan_plan",
+        "source_references is not a list",
+    )
+    _require_fields(
+        candidates, REQUIRED_STAGE_B_CANDIDATE_FIELDS, "secret_scan_plan"
+    )
+
+    mismatches: list[dict] = []
+
+    def _check(key: str, expected: object, actual: object) -> None:
+        if expected != actual:
+            mismatches.append(
+                {
+                    "key": key,
+                    "expected": expected,
+                    "actual": actual,
+                }
+            )
+
+    _check("EXPECTED_TARGET_COUNT", expected_targets, len(candidates))
+    _check("SOURCE_REFERENCE_COUNT", expected_references, len(references))
+
+    hashes = [str(candidate["content_hash"]) for candidate in candidates]
+    representatives = [
+        str(candidate["representative_source_id"]) for candidate in candidates
+    ]
+    _check("DISTINCT_CONTENT_HASHES", len(candidates), len(set(hashes)))
+    _check("DISTINCT_REPRESENTATIVE_IDS", len(candidates), len(set(representatives)))
+
+    reference_ids = {
+        str(reference["source_id"]): reference for reference in references
+    }
+    inspection_targets = [
+        reference
+        for reference in references
+        if reference.get("inspection_target") is True
+    ]
+    _check(
+        "SOURCE_REFERENCE_INSPECTION_TARGET_COUNT",
+        expected_targets,
+        len(inspection_targets),
+    )
+
+    unresolved = 0
+    for candidate in candidates:
+        reference = reference_ids.get(str(candidate["representative_source_id"]))
+        if reference is None:
+            unresolved += 1
+            continue
+        if str(reference.get("content_hash")) != str(candidate["content_hash"]):
+            unresolved += 1
+    _check("REPRESENTATIVE_REFERENCES_RESOLVE", 0, unresolved)
+
+    metadata_incomplete = [
+        str(candidate["representative_source_id"])
+        for candidate in candidates
+        if not candidate.get("source_metadata_available")
+        or not candidate.get("source_metadata_hash_matches")
+    ]
+    _check("SOURCE_METADATA_AVAILABLE_AND_MATCHING", 0, len(metadata_incomplete))
+
+    provenance_entries = provenance_plan.get("entries")
+    _require(
+        isinstance(provenance_entries, list),
+        "provenance_review_plan",
+        "entries is not a list",
+    )
+    _check("PROVENANCE_REVIEW_COUNT", expected_targets, len(provenance_entries))
+
+    manifest_entries = manifest_review.get("entries")
+    _require(
+        isinstance(manifest_entries, list),
+        "import_manifest_review",
+        "entries is not a list",
+    )
+    _check("IMPORT_MANIFEST_COUNT", expected_targets, len(manifest_entries))
+
+    hash_entries = hash_results.get("entries")
+    _require(
+        isinstance(hash_entries, list), "hash_results", "entries is not a list"
+    )
+
+    return {
+        "status": BLOCKED_INVALID_INPUT if mismatches else INPUTS_VALID,
+        "valid": not mismatches,
+        "mismatches": mismatches,
+        "counts": {
+            "EXPECTED_TARGET_COUNT": expected_targets,
+            "ACTUAL_SCAN_TARGET_COUNT": len(candidates),
+            "SOURCE_REFERENCE_COUNT": len(references),
+            "SOURCE_REFERENCE_INSPECTION_TARGET_COUNT": len(inspection_targets),
+            "PROVENANCE_REVIEW_COUNT": len(provenance_entries),
+            "IMPORT_MANIFEST_COUNT": len(manifest_entries),
+            "HASH_RESULT_ENTRY_COUNT": len(hash_entries),
+        },
+    }
+
+
+def _aggregate_finding_totals(targets: list[dict]) -> dict:
+    by_type: dict[str, int] = {}
+    by_severity = _empty_severity_counts()
+    by_confidence: dict[str, int] = {}
+    for target in targets:
+        for finding in target.get("findings", []):
+            secret_type = str(finding["secret_type"])
+            severity = str(finding["severity"])
+            confidence = str(finding["confidence"])
+            by_type[secret_type] = by_type.get(secret_type, 0) + 1
+            if severity in by_severity:
+                by_severity[severity] += 1
+            by_confidence[confidence] = by_confidence.get(confidence, 0) + 1
+    return {
+        "by_secret_type": dict(sorted(by_type.items())),
+        "by_severity": by_severity,
+        "by_confidence": dict(sorted(by_confidence.items())),
+    }
+
+
+def build_stage_b(
+    *,
+    scan_plan: dict,
+    provenance_plan: dict,
+    hash_results: dict,
+    manifest_review: dict,
+    detection_policy: dict,
+    redaction_policy: dict,
+    generated_at: str | None = None,
+    approval_granted: bool = False,
+    approved_roots: tuple[str | Path, ...] = (),
+    max_bytes: int = MAX_SCAN_BYTES,
+    expected_targets: int = EXPECTED_TARGET_COUNT,
+    expected_references: int = EXPECTED_SOURCE_REFERENCE_COUNT,
+) -> dict:
+    if not approval_granted:
+        raise SecurityBoundaryError(
+            "REAL_SOURCE_SCAN_APPROVED is required before any real source "
+            "body may be opened"
+        )
+
+    _require(
+        isinstance(detection_policy, dict)
+        and detection_policy.get("schema_version")
+        == DETECTION_POLICY_SCHEMA_VERSION,
+        "secret_detection_policy",
+        "unexpected schema_version",
+    )
+    _require(
+        isinstance(redaction_policy, dict)
+        and redaction_policy.get("schema_version") == REDACTION_POLICY_SCHEMA_VERSION,
+        "redaction_policy",
+        "unexpected schema_version",
+    )
+
+    timestamp = generated_at or _now_iso()
+    validation = validate_stage_b_plan(
+        scan_plan,
+        provenance_plan,
+        hash_results,
+        manifest_review,
+        expected_targets=expected_targets,
+        expected_references=expected_references,
+    )
+    if not validation["valid"]:
+        raise InputError(
+            BLOCKED_INVALID_INPUT,
+            "stage_b_inputs",
+            "; ".join(item["key"] for item in validation["mismatches"]),
+        )
+
+    roots = tuple(approved_roots) or tuple(scan_plan.get("approved_roots") or ())
+    candidates = sorted(
+        scan_plan["candidates"], key=lambda candidate: str(candidate["content_hash"])
+    )
+
+    targets: list[dict] = []
+    for candidate in candidates:
+        target = scan_target(candidate, approved_roots=roots, max_bytes=max_bytes)
+        eligibility, reasons = classify_import_eligibility(target)
+        target["import_eligibility"] = eligibility
+        target["eligibility_reasons"] = reasons
+        targets.append(target)
+
+    finding_totals = _aggregate_finding_totals(targets)
+
+    def _status_count(*statuses: str) -> int:
+        return sum(1 for target in targets if target["scan_status"] in statuses)
+
+    def _eligibility_count(eligibility: str) -> int:
+        return sum(
+            1 for target in targets if target["import_eligibility"] == eligibility
+        )
+
+    confirmed = sum(
+        1
+        for target in targets
+        if target["provenance_evidence"]["provenance_status"]
+        == PROVENANCE_CONFIRMED
+    )
+    unknown = sum(
+        1
+        for target in targets
+        if target["provenance_evidence"]["provenance_status"]
+        == PROVENANCE_UNKNOWN_CLASS
+    )
+
+    counts = {
+        "EXPECTED_TARGET_COUNT": expected_targets,
+        "ACTUAL_SCAN_TARGET_COUNT": len(targets),
+        "SOURCE_REFERENCE_COUNT": int(
+            scan_plan.get("counts", {}).get(
+                "SOURCE_REFERENCE_COUNT", len(scan_plan["source_references"])
+            )
+        ),
+        "SCAN_COMPLETED_COUNT": _status_count(*SCAN_COMPLETED_STATUSES),
+        "SCAN_COMPLETED_NO_FINDINGS_COUNT": _status_count(
+            SCAN_COMPLETED_NO_FINDINGS
+        ),
+        "SCAN_COMPLETED_FINDINGS_COUNT": _status_count(
+            SCAN_COMPLETED_FINDINGS
+        ),
+        "SCAN_FAILED_COUNT": _status_count(SCAN_FAILED),
+        "SOURCE_CHANGED_COUNT": _status_count(SOURCE_CHANGED),
+        "SOURCE_UNAVAILABLE_COUNT": _status_count(SOURCE_UNAVAILABLE),
+        "SOURCE_REJECTED_COUNT": _status_count(SOURCE_REJECTED),
+        "SECRET_FINDING_COUNT": int(
+            sum(target["finding_count"] for target in targets)
+        ),
+        "CRITICAL_FINDING_COUNT": finding_totals["by_severity"][SEVERITY_CRITICAL],
+        "HIGH_FINDING_COUNT": finding_totals["by_severity"][SEVERITY_HIGH],
+        "MEDIUM_FINDING_COUNT": finding_totals["by_severity"][SEVERITY_MEDIUM],
+        "LOW_FINDING_COUNT": finding_totals["by_severity"][SEVERITY_LOW],
+        "UNKNOWN_FINDING_COUNT": finding_totals["by_severity"][SEVERITY_UNKNOWN],
+        "ELIGIBLE_CANDIDATE_COUNT": _eligibility_count(ELIGIBLE_CANDIDATE),
+        "REDACTION_REQUIRED_COUNT": _eligibility_count(REDACTION_REQUIRED),
+        "MANUAL_REVIEW_REQUIRED_COUNT": _eligibility_count(
+            MANUAL_REVIEW_REQUIRED
+        ),
+        "PROVENANCE_CONFIRMED_COUNT": confirmed,
+        "PROVENANCE_UNKNOWN_COUNT": unknown,
+        "ALL_APPROVED_FALSE": all(
+            target["approved"] is False for target in targets
+        ),
+        "ALL_IMPORT_READY_FALSE": all(
+            target["import_ready"] is False for target in targets
+        ),
+        "ALL_REAL_IMPORT_ALLOWED_FALSE": all(
+            target["real_import_allowed"] is False for target in targets
+        ),
+    }
+
+    recorded = [
+        target for target in targets if target["scan_status"] in SCAN_RESULT_STATUSES
+    ]
+    verdict = (
+        VERDICT_STAGE_B_COMPLETE
+        if len(recorded) == expected_targets
+        else VERDICT_STAGE_B_PARTIAL
+    )
+
+    if not (
+        counts["ALL_APPROVED_FALSE"]
+        and counts["ALL_IMPORT_READY_FALSE"]
+        and counts["ALL_REAL_IMPORT_ALLOWED_FALSE"]
+    ):
+        raise SecurityBoundaryError(
+            "authority invariants violated: approved/import flags must stay false"
+        )
+
+    per_target_summary = [
+        {
+            "content_hash": target["content_hash"],
+            "representative_source_id": target["representative_source_id"],
+            "scan_status": target["scan_status"],
+            "finding_count": target["finding_count"],
+            "severity_counts": target["severity_counts"],
+            "review_required": target["review_required"],
+        }
+        for target in targets
+    ]
+
+    secret_findings_summary = {
+        "task_id": TASK_ID_STAGE_B,
+        "schema_version": FINDINGS_SUMMARY_SCHEMA_VERSION,
+        "mode": MODE_STAGE_B,
+        "generated_at": timestamp,
+        "approved": False,
+        "import_ready": False,
+        "real_import_allowed": False,
+        "real_import_executed": False,
+        "real_source_scan_approved": True,
+        "values_stored": False,
+        "context_stored": False,
+        "secret_value_hash_stored": False,
+        "counts": {
+            "SECRET_FINDING_COUNT": counts["SECRET_FINDING_COUNT"],
+            "CRITICAL_FINDING_COUNT": counts["CRITICAL_FINDING_COUNT"],
+            "HIGH_FINDING_COUNT": counts["HIGH_FINDING_COUNT"],
+            "MEDIUM_FINDING_COUNT": counts["MEDIUM_FINDING_COUNT"],
+            "LOW_FINDING_COUNT": counts["LOW_FINDING_COUNT"],
+            "UNKNOWN_FINDING_COUNT": counts["UNKNOWN_FINDING_COUNT"],
+        },
+        "by_secret_type": finding_totals["by_secret_type"],
+        "by_severity": finding_totals["by_severity"],
+        "by_confidence": finding_totals["by_confidence"],
+        "per_target": per_target_summary,
+    }
+
+    provenance_entries = [
+        dict(target["provenance_evidence"]) for target in targets
+    ]
+    provenance_evidence_review = {
+        "task_id": TASK_ID_STAGE_B,
+        "schema_version": PROVENANCE_EVIDENCE_SCHEMA_VERSION,
+        "mode": MODE_STAGE_B,
+        "generated_at": timestamp,
+        "approved": False,
+        "import_ready": False,
+        "real_import_allowed": False,
+        "counts": {
+            "PROVENANCE_REVIEW_COUNT": len(provenance_entries),
+            "PROVENANCE_CONFIRMED_COUNT": confirmed,
+            "PROVENANCE_UNKNOWN_COUNT": unknown,
+            "CONFIRMED_CURSOR_COUNT": sum(
+                1 for entry in provenance_entries if entry["confirmed_cursor"]
+            ),
+            "CONFIRMED_OPENCODE_COUNT": sum(
+                1 for entry in provenance_entries if entry["confirmed_opencode"]
+            ),
+            "CONFIRMED_CHATGPT_COUNT": sum(
+                1 for entry in provenance_entries if entry["confirmed_chatgpt"]
+            ),
+            "CONFIRMED_OTHER_AGENT_COUNT": sum(
+                1 for entry in provenance_entries if entry["confirmed_other_agent"]
+            ),
+            "ALL_CONFIRMATIONS_REVIEW_REQUIRED": True,
+        },
+        "policy": {
+            "filename_is_not_proof": True,
+            "save_location_is_not_proof": True,
+            "bare_tool_mention_is_not_proof": True,
+            "requires_explicit_self_identification": True,
+            "requires_operator_confirmation": True,
+        },
+        "entries": provenance_entries,
+    }
+
+    eligibility_entries = [
+        {
+            "content_hash": target["content_hash"],
+            "representative_source_id": target["representative_source_id"],
+            "scan_status": target["scan_status"],
+            "secret_finding_count": target["finding_count"],
+            "severity_counts": target["severity_counts"],
+            "import_eligibility": target["import_eligibility"],
+            "eligibility_reasons": list(target["eligibility_reasons"]),
+            "approved": False,
+            "import_ready": False,
+            "real_import_allowed": False,
+            "secret_review_status": target["scan_status"],
+            "review_required": True,
+            "review_status": REVIEW_NOT_STARTED,
+            "source_truth_class": SOURCE_TRUTH_CLASS,
+            "authority_scope": AUTHORITY_SCOPE,
+            "historical_record": True,
+            "historical_runtime_authority": False,
+        }
+        for target in targets
+    ]
+    import_eligibility_review = {
+        "task_id": TASK_ID_STAGE_B,
+        "schema_version": IMPORT_ELIGIBILITY_SCHEMA_VERSION,
+        "mode": MODE_STAGE_B,
+        "generated_at": timestamp,
+        "approved": False,
+        "import_ready": False,
+        "real_import_allowed": False,
+        "real_import_executed": False,
+        "counts": {
+            "IMPORT_ELIGIBILITY_REVIEW_COUNT": len(eligibility_entries),
+            "ELIGIBLE_CANDIDATE_COUNT": counts["ELIGIBLE_CANDIDATE_COUNT"],
+            "REDACTION_REQUIRED_COUNT": counts["REDACTION_REQUIRED_COUNT"],
+            "MANUAL_REVIEW_REQUIRED_COUNT": counts[
+                "MANUAL_REVIEW_REQUIRED_COUNT"
+            ],
+            "SOURCE_UNAVAILABLE_COUNT": sum(
+                1
+                for entry in eligibility_entries
+                if entry["import_eligibility"] == SOURCE_UNAVAILABLE
+            ),
+            "SOURCE_REJECTED_COUNT": sum(
+                1
+                for entry in eligibility_entries
+                if entry["import_eligibility"] == SOURCE_REJECTED
+            ),
+            "ALL_APPROVED_FALSE": True,
+            "ALL_IMPORT_READY_FALSE": True,
+            "ALL_REAL_IMPORT_ALLOWED_FALSE": True,
+        },
+        "entries": eligibility_entries,
+    }
+
+    acceptance = {
+        "REAL_SOURCE_SCAN_APPROVED": True,
+        "EXPECTED_TARGET_COUNT": expected_targets,
+        "ACTUAL_SCAN_TARGET_COUNT": len(targets),
+        "SOURCE_REFERENCE_COUNT": counts["SOURCE_REFERENCE_COUNT"],
+        "ALL_TARGETS_EXPLICITLY_RECORDED": len(recorded) == expected_targets,
+        "ALL_APPROVED_FALSE": counts["ALL_APPROVED_FALSE"],
+        "ALL_IMPORT_READY_FALSE": counts["ALL_IMPORT_READY_FALSE"],
+        "ALL_REAL_IMPORT_ALLOWED_FALSE": counts[
+            "ALL_REAL_IMPORT_ALLOWED_FALSE"
+        ],
+        "SOURCE_FILES_MODIFIED": False,
+        "REAL_IMPORT_EXECUTED": False,
+        "PRODUCTION_UNCHANGED": True,
+        "CANONICAL_UNCHANGED": True,
+    }
+
+    return {
+        "task_id": TASK_ID_STAGE_B,
+        "verdict": verdict,
+        "generated_at": timestamp,
+        "mode": MODE_STAGE_B,
+        "approval_granted": True,
+        "validation": validation,
+        "counts": counts,
+        "finding_totals": finding_totals,
+        "targets": targets,
+        "secret_findings_summary": secret_findings_summary,
+        "provenance_evidence_review": provenance_evidence_review,
+        "import_eligibility_review": import_eligibility_review,
+        "safety": {
+            "source_files_modified": False,
+            "real_import_executed": False,
+            "production_database_written": False,
+            "canonical_written": False,
+            "secret_values_stored": False,
+            "source_body_stored": False,
+            "secret_value_hash_stored": False,
+        },
+        "acceptance": acceptance,
+    }
+
+
+def _write_private_text(path: Path, text: str) -> None:
+    descriptor = os.open(
+        str(path),
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        0o600,
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    finally:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
+def render_stage_b_final(result: dict, meta: dict) -> str:
+    counts = result["counts"]
+    acceptance = result["acceptance"]
+    lines = [
+        "# BC-11E-7A Stage B Final Report",
+        "",
+        f"TASK_ID={result['task_id']}",
+        f"VERDICT={result['verdict']}",
+        f"WORKTREE={meta.get('worktree', 'UNKNOWN')}",
+        f"BRANCH={meta.get('branch', 'UNKNOWN')}",
+        f"HEAD_BEFORE={meta.get('head_before', 'UNKNOWN')}",
+        f"HEAD_AFTER={meta.get('head_after', 'UNKNOWN')}",
+        "",
+        "REAL_SOURCE_SCAN_APPROVED="
+        + ("YES" if acceptance["REAL_SOURCE_SCAN_APPROVED"] else "NO"),
+        f"EXPECTED_TARGET_COUNT={counts['EXPECTED_TARGET_COUNT']}",
+        f"ACTUAL_SCAN_TARGET_COUNT={counts['ACTUAL_SCAN_TARGET_COUNT']}",
+        f"SOURCE_REFERENCE_COUNT={counts['SOURCE_REFERENCE_COUNT']}",
+        f"SCAN_COMPLETED_COUNT={counts['SCAN_COMPLETED_COUNT']}",
+        f"SCAN_COMPLETED_NO_FINDINGS_COUNT={counts['SCAN_COMPLETED_NO_FINDINGS_COUNT']}",
+        f"SCAN_COMPLETED_FINDINGS_COUNT={counts['SCAN_COMPLETED_FINDINGS_COUNT']}",
+        f"SCAN_FAILED_COUNT={counts['SCAN_FAILED_COUNT']}",
+        f"SOURCE_CHANGED_COUNT={counts['SOURCE_CHANGED_COUNT']}",
+        f"SOURCE_UNAVAILABLE_COUNT={counts['SOURCE_UNAVAILABLE_COUNT']}",
+        f"SOURCE_REJECTED_COUNT={counts['SOURCE_REJECTED_COUNT']}",
+        f"SECRET_FINDING_COUNT={counts['SECRET_FINDING_COUNT']}",
+        f"CRITICAL_FINDING_COUNT={counts['CRITICAL_FINDING_COUNT']}",
+        f"HIGH_FINDING_COUNT={counts['HIGH_FINDING_COUNT']}",
+        f"MEDIUM_FINDING_COUNT={counts['MEDIUM_FINDING_COUNT']}",
+        f"LOW_FINDING_COUNT={counts['LOW_FINDING_COUNT']}",
+        f"UNKNOWN_FINDING_COUNT={counts['UNKNOWN_FINDING_COUNT']}",
+        f"ELIGIBLE_CANDIDATE_COUNT={counts['ELIGIBLE_CANDIDATE_COUNT']}",
+        f"REDACTION_REQUIRED_COUNT={counts['REDACTION_REQUIRED_COUNT']}",
+        f"MANUAL_REVIEW_REQUIRED_COUNT={counts['MANUAL_REVIEW_REQUIRED_COUNT']}",
+        f"PROVENANCE_CONFIRMED_COUNT={counts['PROVENANCE_CONFIRMED_COUNT']}",
+        f"PROVENANCE_UNKNOWN_COUNT={counts['PROVENANCE_UNKNOWN_COUNT']}",
+        "",
+        f"SOURCE_FILES_MODIFIED={'NO' if not acceptance['SOURCE_FILES_MODIFIED'] else 'YES'}",
+        f"ALL_APPROVED_FALSE={str(acceptance['ALL_APPROVED_FALSE']).upper()}",
+        f"ALL_IMPORT_READY_FALSE={str(acceptance['ALL_IMPORT_READY_FALSE']).upper()}",
+        f"ALL_REAL_IMPORT_ALLOWED_FALSE={str(acceptance['ALL_REAL_IMPORT_ALLOWED_FALSE']).upper()}",
+        f"ALL_TARGETS_EXPLICITLY_RECORDED={str(acceptance['ALL_TARGETS_EXPLICITLY_RECORDED']).upper()}",
+        "",
+        "TEST_RESULTS=" + meta.get("test_results", "PENDING"),
+        "CHANGED_FILES=" + meta.get("changed_files", "UNKNOWN"),
+        "COMMIT=" + meta.get("commit", "NONE"),
+        "PRODUCTION_DB_UNCHANGED=YES",
+        "CANONICAL_UNCHANGED=YES",
+        "REAL_IMPORT_EXECUTED=NO",
+        "GIT_PUSH=NO",
+        "PRODUCTION_RESTART=NO",
+        "",
+        "NEXT_RECOMMENDED_TASK="
+        + meta.get(
+            "next_recommended_task",
+            "BC-11E-7B_FINAL_IMPORT_APPROVAL_REVIEW",
+        ),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_stage_b_outputs(
+    result: dict,
+    *,
+    output_dir: str | Path = DEFAULT_OUTPUT_DIR,
+    meta: dict | None = None,
+) -> dict:
+    target = Path(output_dir)
+    target.mkdir(parents=True, exist_ok=True)
+    meta = meta or {}
+    paths = {
+        "real_scan_results": target / REAL_SCAN_RESULTS_JSON_NAME,
+        "secret_findings_summary": target / SECRET_FINDINGS_SUMMARY_JSON_NAME,
+        "provenance_evidence_review": target / PROVENANCE_EVIDENCE_JSON_NAME,
+        "import_eligibility_review": target / IMPORT_ELIGIBILITY_JSON_NAME,
+        "stage_b_final": target / STAGE_B_FINAL_MD_NAME,
+    }
+
+    scan_results = {
+        "task_id": result["task_id"],
+        "schema_version": SCAN_RESULTS_SCHEMA_VERSION,
+        "mode": result["mode"],
+        "generated_at": result["generated_at"],
+        "verdict": result["verdict"],
+        "approved": False,
+        "import_ready": False,
+        "real_import_allowed": False,
+        "real_import_executed": False,
+        "real_source_scan_approved": True,
+        "source_body_stored": False,
+        "secret_values_stored": False,
+        "validation": result["validation"],
+        "counts": result["counts"],
+        "acceptance": result["acceptance"],
+        "targets": result["targets"],
+    }
+    payloads = {
+        "real_scan_results": scan_results,
+        "secret_findings_summary": result["secret_findings_summary"],
+        "provenance_evidence_review": result["provenance_evidence_review"],
+        "import_eligibility_review": result["import_eligibility_review"],
+    }
+    for key, payload in payloads.items():
+        _write_private_text(
+            paths[key], json.dumps(payload, indent=2, sort_keys=True) + "\n"
+        )
+    _write_private_text(
+        paths["stage_b_final"], render_stage_b_final(result, meta) + "\n"
+    )
+    return {key: str(path) for key, path in paths.items()}
+
+
 INPUT_KEYS = (
     "content_review",
     "provenance_review",
@@ -1937,6 +2937,42 @@ def load_fixtures(paths: dict[str, str | Path]) -> dict:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage-a", action="store_true", help="Run Stage A only.")
+    parser.add_argument(
+        "--stage-b",
+        action="store_true",
+        help="Run the approved read-only real source content scan.",
+    )
+    parser.add_argument(
+        "--real-source-scan-approved",
+        action="store_true",
+        help="Explicit Stage B approval flag. Required to open any real source.",
+    )
+    parser.add_argument(
+        "--secret-scan-plan", default=str(DEFAULT_SECRET_SCAN_PLAN_PATH)
+    )
+    parser.add_argument(
+        "--secret-detection-policy", default=str(DEFAULT_DETECTION_POLICY_PATH)
+    )
+    parser.add_argument(
+        "--provenance-review-plan", default=str(DEFAULT_PROVENANCE_PLAN_PATH)
+    )
+    parser.add_argument(
+        "--redaction-policy", default=str(DEFAULT_REDACTION_POLICY_PATH)
+    )
+    parser.add_argument("--stage-a-final", default=str(DEFAULT_STAGE_A_FINAL_PATH))
+    parser.add_argument("--max-scan-bytes", type=int, default=MAX_SCAN_BYTES)
+    parser.add_argument(
+        "--expected-target-count", type=int, default=EXPECTED_TARGET_COUNT
+    )
+    parser.add_argument(
+        "--expected-source-reference-count",
+        type=int,
+        default=EXPECTED_SOURCE_REFERENCE_COUNT,
+    )
+    parser.add_argument(
+        "--next-recommended-task",
+        default="BC-11E-7B_FINAL_IMPORT_APPROVAL_REVIEW",
+    )
     parser.add_argument(
         "--content-unique-review", default=str(DEFAULT_CONTENT_REVIEW_PATH)
     )
@@ -1993,11 +3029,93 @@ def _meta_from_args(args: argparse.Namespace) -> dict:
         "changed_files": args.changed_files,
         "commit": args.commit,
         "next_required_approval": args.next_required_approval,
+        "next_recommended_task": args.next_recommended_task,
     }
+
+
+def _emit(payload: dict) -> None:
+    print(json.dumps(payload, indent=2, sort_keys=True))
+
+
+def _run_stage_b(args: argparse.Namespace) -> int:
+    approval_granted = bool(args.real_source_scan_approved) or (
+        args.approval_token == REAL_SCAN_APPROVAL_TOKEN
+    )
+
+    try:
+        scan_plan = load_input(args.secret_scan_plan)
+        detection_policy = load_input(args.secret_detection_policy)
+        provenance_plan = load_input(args.provenance_review_plan)
+        redaction_policy = load_input(args.redaction_policy)
+        hash_results = load_input(args.hash_results)
+        manifest_review = load_input(args.import_manifest_review)
+        stage_a_final = load_text_reference(args.stage_a_final)
+    except InputError as exc:
+        _emit(
+            {
+                "status": exc.code,
+                "verdict": VERDICT_INPUT_BLOCKED,
+                "path": exc.path,
+                "detail": exc.detail,
+            }
+        )
+        return 2
+
+    try:
+        result = build_stage_b(
+            scan_plan=scan_plan,
+            provenance_plan=provenance_plan,
+            hash_results=hash_results,
+            manifest_review=manifest_review,
+            detection_policy=detection_policy,
+            redaction_policy=redaction_policy,
+            generated_at=args.generated_at or None,
+            approval_granted=approval_granted,
+            approved_roots=tuple(args.approved_root),
+            max_bytes=args.max_scan_bytes,
+            expected_targets=args.expected_target_count,
+            expected_references=args.expected_source_reference_count,
+        )
+    except InputError as exc:
+        _emit(
+            {
+                "status": exc.code,
+                "verdict": VERDICT_INPUT_BLOCKED,
+                "path": exc.path,
+                "detail": exc.detail,
+            }
+        )
+        return 2
+    except SecurityBoundaryError as exc:
+        _emit(
+            {
+                "status": "SECURITY_BOUNDARY_VIOLATION",
+                "verdict": VERDICT_SECURITY_BLOCKED,
+                "detail": exc.detail,
+            }
+        )
+        return 3
+
+    outputs = write_stage_b_outputs(
+        result, output_dir=args.output_dir, meta=_meta_from_args(args)
+    )
+    _emit(
+        {
+            "status": INPUTS_VALID,
+            "verdict": result["verdict"],
+            "stage_a_final": stage_a_final,
+            "counts": result["counts"],
+            "safety": result["safety"],
+            "outputs": outputs,
+        }
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.stage_b:
+        return _run_stage_b(args)
     try:
         fixtures = load_fixtures(_fixture_paths(args))
     except InputError as exc:
