@@ -51,14 +51,17 @@ export function HyroTrialOperatorProvider({
     const [actionError, setActionError] = useState(null);
     const [counts, setCounts] = useState({ externalNetworkCalls: 0, orderCalls: 0 });
     const [refreshState, setRefreshState] = useState({ state: "SNAPSHOT_STALE", previousAt: null, updatedAt: null, error: null });
+    const [automation, setAutomation] = useState({ state: "NOT_CHECKED", status: null, error: null });
     const modeRef = useRef(accountMode);
     const requestGeneration = useRef(0);
+    const automationGeneration = useRef(0);
     const lifecycleToken = useRef(null);
     const refreshToken = useRef(null);
 
     const selectAccountMode = useCallback((mode) => {
         if (!enabled || !["KUCOIN", "HYRO"].includes(mode)) return;
         requestGeneration.current += 1;
+        automationGeneration.current += 1;
         refreshToken.current = null;
         modeRef.current = mode;
         setRefreshState(staleRefreshState());
@@ -69,6 +72,7 @@ export function HyroTrialOperatorProvider({
         setChallengeList((current) => current.state === "LOADING"
             ? { state: "IDLE", quality: "UNKNOWN", items: current.items, error: null }
             : current);
+        setAutomation({ state: "NOT_CHECKED", status: null, error: null });
         setActionError(null);
     }, [enabled]);
 
@@ -84,6 +88,14 @@ export function HyroTrialOperatorProvider({
                 externalNetworkCalls: current.externalNetworkCalls + Number(result?.externalNetworkCalls || 0),
                 orderCalls: current.orderCalls + Number(result?.orderCalls || 0),
             }));
+            if (typeof client.getAutomationStatus === "function") {
+                const automationToken = automationGeneration.current;
+                const automationResult = await client.getAutomationStatus();
+                if (automationToken !== automationGeneration.current || modeRef.current !== "HYRO") return;
+                setAutomation(automationResult?.ok
+                    ? { state: "READY", status: automationResult.automation, error: null }
+                    : { state: "FAILED", status: null, error: automationResult?.code || "HYRO_AUTOMATION_STATUS_FAILED" });
+            }
         } catch {
             if (generation !== requestGeneration.current || modeRef.current !== "HYRO") return;
             setConnection({ state: "FAILED", error: "隔離サンプル接続を確認できませんでした" });
@@ -223,6 +235,26 @@ export function HyroTrialOperatorProvider({
         }
     }, [client, now, simulation]);
 
+    const startAutomation = useCallback(async () => {
+        if (automation.state !== "READY" || automation.status?.runtimeState !== "STOPPED" || typeof client.startAutomation !== "function") return false;
+        setAutomation((current) => ({ ...current, state: "STARTING", error: null }));
+        const result = await client.startAutomation();
+        setAutomation(result?.ok
+            ? { state: "READY", status: result.automation, error: null }
+            : { state: "FAILED", status: automation.status, error: result?.code || "HYRO_AUTOMATION_START_FAILED" });
+        return result?.ok === true;
+    }, [automation, client]);
+
+    const stopAutomation = useCallback(async () => {
+        if (!automation.status || typeof client.stopAutomation !== "function") return false;
+        setAutomation((current) => ({ ...current, state: "STOPPING", error: null }));
+        const result = await client.stopAutomation();
+        setAutomation(result?.ok
+            ? { state: "READY", status: result.automation, error: null }
+            : { state: "FAILED", status: automation.status, error: result?.code || "HYRO_AUTOMATION_STOP_FAILED" });
+        return result?.ok === true;
+    }, [automation, client]);
+
     const refreshIssuedProgress = useCallback(async () => {
         if (
             selectedChallenge?.readKind !== "ISSUED_READ_ONLY"
@@ -307,6 +339,9 @@ export function HyroTrialOperatorProvider({
         simulation,
         startSimulation,
         stopSimulation,
+        automation,
+        startAutomation,
+        stopAutomation,
         actionError,
         counts,
         accountStatus: deriveHyroTrialAccountStatus(selectedChallenge),
@@ -317,7 +352,7 @@ export function HyroTrialOperatorProvider({
         refreshIssuedProgress, refreshState,
         enabled, loadChallenges, readiness, saveSelectedSettings, selectAccountMode,
         selectChallenge, selectedChallenge, selectedChallengeId, selectedDraft,
-        selectedSavedSettings, simulation, startSimulation, stopSimulation, updateDraft,
+        selectedSavedSettings, simulation, startSimulation, stopSimulation, automation, startAutomation, stopAutomation, updateDraft,
     ]);
 
     return <HyroTrialOperatorContext.Provider value={value}>{children}</HyroTrialOperatorContext.Provider>;

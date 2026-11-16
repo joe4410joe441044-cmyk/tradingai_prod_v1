@@ -11,20 +11,41 @@ export default function HyroTrialAccountStatus() {
     const issued = challenge?.readKind === "ISSUED_READ_ONLY";
     const coreReference = operator.coreReference;
     const runningThisAccount = operator.simulation.accountId === challenge?.id;
+    const automationStatus = operator.automation?.status;
+    const automationRunning = automationStatus?.runtimeState === "RUNNING";
     return (
         <section className="account-status-page hyro-trial-account-status" data-testid="hyro-trial-account-status">
             <header className="as-page-header">
                 <div><span className="as-page-kicker">{issued ? "ISSUED TRIAL / READ ONLY" : "SAMPLE / SIMULATION / READ ONLY"}</span><h1>Account Status（HyroTrader）</h1></div>
-                <span className="as-page-badge">NO ORDERS</span>
+                <span className="as-page-badge">{automationRunning ? "ADAPTER RUNNING / ISOLATED BOT ROUTE" : "NEW ORDERS BLOCKED"}</span>
             </header>
-            <p className="hyro-trial-warning">{issued ? "発行済み無料Trialの前回MCP確認結果です。欠落・古い情報をゼロ補完せず、実Hyro STARTは無効です。" : "明示された仮データです。無料TrialやHyro Coreの公式判定ではありません。"}</p>
+            <p className="hyro-trial-warning">{issued ? "発行済み無料Trialの前回MCP確認結果です。欠落・古い情報をゼロ補完せず、実注文STARTは明示承認前のため無効です。" : "明示された仮データです。無料TrialやHyro Coreの公式判定ではありません。"}</p>
             <article className="semantic-card as-primary-card clear">
                 <header className="as-account-summary">
                     <div className="as-account-summary-identity"><span className="semantic-card-kicker">SELECTED CHALLENGE</span><h2>{shown(challenge?.accountName)}</h2></div>
                     <p className="as-account-summary-context">{shown(challenge?.plan)} / {shown(challenge?.stage)}</p>
                     <div className="as-account-summary-position"><span>SIMULATION</span><strong>{runningThisAccount ? operator.simulation.state : "STOPPED"}</strong></div>
-                    <span className="as-account-summary-authority">EXECUTION DISABLED</span>
+                    <span className="as-account-summary-authority">{automationStatus?.entryAllowed === true ? "HYRO NEW ORDER AUTHORITY ENABLED" : "HYRO NEW ORDER AUTHORITY DISABLED"}</span>
                 </header>
+                <section className="hyro-trial-runtime-summary" data-testid="hyro-automation-account-status">
+                    <h3>Hyro automation</h3>
+                    <dl className="hyro-trial-definition-grid">
+                        <div><dt>Adapter</dt><dd>{automationStatus?.runtimeState || "NOT CHECKED"}</dd></div>
+                        <div><dt>実行先</dt><dd>{automationStatus?.executionVenue || "未確認"}</dd></div>
+                        <div><dt>新規発注</dt><dd>{automationStatus?.entryAllowed === true ? "ENABLED" : "DISABLED"}</dd></div>
+                        <div><dt>対象照合</dt><dd>{automationStatus?.targetIdentityVerified === true ? "VERIFIED" : "UNCONFIRMED"}</dd></div>
+                        <div><dt>約定照合</dt><dd>{automationStatus?.fillReconciliationStatus || "UNCONFIRMED"}</dd></div>
+                        <div><dt>Trial公式ルール</dt><dd>{automationStatus?.trialRulesState || "UNCONFIRMED"} / {automationStatus?.trialRulesCode || "未確認"}</dd></div>
+                        <div><dt>Core 25K参考</dt><dd>{automationStatus?.core25kReferenceState || "UNCONFIRMED"} / {automationStatus?.core25kReferenceCode || "未確認"}</dd></div>
+                        <div><dt>リスク観測</dt><dd>{shown(automationStatus?.riskObservedAt)} / {automationStatus?.riskSourceFreshness || "未確認"}</dd></div>
+                        <div><dt>未照合注文</dt><dd>{automationStatus?.unresolvedOrderCount ?? "未確認"}</dd></div>
+                        <div><dt>STOP方針</dt><dd>{automationStatus?.stopPolicy || "未確認"}</dd></div>
+                    </dl>
+                    <p className="hyro-trial-block-reasons" data-testid="hyro-automation-blockers">
+                        {automationStatus?.blockers?.length ? automationStatus.blockers.join(" / ") : "阻害理由なし"}
+                    </p>
+                    <small>START／STOPはadapterの新規発注受付だけを制御します。既存注文の取消や建玉決済は自動実行しません。Trial公式ルールとCore 25K参考値は別々に判定します。</small>
+                </section>
                 <div className="hyro-trial-status-grid">
                     <div><span>取得状態</span><strong>{operator.challengeList.quality}</strong></div>
                     <div><span>損益</span><strong>{status.pnl}</strong></div>

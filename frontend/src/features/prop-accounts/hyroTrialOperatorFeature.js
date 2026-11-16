@@ -4,6 +4,11 @@ import {
     evaluateHyroCore25kReference,
 } from "./hyroTrialReadModel.js";
 import { refreshHyroTrialProgress } from "./hyroTrialRefreshApi.js";
+import {
+    getHyroAutomationStatus,
+    startHyroAutomation,
+    stopHyroAutomation,
+} from "./hyroAutomationApi.js";
 
 export const HYRO_TRIAL_OPERATOR_FLAG = "VITE_HYRO_TRIAL_OPERATOR_ENABLED";
 export const HYRO_TRIAL_OPERATOR_PREVIEW_FLAG = "VITE_HYRO_TRIAL_OPERATOR_PREVIEW_ENABLED";
@@ -97,11 +102,36 @@ export const syntheticHyroTrialClient = Object.freeze({
         await delay(80);
         return Object.freeze({ state: "STOPPED", orderCalls: 0 });
     },
+    async getAutomationStatus() {
+        return Object.freeze({ ok: true, automation: Object.freeze({
+            runtimeState: "STOPPED", executionVenue: "HYRO_MCP",
+            executionMode: "EXTERNAL_SIMULATION", newOrderAllowed: false,
+            entryAllowed: false,
+            targetIdentityVerified: false, submittedOrderCount: 0,
+            unresolvedOrderCount: 0, stopEpoch: 0,
+            lastSafeCode: "ISOLATED_PREVIEW_NO_TRADING",
+            stopPolicy: "BLOCK_NEW_ONLY_EXISTING_ORDERS_AND_POSITIONS_UNCHANGED",
+            configured: false, automationEnabled: false,
+            browserOrderSubmissionAllowed: false,
+            fillReconciliationStatus: "UNCONFIRMED_OUTPUT_CONTRACT",
+            trialRulesState: "UNCONFIRMED", trialRulesCode: "ISOLATED_PREVIEW_NO_TRADING",
+            core25kReferenceState: "UNCONFIRMED", core25kReferenceCode: "ISOLATED_PREVIEW_NO_TRADING",
+            riskObservedAt: null, riskSourceTimestamp: null,
+            riskSourceFreshness: "SOURCE_TIMESTAMP_UNCONFIRMED",
+            readWriteSeparation: "SEPARATE_TOKEN_REFERENCES",
+            orderLinkIdSupport: "UNCONFIRMED_MCP_SCHEMA",
+            haltedReduceOnlyPolicy: "NO_AUTOMATIC_REDUCE_ONLY_UNCONFIRMED",
+            blockers: ["HYRO_AUTOMATION_NOT_CONFIGURED_IN_PREVIEW"],
+        }) });
+    },
 });
 
 export const authenticatedHyroTrialClient = Object.freeze({
     ...syntheticHyroTrialClient,
     refreshIssuedProgress: refreshHyroTrialProgress,
+    getAutomationStatus: getHyroAutomationStatus,
+    startAutomation: startHyroAutomation,
+    stopAutomation: stopHyroAutomation,
 });
 
 export const DEFAULT_HYRO_TRIAL_CLIENT = HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW

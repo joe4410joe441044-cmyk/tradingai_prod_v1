@@ -190,6 +190,16 @@ function FinalPreparation({ operator }) {
     const [confirmation, setConfirmation] = useState(null);
     const running = operator.simulation.state === "RUNNING";
     const pending = ["STARTING", "STOPPING"].includes(operator.simulation.state);
+    const automationStatus = operator.automation?.status;
+    const automationRunning = automationStatus?.runtimeState === "RUNNING";
+    const automationStartReady = (
+        operator.selectedChallenge?.readKind === "ISSUED_READ_ONLY"
+        && operator.selectedSavedSettings
+        && operator.automation?.state === "READY"
+        && automationStatus?.configured === true
+        && automationStatus?.automationEnabled === true
+        && automationStatus?.runtimeState === "STOPPED"
+    );
     const confirm = async () => {
         const action = confirmation;
         setConfirmation(null);
@@ -205,8 +215,15 @@ function FinalPreparation({ operator }) {
                 <div><dt>1取引リスク</dt><dd>{operator.selectedSavedSettings ? `${operator.selectedSavedSettings.riskPerTradePercent}%` : "未確認"}</dd></div>
                 <div><dt>実行方式</dt><dd>注文を送らないシミュレーション</dd></div>
                 <div><dt>READINESS</dt><dd data-testid="hyro-readiness">{operator.readiness.state}</dd></div>
-                <div><dt>実Hyro START</dt><dd>DISABLED — 権限・停止契約未確認</dd></div>
+                <div><dt>Hyro adapter</dt><dd data-testid="hyro-automation-state">{automationStatus?.runtimeState || "NOT CHECKED"}</dd></div>
+                <div><dt>新規発注権限</dt><dd>{automationStatus?.entryAllowed === true ? "ENABLED" : "DISABLED"}</dd></div>
+                <div><dt>約定照合</dt><dd>{automationStatus?.fillReconciliationStatus || "UNCONFIRMED"}</dd></div>
+                <div><dt>Trial公式ルール</dt><dd>{automationStatus?.trialRulesState || "UNCONFIRMED"}</dd></div>
+                <div><dt>Core 25K参考</dt><dd>{automationStatus?.core25kReferenceState || "UNCONFIRMED"}</dd></div>
+                <div><dt>未照合注文</dt><dd>{automationStatus?.unresolvedOrderCount ?? "未確認"}</dd></div>
+                <div><dt>実Hyro START</dt><dd>{automationStartReady || automationRunning ? "ADAPTER ARMED — BOT発注経路は隔離実証のみ（本番接続未承認）" : "DISABLED — Trading権限・設定・契約確認待ち"}</dd></div>
             </dl>
+            {automationStatus?.blockers?.length > 0 && <ul className="hyro-trial-block-reasons" data-testid="hyro-automation-blockers">{automationStatus.blockers.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
             {operator.readiness.reasons.length > 0 && <ul className="hyro-trial-block-reasons" data-testid="hyro-readiness-reasons">{operator.readiness.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
             <div className="hyro-trial-runtime" data-testid="hyro-simulation-runtime">
                 <strong>SIMULATION {operator.simulation.state}</strong>
@@ -216,8 +233,11 @@ function FinalPreparation({ operator }) {
             <div className="hyro-trial-actions">
                 {!running && <button disabled={pending || operator.readiness.state !== "READY"} onClick={() => setConfirmation("START")} type="button">{operator.simulation.state === "STARTING" ? "STARTING…" : "シミュレーション START"}</button>}
                 {running && <button disabled={pending} onClick={() => setConfirmation("STOP")} type="button">シミュレーション STOP</button>}
-                <button disabled type="button">実Hyro START（未確認のため無効）</button>
+                {!automationRunning && <button disabled={!automationStartReady} onClick={operator.startAutomation} type="button">Hyro adapter START（発注なし）</button>}
+                {automationRunning && <button onClick={operator.stopAutomation} type="button">Hyro adapter STOP（新規発注遮断）</button>}
+                <button disabled type="button">実注文 START（明示承認前のため無効）</button>
             </div>
+            {operator.automation?.error && <p className="hyro-trial-error" role="alert">{operator.automation.error}</p>}
             {operator.actionError && <p className="hyro-trial-error" role="alert">{operator.actionError}</p>}
             {confirmation && (
                 <div className="hyro-trial-confirm" role="dialog" aria-modal="true" aria-label={`${confirmation} simulation confirmation`}>

@@ -63,7 +63,7 @@ test("readiness requires selected account and account-scoped valid saved setting
     assert.match(issued.reasons.join(" "), /読み取り専用/);
 });
 
-test("normal app integration is feature-gated and Hyro branch excludes production lifecycle handlers", async () => {
+test("normal app integration is feature-gated and exposes only bounded adapter lifecycle handlers", async () => {
     const [app, dashboard, surface, accountStatus] = await Promise.all([
         readFile(new URL("../../App.jsx", import.meta.url), "utf8"),
         readFile(new URL("../../pages/Dashboard.jsx", import.meta.url), "utf8"),
@@ -81,7 +81,9 @@ test("normal app integration is feature-gated and Hyro branch excludes productio
     assert.match(surface, /通常口座 — KuCoin/);
     assert.match(surface, /PROP口座 — HyroTrader/);
     assert.match(surface, /注文を送らないシミュレーション/);
-    assert.match(surface, /実Hyro START（未確認のため無効）/);
+    assert.match(surface, /Hyro adapter START（発注なし）/);
+    assert.match(surface, /実注文 START（明示承認前のため無効）/);
+    assert.match(surface, /STOP（新規発注遮断）/);
     assert.match(surface, /発行済みTrial（読み取り専用）/);
     assert.match(surface, /Hyro Terminalを開く/);
     assert.match(surface, /Hyro Core 25K 参考評価/);
@@ -91,7 +93,10 @@ test("normal app integration is feature-gated and Hyro branch excludes productio
     assert.doesNotMatch(surface, /authenticatedControlRequest|requestBotStop|live-order-entry|\/api\//);
     assert.match(accountStatus, /未確認値を0として表示しません/);
     assert.match(accountStatus, /ISSUED TRIAL \/ READ ONLY/);
-    assert.match(accountStatus, /実Hyro STARTは無効/);
+    assert.match(accountStatus, /実注文STARTは明示承認前のため無効/);
+    assert.match(accountStatus, /Trial公式ルール/);
+    assert.match(accountStatus, /Core 25K参考/);
+    assert.match(accountStatus, /hyro-automation-blockers/);
     assert.match(accountStatus, /進捗を更新/);
     assert.match(accountStatus, /古いデータ/);
 });
