@@ -216,6 +216,9 @@ function FinalPreparation({ operator }) {
                 <div><dt>実行方式</dt><dd>注文を送らないシミュレーション</dd></div>
                 <div><dt>READINESS</dt><dd data-testid="hyro-readiness">{operator.readiness.state}</dd></div>
                 <div><dt>Hyro adapter</dt><dd data-testid="hyro-automation-state">{automationStatus?.runtimeState || "NOT CHECKED"}</dd></div>
+                <div><dt>BOT manager</dt><dd>{automationStatus?.botManagerBinding || "UNBOUND"} / {automationStatus?.botLifecycleState || "UNBOUND"}</dd></div>
+                <div><dt>戦略loop</dt><dd>{automationStatus?.botLoopState || "UNBOUND"}</dd></div>
+                <div><dt>実効BOT発注権限</dt><dd>{automationStatus?.botExecutionAuthority || "DISABLED"}</dd></div>
                 <div><dt>新規発注権限</dt><dd>{automationStatus?.entryAllowed === true ? "ENABLED" : "DISABLED"}</dd></div>
                 <div><dt>約定照合</dt><dd>{automationStatus?.fillReconciliationStatus || "UNCONFIRMED"}</dd></div>
                 <div><dt>Trial公式ルール</dt><dd>{automationStatus?.trialRulesState || "UNCONFIRMED"}</dd></div>

@@ -31,6 +31,9 @@ export default function HyroTrialAccountStatus() {
                     <h3>Hyro automation</h3>
                     <dl className="hyro-trial-definition-grid">
                         <div><dt>Adapter</dt><dd>{automationStatus?.runtimeState || "NOT CHECKED"}</dd></div>
+                        <div><dt>BOT manager</dt><dd>{automationStatus?.botManagerBinding || "UNBOUND"} / {automationStatus?.botLifecycleState || "UNBOUND"}</dd></div>
+                        <div><dt>戦略loop</dt><dd>{automationStatus?.botLoopState || "UNBOUND"}</dd></div>
+                        <div><dt>実効BOT発注権限</dt><dd>{automationStatus?.botExecutionAuthority || "DISABLED"}</dd></div>
                         <div><dt>実行先</dt><dd>{automationStatus?.executionVenue || "未確認"}</dd></div>
                         <div><dt>新規発注</dt><dd>{automationStatus?.entryAllowed === true ? "ENABLED" : "DISABLED"}</dd></div>
                         <div><dt>対象照合</dt><dd>{automationStatus?.targetIdentityVerified === true ? "VERIFIED" : "UNCONFIRMED"}</dd></div>

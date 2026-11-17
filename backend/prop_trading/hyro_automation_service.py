@@ -2,15 +2,31 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
-from backend.accounts.models import AccountIdentity
+from backend.accounts.models import (
+    ACCOUNT_IDENTITY_SCHEMA_VERSION,
+    AccountId,
+    AccountIdentity,
+    AccountLifecycleState,
+    AccountType,
+    ExecutionMode,
+    ExecutionVenue,
+    PropPhase,
+    PropProgram,
+)
 from backend.execution.hyro_mcp_trading_adapter import (
     HyroMcpTradingAdapter,
+    HyroRuntimeState,
     HyroStrategyOrder,
     HyroTradingConfig,
+    HyroTradingError,
 )
+
+
+HYRO_AUTOMATION_ACCOUNT_ID = "acc_20000000000040008000000000000002"
 
 
 class HyroAutomationService:
@@ -25,26 +41,117 @@ class HyroAutomationService:
         self._config = config or HyroTradingConfig.from_environment()
         self._adapter = adapter or HyroMcpTradingAdapter(config=self._config)
         self._lock = RLock()
+        self._bound_manager = None
+        self._bound_engine = None
+        self._bound_sink = None
+
+    @staticmethod
+    def _default_manager():
+        from backend.bot_manager import get_bot_manager
+
+        return get_bot_manager()
+
+    @staticmethod
+    def _default_identity() -> AccountIdentity:
+        now = datetime.now(timezone.utc)
+        return AccountIdentity(
+            schema_version=ACCOUNT_IDENTITY_SCHEMA_VERSION,
+            account_id=AccountId(HYRO_AUTOMATION_ACCOUNT_ID),
+            account_type=AccountType.PROP,
+            execution_mode=ExecutionMode.EXTERNAL_SIMULATION,
+            execution_venue=ExecutionVenue.HYRO_MCP,
+            lifecycle_state=AccountLifecycleState.REGISTERED,
+            revision=1,
+            created_at=now,
+            updated_at=now,
+            prop_program=PropProgram.HYROTRADER,
+            prop_phase=PropPhase.FREE_TRIAL,
+        )
 
     def status(self) -> dict[str, Any]:
         with self._lock:
             result = self._adapter.status()
+            manager = self._bound_manager
+            from backend.runtime.governance_runtime import governance_state
             return {
                 **result,
                 "configured": self._config.ready,
                 "automationEnabled": self._config.enabled,
                 "browserOrderSubmissionAllowed": False,
                 "fillReconciliationStatus": "UNCONFIRMED_OUTPUT_CONTRACT",
+                "botManagerBinding": "BOUND" if manager is not None else "UNBOUND",
+                "botLifecycleState": str(getattr(manager, "lifecycle_state", "UNBOUND")),
+                "botLoopState": str(getattr(manager, "loop_state", "UNBOUND")),
+                "botExecutionAuthority": (
+                    "ENABLED"
+                    if manager is not None
+                    and result.get("runtimeState") == HyroRuntimeState.RUNNING.value
+                    and result.get("entryAllowed") is True
+                    and getattr(manager, "loop_state", None) == "RUNNING"
+                    and governance_state.get("execution_enabled") is True
+                    else "DISABLED"
+                ),
             }
 
-    def start(self) -> dict[str, Any]:
+    def start(self, *, manager: object | None = None) -> dict[str, Any]:
         with self._lock:
-            self._adapter.start()
-            return self.status()
+            if self._bound_manager is not None:
+                return self.status()
+            manager = manager or self._default_manager()
+            engine = getattr(manager, "engine", None)
+            if (
+                getattr(manager, "lifecycle_state", None) != "RUNNING"
+                or engine is None
+                or str(getattr(engine, "mode", "")).strip().lower() != "paper"
+                or getattr(manager, "loop_state", None) != "STOPPED"
+            ):
+                raise HyroTradingError("HYRO_BOT_MANAGER_MONITORING_START_REQUIRED")
+            from backend.runtime.governance_runtime import governance_state
+            if governance_state.get("execution_enabled") is not False:
+                raise HyroTradingError("HYRO_BOT_MANAGER_EXECUTION_MUST_BE_DISABLED")
+            try:
+                self._adapter.start()
+                sink = self.install_engine_route(engine, self._default_identity())
+                loop_result = manager.start_loop()
+                if loop_result.get("success") is not True:
+                    raise HyroTradingError("HYRO_BOT_MANAGER_LOOP_START_FAILED")
+                authority = manager.set_execution_enabled(True)
+                if authority.get("success") is not True:
+                    raise HyroTradingError("HYRO_BOT_MANAGER_AUTHORITY_START_FAILED")
+                self._bound_manager = manager
+                self._bound_engine = engine
+                self._bound_sink = sink
+                setattr(manager, "_hyro_automation_service", self)
+                return self.status()
+            except Exception as error:
+                self._adapter.stop()
+                try:
+                    manager.set_execution_enabled(False)
+                    manager.stop_loop()
+                except Exception:
+                    pass
+                from backend.prop_trading.hyro_strategy_order_bridge import remove_hyro_execution_route
+                remove_hyro_execution_route(engine)
+                if isinstance(error, HyroTradingError):
+                    raise
+                raise HyroTradingError("HYRO_BOT_MANAGER_WIRING_FAILED") from None
 
     def stop(self) -> dict[str, Any]:
         with self._lock:
             self._adapter.stop()
+            manager = self._bound_manager
+            engine = self._bound_engine
+            if manager is not None:
+                manager.set_execution_enabled(False)
+                manager.stop_loop()
+            if engine is not None:
+                from backend.prop_trading.hyro_strategy_order_bridge import remove_hyro_execution_route
+                remove_hyro_execution_route(engine)
+            if manager is not None and getattr(manager, "_hyro_automation_service", None) is self:
+                delattr(manager, "_hyro_automation_service")
+            self._bound_manager = None
+            self._bound_engine = None
+            self._bound_sink = None
             return self.status()
 
     def submit_strategy_order(self, intent: HyroStrategyOrder):
@@ -82,9 +189,33 @@ class HyroAutomationService:
         install_hyro_execution_route(engine, sink)
         return sink
 
+    def detach_bot_manager(self, manager: object) -> bool:
+        """Revoke Hyro authority before the owning BOT manager stops."""
+
+        with self._lock:
+            if self._bound_manager is not manager:
+                return False
+            self._adapter.stop()
+            manager.set_execution_enabled(False)
+            manager.stop_loop()
+            if self._bound_engine is not None:
+                from backend.prop_trading.hyro_strategy_order_bridge import remove_hyro_execution_route
+                remove_hyro_execution_route(self._bound_engine)
+            if getattr(manager, "_hyro_automation_service", None) is self:
+                delattr(manager, "_hyro_automation_service")
+            self._bound_manager = None
+            self._bound_engine = None
+            self._bound_sink = None
+            return True
+
 
 _service: HyroAutomationService | None = None
 _service_lock = RLock()
+
+
+def get_existing_hyro_automation_service() -> HyroAutomationService | None:
+    with _service_lock:
+        return _service
 
 
 def get_hyro_automation_service() -> HyroAutomationService:

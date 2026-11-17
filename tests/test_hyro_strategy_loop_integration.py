@@ -8,7 +8,7 @@ MCP adapter are composed together.  Only the MCP transport is synthetic.
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -30,12 +30,15 @@ from backend.execution.adapter_contracts import (
     OrderSide,
     OrderType,
 )
+from backend.bot_manager.bot_manager import BotManager
 from backend.execution.hyro_mcp_trading_adapter import (
     HyroFillState,
     HyroMcpTradingAdapter,
     HyroOrderState,
     HyroTradingConfig,
 )
+from backend.money_management.enums import MoneyManagementProfile, TradingMode
+from backend.money_management.models import MoneyManagementConfig
 from backend.money_management.loss_execution_guard_models import (
     LossExecutionEntryDecision,
     LossExecutionOperation,
@@ -45,6 +48,7 @@ from backend.money_management.loss_execution_integration import (
     LossExecutionAdmissionResult,
 )
 from backend.portfolio.portfolio_manager import PortfolioManager
+from backend.prop_trading.hyro_automation_service import HyroAutomationService
 from backend.prop_trading.hyro_strategy_order_bridge import (
     HyroAccountBindingError,
     HyroEngineOrderSink,
@@ -409,3 +413,155 @@ def test_non_hyro_account_and_secondary_operations_are_rejected_before_send():
     result = execution.submit_order(bound)
     assert result.result.status.value == "REJECTED"
     assert len(transport.count("place_order")) == 0
+
+
+def _manager_mm_config():
+    return MoneyManagementConfig(
+        MoneyManagementProfile.CAPITAL_PROTECTION_STANDARD,
+        TradingMode.PAPER,
+        Decimal("25000"), Decimal("0.50"), Decimal("100"),
+        Decimal("5"), Decimal("20"), Decimal("10"),
+        Decimal("5"), False,
+    )
+
+
+def _manager_start_config():
+    return {
+        "symbol": "BTCUSDT",
+        "exchange": "kucoin",
+        "mode": "paper",
+        "dry_run": True,
+        "risk_percent": 0.5,
+        "position_size": 100,
+        "max_drawdown_pct": 5,
+        "sl_percent": 1,
+        "tp_percent": 2,
+        "timeframe": "5m",
+        "trailing_stop": True,
+        "leverage": 5.0,
+    }
+
+
+def test_normal_bot_manager_start_strategy_hyro_reconcile_and_stop_path():
+    from backend.routers import positions as positions_router
+    from backend.runtime import runtime_registry
+
+    previous_governance = dict(governance_state)
+    previous_positions_engine = positions_router.engine
+    execution_runtime = (
+        getattr(runtime_registry.trading_runtime, "execution_runtime", None)
+        if runtime_registry.trading_runtime is not None
+        else None
+    )
+    previous_runtime_engine = (
+        getattr(execution_runtime, "engine", None)
+        if execution_runtime is not None
+        else None
+    )
+    manager = BotManager()
+    restarted_manager = None
+    manager.configure_money_management_config_provider(_manager_mm_config)
+    ws = Mock(connected=False, MARKET_TYPE="spot")
+    ws.start = Mock()
+    ws.stop = Mock()
+    transport = SyntheticHyroTransport()
+    adapter = HyroMcpTradingAdapter(
+        config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", TRIAL),
+        transport_factory=lambda _config: transport,
+        clock=FixedClock(),
+    )
+    service = HyroAutomationService(
+        adapter=adapter,
+        config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", TRIAL),
+    )
+
+    try:
+        with patch(
+            "backend.bot_manager.bot_manager.ExchangeFactory.create_market_ws",
+            return_value=ws,
+        ):
+            started = manager.start(_manager_start_config())
+        assert started["status"] == "started"
+        assert manager.lifecycle_state == "RUNNING"
+        assert manager.loop_state == "STOPPED"
+        assert governance_state["execution_enabled"] is False
+        assert getattr(manager.engine, "external_execution_venue", None) is None
+
+        manager.engine.price_manager = PriceManager(100.0)
+        from sizing_support import install_sizing
+        install_sizing(manager.engine)
+        manager.engine.set_execution_entry_guard(allow_entry)
+        manager.engine.on_price("BTCUSDT", 100.0)
+        automation = service.start(manager=manager)
+        assert automation["botManagerBinding"] == "BOUND"
+        assert automation["botLoopState"] == "RUNNING"
+        assert automation["botExecutionAuthority"] == "ENABLED"
+        assert manager.engine.external_execution_venue == "HYRO_MCP"
+
+        with manager.execution_authority_lock:
+            reservation = manager._begin_execution_admission("BOT")
+            try:
+                result = run_loop(manager.engine)
+            finally:
+                manager._end_execution_admission(reservation)
+        assert result["handoffExecuted"] is True, {k: result.get(k) for k in ("handoffBlockedReason", "executionRuntimeStatus", "executionAllowed", "governanceDecision", "runtime", "reason")}
+        assert len(transport.count("place_order")) == 1
+        assert manager.engine.last_external_execution["fillState"] == HyroFillState.UNKNOWN.value
+
+        manager.engine.last_execution_time = 0
+        manager.engine.last_signal_id = None
+        with manager.execution_authority_lock:
+            reservation = manager._begin_execution_admission("BOT")
+            try:
+                unresolved = run_loop(manager.engine)
+            finally:
+                manager._end_execution_admission(reservation)
+        assert unresolved["handoffExecuted"] is False
+        assert len(transport.count("place_order")) == 1
+
+        with patch.object(
+            manager, "_preserve_stopped_paper_engine_safety_snapshot",
+            return_value={},
+        ), patch.object(
+            manager, "_stopped_paper_snapshot_authority_state",
+            return_value={"valid": True},
+        ), patch("backend.bot_manager.bot_manager.time.sleep", return_value=None):
+            stopped = manager.stop()
+        assert stopped["status"] == "error", stopped
+        assert stopped["reason"] == "POSITION_REMAINING"
+        assert service.status()["botManagerBinding"] == "UNBOUND"
+        assert service.status()["botExecutionAuthority"] == "DISABLED"
+        assert len(transport.count("place_order")) == 1
+        assert transport.mutations() == {"place_order"}
+        assert not hasattr(manager, "_hyro_automation_service")
+
+        restarted_manager = BotManager()
+        restarted_manager.configure_money_management_config_provider(_manager_mm_config)
+        ws2 = Mock(connected=False, MARKET_TYPE="spot")
+        ws2.start = Mock()
+        ws2.stop = Mock()
+        with patch(
+            "backend.bot_manager.bot_manager.ExchangeFactory.create_market_ws",
+            return_value=ws2,
+        ):
+            restarted = restarted_manager.start(_manager_start_config())
+        assert restarted["status"] == "started"
+        assert restarted_manager.loop_state == "STOPPED"
+        assert governance_state["execution_enabled"] is False
+        assert getattr(restarted_manager.engine, "external_execution_venue", None) is None
+    finally:
+        cleanup_manager = restarted_manager if restarted_manager is not None else manager
+        if cleanup_manager.lifecycle_state == "RUNNING":
+            with patch.object(
+                cleanup_manager, "_preserve_stopped_paper_engine_safety_snapshot",
+                return_value={},
+            ), patch.object(
+                cleanup_manager, "_stopped_paper_snapshot_authority_state",
+                return_value={"valid": True},
+            ), patch("backend.bot_manager.bot_manager.time.sleep", return_value=None):
+                cleanup_manager.stop()
+        governance_state.clear()
+        governance_state.update(previous_governance)
+        positions_router.set_engine(previous_positions_engine)
+        if execution_runtime is not None:
+            execution_runtime.set_engine(previous_runtime_engine)

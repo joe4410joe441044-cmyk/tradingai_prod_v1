@@ -114,6 +114,8 @@ export const syntheticHyroTrialClient = Object.freeze({
             configured: false, automationEnabled: false,
             browserOrderSubmissionAllowed: false,
             fillReconciliationStatus: "UNCONFIRMED_OUTPUT_CONTRACT",
+            botManagerBinding: "UNBOUND", botLifecycleState: "UNBOUND",
+            botLoopState: "UNBOUND", botExecutionAuthority: "DISABLED",
             trialRulesState: "UNCONFIRMED", trialRulesCode: "ISOLATED_PREVIEW_NO_TRADING",
             core25kReferenceState: "UNCONFIRMED", core25kReferenceCode: "ISOLATED_PREVIEW_NO_TRADING",
             riskObservedAt: null, riskSourceTimestamp: null,
