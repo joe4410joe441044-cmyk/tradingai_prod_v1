@@ -236,8 +236,8 @@ function FinalPreparation({ operator }) {
             <div className="hyro-trial-actions">
                 {!running && <button disabled={pending || operator.readiness.state !== "READY"} onClick={() => setConfirmation("START")} type="button">{operator.simulation.state === "STARTING" ? "STARTING…" : "シミュレーション START"}</button>}
                 {running && <button disabled={pending} onClick={() => setConfirmation("STOP")} type="button">シミュレーション STOP</button>}
-                {!automationRunning && <button disabled={!automationStartReady} onClick={operator.startAutomation} type="button">Hyro adapter START（発注なし）</button>}
-                {automationRunning && <button onClick={operator.stopAutomation} type="button">Hyro adapter STOP（新規発注遮断）</button>}
+                {!automationRunning && <button disabled={!automationStartReady} onClick={operator.startAutomation} type="button">Hyro BOT START（新規発注権限を有効化）</button>}
+                {automationRunning && <button onClick={operator.stopAutomation} type="button">Hyro BOT STOP（新規発注遮断）</button>}
                 <button disabled type="button">実注文 START（明示承認前のため無効）</button>
             </div>
             {operator.automation?.error && <p className="hyro-trial-error" role="alert">{operator.automation.error}</p>}

@@ -81,7 +81,7 @@ test("normal app integration is feature-gated and exposes only bounded adapter l
     assert.match(surface, /通常口座 — KuCoin/);
     assert.match(surface, /PROP口座 — HyroTrader/);
     assert.match(surface, /注文を送らないシミュレーション/);
-    assert.match(surface, /Hyro adapter START（発注なし）/);
+    assert.match(surface, /Hyro BOT START（新規発注権限を有効化）/);
     assert.match(surface, /実注文 START（明示承認前のため無効）/);
     assert.match(surface, /STOP（新規発注遮断）/);
     assert.match(surface, /発行済みTrial（読み取り専用）/);

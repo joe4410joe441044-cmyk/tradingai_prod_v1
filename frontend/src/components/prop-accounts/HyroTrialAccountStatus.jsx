@@ -47,7 +47,7 @@ export default function HyroTrialAccountStatus() {
                     <p className="hyro-trial-block-reasons" data-testid="hyro-automation-blockers">
                         {automationStatus?.blockers?.length ? automationStatus.blockers.join(" / ") : "阻害理由なし"}
                     </p>
-                    <small>START／STOPはadapterの新規発注受付だけを制御します。既存注文の取消や建玉決済は自動実行しません。Trial公式ルールとCore 25K参考値は別々に判定します。</small>
+                    <small>STARTはBOT managerのHyro route・strategy loop・新規発注authorityを有効化し、STOPは新規送信を遮断します。既存注文の取消や建玉決済は自動実行しません。Trial公式ルールとCore 25K参考値は別々に判定します。</small>
                 </section>
                 <div className="hyro-trial-status-grid">
                     <div><span>取得状態</span><strong>{operator.challengeList.quality}</strong></div>
