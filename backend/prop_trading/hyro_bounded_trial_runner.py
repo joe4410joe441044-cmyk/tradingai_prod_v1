@@ -121,6 +121,46 @@ class BoundedTrialCoordinator:
         self.clock = clock
         self.mutations = {"place": 0, "cancel": 0, "close": 0}
 
+    @staticmethod
+    def _validate_inventory(discovery: object) -> None:
+        tools = {
+            getattr(tool, "name", None): tool
+            for tool in getattr(discovery, "tools", ())
+        }
+        contracts = {
+            "get_challenge": (["challengePublicId"], False),
+            "get_stage_metrics": (["stagePublicId"], False),
+            "get_instruments": (["challengePublicId"], True),
+            "preview_order": (
+                ["challengePublicId", "symbol", "side", "orderType", "qty"], True,
+            ),
+            "place_order": (
+                ["challengePublicId", "symbol", "side", "orderType", "qty"], True,
+            ),
+            "list_open_orders": (["challengePublicId"], True),
+            "list_positions": (["challengePublicId"], True),
+            "cancel_order": (["challengePublicId", "symbol"], True),
+            "close_position": (["challengePublicId", "symbol"], True),
+        }
+        for name, (fields, needs_trade) in contracts.items():
+            tool = tools.get(name)
+            schema = getattr(tool, "input_schema", None)
+            required = schema.get("required") if isinstance(schema, Mapping) else None
+            description = getattr(tool, "description", None)
+            text = description.lower() if isinstance(description, str) else ""
+            mentions_trade = (
+                "trade scope" in text or "requires the `trade` scope" in text
+            )
+            if (
+                not isinstance(schema, Mapping)
+                or schema.get("type") != "object"
+                or not isinstance(required, list)
+                or any(field not in required for field in fields)
+                or mentions_trade is not needs_trade
+            ):
+                raise BoundedTrialError("HYRO_BOUNDED_TOOL_CONTRACT_MISMATCH")
+
+
     def _call(self, name: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         payload, _result_format = self.transport.call_tool_object(name, arguments)
         if not isinstance(payload, Mapping):
@@ -169,7 +209,8 @@ class BoundedTrialCoordinator:
             raise BoundedTrialError("HYRO_TRIAL_EXPIRED")
         if (expiry - now).total_seconds() > 31 * 24 * 60 * 60:
             raise BoundedTrialError("HYRO_TRIAL_EXPIRY_CONFIRMATION_UNSAFE")
-        self.transport.initialize_and_list_tools()
+        discovery = self.transport.initialize_and_list_tools()
+        self._validate_inventory(discovery)
         challenge = self._call("get_challenge", {"challengePublicId": self.trial_public_id})
         if challenge.get("publicId") != self.trial_public_id:
             raise BoundedTrialError("HYRO_CHALLENGE_ID_MISMATCH")

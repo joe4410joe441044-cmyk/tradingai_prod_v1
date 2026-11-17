@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.prop_trading.hyro_bounded_trial_runner import BoundedTrialCoordinator, BoundedTrialError, OwnerRunLock
+from scripts import cc_hyro_bounded_trial_runner as runner_script
 from scripts.cc_hyro_bounded_trial_runner import NormalBotManagerDriver
 
 NOW = datetime(2026, 11, 18, tzinfo=timezone.utc)
@@ -79,6 +80,23 @@ def test_one_shot_uses_minimum_and_finishes_flat():
     assert result["mutationCounts"] == {"place": 1, "cancel": 0, "close": 0}
     assert result["containment"]["contained"] is True
     assert result["fillState"] == "UNKNOWN"
+
+
+def test_inventory_contract_mismatch_stops_before_account_read():
+    transport = Transport()
+    discovery = transport.initialize_and_list_tools()
+    discovery.tools[0].input_schema["required"] = []
+    transport.initialize_and_list_tools = lambda: discovery
+    with pytest.raises(BoundedTrialError, match="HYRO_BOUNDED_TOOL_CONTRACT_MISMATCH"):
+        subject(transport).run()
+    assert transport.calls == []
+
+
+def test_owner_state_is_private_and_value_free(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_script, "REPO_ROOT", tmp_path)
+    path = runner_script._write_owner_state({"status": "COMPLETE", "fillState": "UNKNOWN"})
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.read_text(encoding="utf-8") == '{"fillState": "UNKNOWN", "status": "COMPLETE"}\n'
 
 
 def test_partial_exposure_cancel_close_once_despite_ambiguous_results():

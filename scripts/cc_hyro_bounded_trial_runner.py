@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import getpass
 import json
+import os
 from pathlib import Path
 import signal
 import sys
@@ -211,6 +212,18 @@ def _parse_expiry(value: str) -> datetime:
     return parsed
 
 
+def _write_owner_state(payload):
+    directory = REPO_ROOT / "tmp" / "chatgpt_reviews"
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
+    path = directory / f"cc_hyro_bounded_trial_run_{stamp}.json"
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, sort_keys=True)
+        handle.write("\n")
+    return path
+
+
 def main() -> int:
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         print("FAILED_SAFE_CODE=TTY_REQUIRED", file=sys.stderr)
@@ -243,7 +256,7 @@ def main() -> int:
         HyroMcpHttpConfig(
             credential_reference="HYRO_MCP_TRADING_TOKEN",
             endpoint=HYRO_OFFICIAL_MCP_ENDPOINT, allow_network=True,
-            timeout_seconds=15,
+            timeout_seconds=3,
         ),
         _MemoryCredential(trading), allowed_tool_names=DISCOVERY_TOOLS,
     )
@@ -261,7 +274,9 @@ def main() -> int:
         "containment": result["containment"],
         "mutationCounts": result["mutationCounts"],
     }
+    state_path = _write_owner_state(safe)
     print(json.dumps(safe, sort_keys=True))
+    print(f"OWNER_STATE_PATH={state_path}")
     return 0 if result["containment"]["contained"] else 3
 
 
