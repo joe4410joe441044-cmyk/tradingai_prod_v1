@@ -8,6 +8,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from backend.auth.dependencies import require_operator_session
+from backend.prop_trading.hyro_pretrade_state_service import (
+    HyroPretradeStateError,
+    HyroPretradeStateService,
+)
 from backend.prop_trading.hyro_trial_read_service import (
     HyroTrialReadError,
     HyroTrialReadService,
@@ -33,9 +37,22 @@ def _same_origin(request: Request) -> bool:
 
 def create_hyro_trial_read_router(
     service: HyroTrialReadService | None = None,
+    pretrade_service: HyroPretradeStateService | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/prop-accounts/hyro-trial", tags=["hyro-trial-read"])
     reader = service or HyroTrialReadService()
+    pretrade_reader = pretrade_service or HyroPretradeStateService()
+
+    @router.get("/pretrade")
+    def pretrade(_identity: str = Depends(require_operator_session)) -> JSONResponse:
+        try:
+            state = pretrade_reader.latest()
+        except HyroPretradeStateError as error:
+            return JSONResponse(
+                status_code=error.status_code,
+                content={"ok": False, "error": {"code": error.safe_code}},
+            )
+        return JSONResponse(status_code=200, content={"ok": True, "pretrade": state})
 
     @router.post("/refresh")
     def refresh(

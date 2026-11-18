@@ -3,6 +3,7 @@ import {
     createContext,
     useCallback,
     useContext,
+    useEffect,
     useMemo,
     useRef,
     useState,
@@ -12,11 +13,17 @@ import {
     EMPTY_HYRO_SETTINGS,
     HYRO_TRIAL_OPERATOR_ENABLED,
     deriveHyroCoreReference,
+    deriveHyroSettingsRevision,
     deriveHyroTrialAccountStatus,
     deriveHyroTrialReadiness,
     DEFAULT_HYRO_TRIAL_CLIENT,
+    isHyroPretradeReadyState,
     validateHyroTrialSettings,
 } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
+import {
+    HYRO_PRETRADE_MAX_AGE_MS,
+    hyroPretradeFreshness,
+} from "../../features/prop-accounts/hyroTrialPretradeApi.js";
 
 const HyroTrialOperatorContext = createContext(null);
 
@@ -52,11 +59,13 @@ export function HyroTrialOperatorProvider({
     const [counts, setCounts] = useState({ externalNetworkCalls: 0, orderCalls: 0 });
     const [refreshState, setRefreshState] = useState({ state: "SNAPSHOT_STALE", previousAt: null, updatedAt: null, error: null });
     const [automation, setAutomation] = useState({ state: "NOT_CHECKED", status: null, error: null });
+    const [pretrade, setPretrade] = useState({ state: "NOT_CHECKED", result: null, error: null });
     const modeRef = useRef(accountMode);
     const requestGeneration = useRef(0);
     const automationGeneration = useRef(0);
     const lifecycleToken = useRef(null);
     const refreshToken = useRef(null);
+    const pretradeToken = useRef(null);
 
     const selectAccountMode = useCallback((mode) => {
         if (!enabled || !["KUCOIN", "HYRO"].includes(mode)) return;
@@ -73,6 +82,7 @@ export function HyroTrialOperatorProvider({
             ? { state: "IDLE", quality: "UNKNOWN", items: current.items, error: null }
             : current);
         setAutomation({ state: "NOT_CHECKED", status: null, error: null });
+        setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setActionError(null);
     }, [enabled]);
 
@@ -134,6 +144,12 @@ export function HyroTrialOperatorProvider({
         ? drafts[selectedChallengeId] ?? EMPTY_HYRO_SETTINGS
         : EMPTY_HYRO_SETTINGS;
     const selectedSavedSettings = selectedChallengeId ? savedSettings[selectedChallengeId] ?? null : null;
+    const selectedSettingsRevision = deriveHyroSettingsRevision(selectedSavedSettings);
+    const effectivePretrade = useMemo(() => (
+        pretrade.settingsRevision
+        && pretrade.settingsRevision !== selectedSettingsRevision
+    ) ? { state: "NOT_CHECKED", result: null, error: null, settingsRevision: null } : pretrade,
+    [pretrade, selectedSettingsRevision]);
 
     const selectChallenge = useCallback((challengeId) => {
         const exists = challengeList.items.some(({ id }) => id === challengeId);
@@ -141,11 +157,13 @@ export function HyroTrialOperatorProvider({
         refreshToken.current = null;
         setRefreshState(staleRefreshState());
         setSelectedChallengeId(exists ? challengeId : "");
+        setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setActionError(null);
     }, [challengeList.items]);
 
     const updateDraft = useCallback((name, value) => {
         if (!selectedChallengeId || !Object.hasOwn(EMPTY_HYRO_SETTINGS, name)) return;
+        setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setDrafts((current) => ({
             ...current,
             [selectedChallengeId]: {
@@ -167,6 +185,7 @@ export function HyroTrialOperatorProvider({
             return false;
         }
         setSavedSettings((current) => ({ ...current, [selectedChallengeId]: { ...selectedDraft } }));
+        setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setActionError(null);
         return true;
     }, [selectedChallengeId, selectedDraft]);
@@ -234,6 +253,65 @@ export function HyroTrialOperatorProvider({
             if (lifecycleToken.current === token) lifecycleToken.current = null;
         }
     }, [client, now, simulation]);
+
+    const runReadOnlyPretrade = useCallback(async () => {
+        if (
+            selectedChallenge?.readKind !== "ISSUED_READ_ONLY"
+            || !selectedSavedSettings
+            || pretradeToken.current
+            || typeof client.runReadOnlyPretrade !== "function"
+        ) return false;
+        const token = {};
+        pretradeToken.current = token;
+        const generation = requestGeneration.current;
+        const challengeId = selectedChallenge.id;
+        setPretrade({ state: "CHECKING", result: null, error: null });
+        try {
+            const result = await client.runReadOnlyPretrade();
+            if (generation !== requestGeneration.current || selectedChallengeId !== challengeId) return false;
+            const blockers = Array.isArray(result?.blockers) ? result.blockers : ["PREFLIGHT_RESULT_INVALID"];
+            const ready = isHyroPretradeReadyState(result?.state) && blockers.length === 0;
+            const expired = ready && result?.state === "READY" && !hyroPretradeFreshness(result).fresh;
+            setCounts((current) => ({
+                externalNetworkCalls: current.externalNetworkCalls + Number(result?.externalNetworkCalls || 0),
+                orderCalls: current.orderCalls + Number(result?.orderCalls || 0),
+            }));
+            setPretrade({
+                state: expired ? "EXPIRED" : ready ? result.state : "BLOCKED",
+                result,
+                error: blockers.length
+                    ? blockers.join(" / ")
+                    : expired ? "PRETRADE_STATE_EXPIRED" : null,
+                settingsRevision: deriveHyroSettingsRevision(selectedSavedSettings),
+            });
+            return ready && !expired;
+        } catch {
+            if (generation === requestGeneration.current && selectedChallengeId === challengeId) {
+                setPretrade({ state: "FAILED", result: null, error: "READ_ONLY_PREFLIGHT_FAILED" });
+            }
+            return false;
+        } finally {
+            if (pretradeToken.current === token) pretradeToken.current = null;
+        }
+    }, [client, selectedChallenge, selectedChallengeId, selectedSavedSettings]);
+
+    useEffect(() => {
+        if (pretrade.state !== "READY" || pretrade.result?.state !== "READY") return undefined;
+        const observedAt = Date.parse(pretrade.result.observedAt);
+        if (!Number.isFinite(observedAt)) {
+            setPretrade((current) => current.state === "READY"
+                ? { ...current, state: "EXPIRED", error: "PRETRADE_STATE_EXPIRED" }
+                : current);
+            return undefined;
+        }
+        const remaining = observedAt + HYRO_PRETRADE_MAX_AGE_MS - Date.now();
+        const timer = globalThis.setTimeout(() => {
+            setPretrade((current) => current.state === "READY"
+                ? { ...current, state: "EXPIRED", error: "PRETRADE_STATE_EXPIRED" }
+                : current);
+        }, Math.max(0, remaining) + 1);
+        return () => globalThis.clearTimeout(timer);
+    }, [pretrade]);
 
     const startAutomation = useCallback(async () => {
         if (automation.state !== "READY" || automation.status?.runtimeState !== "STOPPED" || typeof client.startAutomation !== "function") return false;
@@ -340,6 +418,9 @@ export function HyroTrialOperatorProvider({
         startSimulation,
         stopSimulation,
         automation,
+        pretrade: effectivePretrade,
+        settingsRevision: selectedSettingsRevision,
+        runReadOnlyPretrade,
         startAutomation,
         stopAutomation,
         actionError,
@@ -352,7 +433,7 @@ export function HyroTrialOperatorProvider({
         refreshIssuedProgress, refreshState,
         enabled, loadChallenges, readiness, saveSelectedSettings, selectAccountMode,
         selectChallenge, selectedChallenge, selectedChallengeId, selectedDraft,
-        selectedSavedSettings, simulation, startSimulation, stopSimulation, automation, startAutomation, stopAutomation, updateDraft,
+        selectedSavedSettings, effectivePretrade, selectedSettingsRevision, simulation, startSimulation, stopSimulation, automation, runReadOnlyPretrade, startAutomation, stopAutomation, updateDraft,
     ]);
 
     return <HyroTrialOperatorContext.Provider value={value}>{children}</HyroTrialOperatorContext.Provider>;

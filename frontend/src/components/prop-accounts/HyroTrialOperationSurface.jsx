@@ -186,6 +186,51 @@ function Settings({ operator }) {
     );
 }
 
+function PretradeConfirmation({ operator }) {
+    if (operator.selectedChallenge?.readKind !== "ISSUED_READ_ONLY") return null;
+    const result = operator.pretrade.result;
+    const ready = ["READY", "READY_SAMPLE"].includes(operator.pretrade.state);
+    const settings = operator.selectedSavedSettings;
+    const missing = result ? [] : ["事前照会結果が未取得です"];
+    return (
+        <section className="hyro-trial-section" data-testid="hyro-pretrade-confirmation">
+            <header><span>3</span><h3>読み取り事前照会 / 注文前の最終確認</h3></header>
+            <p className="hyro-trial-warning">実行時はTTYの非表示入力を使い、token・Trial IDをブラウザ・引数・履歴・ログへ渡しません。この画面から注文は送信できません。結果はソースへ埋め込まず、隔離Backendが最新の事前照会JSONを読み取ります。</p>
+            <div className="hyro-trial-actions">
+                <button disabled={!operator.selectedSavedSettings || operator.pretrade.state === "CHECKING"} onClick={operator.runReadOnlyPretrade} type="button">{operator.pretrade.state === "CHECKING" ? "読み取り確認中…" : "読み取り事前照会（注文なし）"}</button>
+                <strong data-testid="hyro-pretrade-state">{operator.pretrade.state}</strong>
+            </div>
+            <dl className="hyro-trial-definition-grid" data-testid="hyro-pretrade-readiness">
+                <div><dt>画面準備状態</dt><dd>{ready ? "CONFIRMED" : "NOT CONFIRMED"}</dd></div>
+                <div><dt>外部発注の許可状態</dt><dd>DISABLED — 明示承認前</dd></div>
+                <div><dt>固定注文範囲</dt><dd>BTCUSDT / BUY / MARKET / 1x のみ</dd></div>
+                <div><dt>データ期限</dt><dd>取得から5分。再読込・口座/stage切替・設定変更でも失効</dd></div>
+            </dl>
+            {operator.pretrade.error && <p className="hyro-trial-error" role="alert">阻害理由: {operator.pretrade.error}</p>}
+            {missing.map((reason) => <p className="hyro-trial-error" key={reason} role="status">{reason}</p>)}
+            {result && <>
+                <dl className="hyro-trial-definition-grid" data-testid="hyro-pretrade-details">
+                    <div><dt>対象Trial</dt><dd>{result.target.account}</dd></div><div><dt>Stage</dt><dd>{result.target.stage}</dd></div>
+                    <div><dt>期限</dt><dd>{result.target.expiry}</dd></div><div><dt>取得時刻</dt><dd>{result.observedAt}</dd></div>
+                    <div><dt>取得元</dt><dd>{shown(result.source)}</dd></div><div><dt>戦略</dt><dd>{shown(settings?.strategy)}</dd></div>
+                    <div><dt>1取引リスク</dt><dd>{settings ? `${settings.riskPerTradePercent}%` : "未確認"}</dd></div>
+                    <div><dt>日次損失上限</dt><dd>{settings ? `${settings.dailyLossLimitPercent}%` : "未確認"}</dd></div><div><dt>最大損失上限</dt><dd>{settings ? `${settings.maximumLossPercent}%` : "未確認"}</dd></div>
+                    <div><dt>設定revision</dt><dd>{shown(operator.settingsRevision)}</dd></div><div><dt>Trial公式ルール</dt><dd>{shown(operator.selectedChallenge?.status)} / 公式判定は別途未確認</dd></div>
+                    <div><dt>Core 25K参考</dt><dd>{operator.coreReference?.overall || "UNKNOWN"} — 公式判定ではありません</dd></div><div><dt>注文案</dt><dd>{result.order.symbol} / {result.order.side} / {result.order.type}</dd></div>
+                    <div><dt>Leverage</dt><dd>{result.order.leverage}</dd></div><div><dt>参考価格</dt><dd>{shown(result.order.referencePrice)}</dd></div>
+                    <div><dt>実測quantity</dt><dd>{result.order.quantity}</dd></div><div><dt>想定元本</dt><dd>{result.order.estimatedNotional}（上限100 USDT以内）</dd></div>
+                    <div><dt>初期margin</dt><dd>{shown(result.order.initialMargin)}</dd></div><div><dt>fees+slippage</dt><dd>{shown(result.order.allInCost)}</dd></div>
+                    <div><dt>instrument制約</dt><dd>{shown(result.order.instrumentConstraints)}</dd></div><div><dt>新規送信上限</dt><dd>{result.order.maximumSubmissions}回</dd></div>
+                    <div><dt>損失監視閾値</dt><dd>{result.containment.lossMonitoringThreshold}</dd></div><div><dt>監視期限</dt><dd>{result.containment.monitoringDeadline}</dd></div>
+                    <div><dt>STOP</dt><dd>{shown(result.containment.stop)}</dd></div><div><dt>Fill</dt><dd>{result.containment.fill}</dd></div>
+                </dl>
+                <ul className="hyro-trial-block-reasons"><li>取消: {result.containment.cancel}</li><li>決済: {result.containment.close}</li><li>25 USDTの監視閾値は損失額の保証ではありません。遅延・スリッページにより損失は増え得ます。</li><li>hard killや応答不明のcloseでは終了確認が残り得ます。</li><li>約定未確定はUNKNOWNとして扱い、注文一覧の消失や建玉変化だけで約定確定にしません。</li><li>最終承認時はCore 25K参考基準で試す方針を確認します。Trialの再作成・購入は自動実行しません。</li></ul>
+                <button disabled type="button">{ready ? "実注文は別の明示承認待ち" : "阻害理由の解消前は送信不可"}</button>
+            </>}
+        </section>
+    );
+}
+
 function FinalPreparation({ operator }) {
     const [confirmation, setConfirmation] = useState(null);
     const running = operator.simulation.state === "RUNNING";
@@ -208,7 +253,7 @@ function FinalPreparation({ operator }) {
     };
     return (
         <section className="hyro-trial-section hyro-trial-final" data-testid="hyro-final-preparation">
-            <header><span>3</span><h3>FINAL PREPARATION / START / READINESS</h3></header>
+            <header><span>4</span><h3>FINAL PREPARATION / START / READINESS</h3></header>
             <dl className="hyro-trial-definition-grid">
                 <div><dt>対象口座</dt><dd>{shown(operator.selectedChallenge?.accountName)}</dd></div>
                 <div><dt>適用戦略</dt><dd>{shown(operator.selectedSavedSettings?.strategy)}</dd></div>
@@ -266,6 +311,7 @@ function HyroTrialPanel() {
                 <ChallengeSelection operator={operator} />
                 <CoreReferencePanel operator={operator} />
                 <Settings operator={operator} />
+                <PretradeConfirmation operator={operator} />
                 <FinalPreparation operator={operator} />
             </div>
         </div>

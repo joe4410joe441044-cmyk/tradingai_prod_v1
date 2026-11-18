@@ -9,6 +9,11 @@ import {
     startHyroAutomation,
     stopHyroAutomation,
 } from "./hyroAutomationApi.js";
+import {
+    fetchHyroPretrade,
+    isHyroPretradeReadyState,
+    validateHyroPretrade,
+} from "./hyroTrialPretradeApi.js";
 
 export const HYRO_TRIAL_OPERATOR_FLAG = "VITE_HYRO_TRIAL_OPERATOR_ENABLED";
 export const HYRO_TRIAL_OPERATOR_PREVIEW_FLAG = "VITE_HYRO_TRIAL_OPERATOR_PREVIEW_ENABLED";
@@ -74,6 +79,20 @@ const delay = (milliseconds) => new Promise((resolve) => {
     globalThis.setTimeout(resolve, milliseconds);
 });
 
+export const SYNTHETIC_PRETRADE_RESULT = Object.freeze({
+    state: "READY_SAMPLE",
+    source: "IN_MEMORY_PREFLIGHT_FIXTURE",
+    observedAt: "2026-11-18T04:00:00+09:00",
+    target: Object.freeze({ account: "Hyro Terminal 無料Trial — 25,000 USDT", accountVerified: true, stage: "EVALUATION", expiry: "2026-11-19T00:00:00+09:00" }),
+    order: Object.freeze({ symbol: "BTCUSDT", side: "BUY", type: "MARKET", leverage: "1x", quantity: "0.001", estimatedNotional: "50 USDT", maximumSubmissions: 1, referencePrice: "50,000 USDT", initialMargin: "50 USDT", allInCost: "0.2 USDT", instrumentConstraints: "qtyStep / minOrderQty / maxOrderQty / minNotional PREFLIGHT_VERIFIED" }),
+    containment: Object.freeze({ lossMonitoringThreshold: "25 USDT（保証ではありません）", monitoringDeadline: "30秒", cancel: "同一orderLinkIdの未約定注文のみ最大1回", close: "preflight flat後のone-way建玉1件のみreduce-only最大1回", fill: "UNKNOWN unless independently confirmed", stop: "place直後に新規entryを遮断。取消・決済の代用ではない" }),
+    blockers: Object.freeze([]),
+    toolCalls: "READ_OR_PREVIEW_ONLY_SAMPLE",
+    mutationCalls: 0,
+    externalNetworkCalls: 0,
+    orderCalls: 0,
+});
+
 export const syntheticHyroTrialClient = Object.freeze({
     async checkConnection() {
         await delay(80);
@@ -101,6 +120,10 @@ export const syntheticHyroTrialClient = Object.freeze({
     async stopSimulation() {
         await delay(80);
         return Object.freeze({ state: "STOPPED", orderCalls: 0 });
+    },
+    async runReadOnlyPretrade() {
+        await delay(80);
+        return SYNTHETIC_PRETRADE_RESULT;
     },
     async getAutomationStatus() {
         return Object.freeze({ ok: true, automation: Object.freeze({
@@ -134,6 +157,22 @@ export const authenticatedHyroTrialClient = Object.freeze({
     getAutomationStatus: getHyroAutomationStatus,
     startAutomation: startHyroAutomation,
     stopAutomation: stopHyroAutomation,
+    async runReadOnlyPretrade() {
+        const result = await fetchHyroPretrade();
+        if (!result.ok) {
+            return Object.freeze({
+                state: "BLOCKED",
+                blockers: Object.freeze([result.code]),
+                externalNetworkCalls: 0,
+                orderCalls: 0,
+            });
+        }
+        return Object.freeze({
+            ...result.pretrade,
+            externalNetworkCalls: 0,
+            orderCalls: 0,
+        });
+    },
 });
 
 export const DEFAULT_HYRO_TRIAL_CLIENT = HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW
@@ -151,6 +190,8 @@ export function deriveHyroCoreReference(challenge) {
         : null;
 }
 
+export { isHyroPretradeReadyState, validateHyroPretrade };
+
 export function validateHyroTrialSettings(settings) {
     const errors = [];
     if (!String(settings?.strategy || "").trim()) errors.push("戦略を選択してください");
@@ -165,6 +206,21 @@ export function validateHyroTrialSettings(settings) {
         }
     }
     return Object.freeze({ valid: errors.length === 0, errors: Object.freeze(errors) });
+}
+
+export function deriveHyroSettingsRevision(settings) {
+    if (!settings) return null;
+    const source = JSON.stringify([
+        settings.strategy,
+        settings.riskPerTradePercent,
+        settings.dailyLossLimitPercent,
+        settings.maximumLossPercent,
+    ]);
+    let hash = 0;
+    for (let index = 0; index < source.length; index += 1) {
+        hash = ((hash << 5) - hash + source.charCodeAt(index)) >>> 0;
+    }
+    return `rev-${hash.toString(16).padStart(8, "0")}`;
 }
 
 export function deriveHyroTrialReadiness({ selectedChallenge, savedSettings, simulation }) {
