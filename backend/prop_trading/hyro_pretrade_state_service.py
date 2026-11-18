@@ -20,6 +20,7 @@ STATE_SUFFIX = ".json"
 MAX_STATE_AGE_SECONDS = 300
 MAX_STATE_BYTES = 64 * 1024
 
+_STATE_NAME = re.compile(r"^cc_hyro_pretrade_\d{8}_\d{6}Z\.json$")
 _FORBIDDEN_KEY = re.compile(
     r"token|secret|credential|authorization|publicid|trialid|accountid",
     re.IGNORECASE,
@@ -185,7 +186,7 @@ class HyroPretradeStateService:
         try:
             candidates = [
                 path for path in self._directory.glob(f"{STATE_PREFIX}*{STATE_SUFFIX}")
-                if path.is_file() and not path.is_symlink()
+                if _STATE_NAME.match(path.name) and path.is_file() and not path.is_symlink()
             ]
         except OSError:
             raise HyroPretradeStateError("HYRO_PRETRADE_STATE_NOT_FOUND", 404) from None

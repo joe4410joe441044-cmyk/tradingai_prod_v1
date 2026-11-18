@@ -72,15 +72,15 @@ def test_stale_latest_is_marked_but_projection_is_finite(tmp_path):
 
 
 def test_latest_file_wins_and_symlinks_are_ignored(tmp_path):
-    older = write_state(tmp_path, payload(mutationCalls=1), name="cc_hyro_pretrade_old.json")
-    newer = write_state(tmp_path, payload(), name="cc_hyro_pretrade_new.json")
+    older = write_state(tmp_path, payload(mutationCalls=1), name="cc_hyro_pretrade_20261118_045000Z.json")
+    newer = write_state(tmp_path, payload(), name="cc_hyro_pretrade_20261118_050000Z.json")
     os.utime(older, (1, 1))
     target = tmp_path / "outside.json"
     target.write_text(json.dumps(payload()), encoding="utf-8")
-    (tmp_path / "cc_hyro_pretrade_link.json").symlink_to(target)
+    (tmp_path / "cc_hyro_pretrade_20261118_060000Z.json").symlink_to(target)
     result = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
     assert result["state"] == "READY"
-    assert newer.name == "cc_hyro_pretrade_new.json"
+    assert newer.name == "cc_hyro_pretrade_20261118_050000Z.json"
 
 
 @pytest.mark.parametrize(
@@ -106,6 +106,15 @@ def test_forbidden_identifier_key_is_rejected(tmp_path):
     with pytest.raises(HyroPretradeStateError) as error:
         HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
     assert error.value.safe_code == "HYRO_PRETRADE_STATE_INVALID"
+
+
+def test_non_owner_state_json_is_never_selected(tmp_path):
+    (tmp_path / "cc_hyro_pretrade_browser_acceptance.json").write_text(
+        json.dumps(payload()), encoding="utf-8",
+    )
+    with pytest.raises(HyroPretradeStateError) as error:
+        HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
+    assert error.value.safe_code == "HYRO_PRETRADE_STATE_NOT_FOUND"
 
 
 def test_missing_and_unreadable_state_fail_closed(tmp_path):
