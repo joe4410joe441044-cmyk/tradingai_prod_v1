@@ -98,7 +98,15 @@ def test_probe_accepts_cli_formats_and_each_tool_called_once_value_free(result_f
     assert state["orderAuthority"] == "BLOCKED"
     structure_calls = transport.structure_calls()
     assert [c["name"] for c in structure_calls] == list(probe_script.PROBE_TOOLS)
-    assert all(c["arguments"] == {"challengePublicId": "trial-id"} for c in structure_calls)
+    assert all(
+        c["arguments"] == probe_script._tool_arguments(c["name"], "trial-id")
+        for c in structure_calls
+    )
+    instrument_call = next(c for c in structure_calls if c["name"] == "get_instruments")
+    assert instrument_call["arguments"] == {
+        "challengePublicId": "trial-id",
+        "symbol": probe_script.STRUCTURE_SYMBOL,
+    }
     assert "trial-id" not in json.dumps(state)
     assert "preview_order" not in json.dumps(state)
 
@@ -173,6 +181,32 @@ def test_probe_read_tool_error_is_stage_tagged_and_not_retried():
     assert error.stage == "readTools"
     assert error.tool == "list_positions"
     assert [c["name"] for c in transport.structure_calls()] == ["list_positions"]
+
+
+def test_probe_tool_error_preserves_completed_structure_and_safe_code():
+    transport = FakeTransport(structure_error="get_instruments")
+    with pytest.raises(BoundedTrialError) as captured:
+        probe_script.probe(transport, "trial-id")
+
+    error = captured.value
+    assert error.safe_code == "HYRO_STRUCTURE_PROBE_TOOL_ERROR"
+    assert error.stage == "readTools"
+    assert error.tool == "get_instruments"
+    assert [c["name"] for c in transport.structure_calls()] == [
+        "list_positions", "list_open_orders", "get_instruments",
+    ]
+
+    state = probe_script.failure_state(error)
+    assert state["outcome"] == "FAILED_SAFE"
+    assert state["failedTool"] == "get_instruments"
+    assert state["identityVerified"] is True
+    assert state["completedTools"] == ["list_positions", "list_open_orders"]
+    assert set(state["partialTools"]) == {"list_positions", "list_open_orders"}
+    assert state["toolCalls"] == "get_challenge,list_positions,list_open_orders"
+    assert state["toolCallCount"] == 3
+    assert state["failureDetail"]["toolSafeCode"] == "HYRO_MCP_TOOL_REPORTED_ERROR"
+    assert "trial-id" not in json.dumps(state)
+    assert "preview_order" not in json.dumps(state)
 
 
 def test_failure_state_is_value_free_and_stage_visible():
