@@ -34,6 +34,11 @@ from .loss_governance_projection_models import (
     LossEntryPermission,
     LossGovernancePublicSnapshot,
 )
+from .config_resolver import (
+    apply_loss_limit_config_to_money_management_config,
+    build_money_management_config_root,
+    loss_limit_config_from_money_management_config,
+)
 from .loss_models import LossLimitConfig
 from .loss_reason_models import LossReasonContract
 from .loss_runtime_event_models import LossRuntimeEventType
@@ -721,9 +726,16 @@ class MoneyManagementHttpBoundary:
         self._configuration_updated_at = self._now()
         self._recovery_in_progress = False
         self._lock = RLock()
-        self._seed_persisted_configuration_revision()
+        self._seed_persisted_configuration()
 
-    def _seed_persisted_configuration_revision(self):
+    def _seed_persisted_configuration(self):
+        """Rehydrate the authoritative loss policy from durable state.
+
+        The persisted base configuration owns the loss limits. It is loaded
+        before any runtime default can be presented as authoritative, and the
+        same values are re-applied to the runtime dispatcher when this
+        boundary is constructed after a process restart.
+        """
         if self._config_store is None:
             return
         try:
@@ -732,6 +744,31 @@ class MoneyManagementHttpBoundary:
             return
         if state is None:
             return
+        try:
+            persisted = loss_limit_config_from_money_management_config(
+                state.config
+            )
+        except (TypeError, ValueError):
+            return
+        if self._dispatcher is not None:
+            current = None
+            try:
+                current = self._dispatcher.get_configuration()
+            except Exception:
+                current = None
+            if current != persisted:
+                try:
+                    self._dispatcher.replace_configuration(persisted)
+                except Exception:
+                    return
+        if self._base_config_provider is not None:
+            try:
+                base = self._base_config_provider.get_config()
+                if base != state.config:
+                    self._base_config_provider.replace_config(state.config)
+            except Exception:
+                pass
+        self._configuration = persisted
         self._configuration_revision = state.config_revision
         self._configuration_updated_at = state.updated_at
         self._configuration_source = "PERSISTED"
@@ -2267,6 +2304,15 @@ class MoneyManagementHttpBoundary:
                     if base_update
                     else current_base_config
                 )
+                if normalized and base_candidate is not None:
+                    base_candidate = (
+                        apply_loss_limit_config_to_money_management_config(
+                            base_candidate, candidate
+                        )
+                    )
+                    build_money_management_config_root(
+                        base_candidate, candidate
+                    )
             except (TypeError, ValueError):
                 self._error(
                     422,
@@ -2324,14 +2370,19 @@ class MoneyManagementHttpBoundary:
                 )
             self._configuration = candidate
             if (
-                base_update
+                base_candidate is not None
+                and base_candidate != current_base_config
                 and self._base_config_provider is not None
             ):
                 self._base_config_provider.replace_config(base_candidate)
             self._enabled = target_enabled
             self._configuration_revision = next_revision
             revision = next_revision
-            self._configuration_source = "RUNTIME_OVERRIDE"
+            self._configuration_source = (
+                "PERSISTED"
+                if self._config_store is not None and persist_config is not None
+                else "RUNTIME_OVERRIDE"
+            )
             self._configuration_updated_at = now
         reevaluation = (
             self._reevaluate(f"configuration-{revision}", now)

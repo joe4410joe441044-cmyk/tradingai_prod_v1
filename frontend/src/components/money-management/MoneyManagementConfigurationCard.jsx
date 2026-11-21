@@ -152,6 +152,10 @@ export default function MoneyManagementConfigurationCard({
                     <dd>{configuration.revision}</dd>
                 </div>
                 <div>
+                    <dt>Backend Source</dt>
+                    <dd>{configuration.source}</dd>
+                </div>
+                <div>
                     <dt>Draft Status</dt>
                     <dd
                         data-status={configuration.draftStatus}

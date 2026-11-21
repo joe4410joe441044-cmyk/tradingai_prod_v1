@@ -18,6 +18,7 @@ from .loss_governance_projection_dispatcher import (
     dispatch_money_management_governance_projection,
     get_money_management_governance_projection,
 )
+from .config_resolver import loss_limit_config_from_money_management_config
 from .loss_runtime_evaluation_bridge import LossRuntimeEvaluationBridge
 from .loss_runtime_metrics_models import LossRuntimeMetricsReadRequest
 from .loss_runtime_metrics_source import BotManagerLossRuntimeMetricsSource
@@ -738,8 +739,20 @@ def register_money_management_runtime_hook(
                 raise ValueError("runtime trading mode unavailable")
             return TradingMode(mode.strip().upper())
 
+        persisted_base_config = None
+        base_config_provider = getattr(registration, "base_config_provider", None)
+        if base_config_provider is not None:
+            try:
+                persisted_base_config = (
+                    loss_limit_config_from_money_management_config(
+                        base_config_provider.get_config()
+                    )
+                )
+            except (TypeError, ValueError):
+                persisted_base_config = None
         evaluation_bridge = LossRuntimeEvaluationBridge(
-            trading_mode_provider=runtime_trading_mode
+            config=persisted_base_config,
+            trading_mode_provider=runtime_trading_mode,
         )
         dispatcher = LossRuntimeUpdateDispatcher(
             source, evaluation_bridge=evaluation_bridge
