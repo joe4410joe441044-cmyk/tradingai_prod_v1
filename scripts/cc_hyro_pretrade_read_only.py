@@ -162,6 +162,7 @@ def safe_state(snapshot: ReadSnapshot, operator_expiry=None):
             "openOrders": data.get("openOrders"),
             "instrument": data.get("instrument"),
             "preview": data.get("preview"),
+            "completeness": data.get("completeness"),
         },
         "order": {
             "symbol": "BTCUSDT",

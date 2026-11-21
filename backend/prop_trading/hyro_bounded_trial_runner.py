@@ -16,8 +16,13 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Mapping, Protocol
 
+from backend.execution.hyro_read_payload import next_cursor as _payload_next_cursor
+from backend.execution.hyro_read_payload import rows as _payload_rows
+
 
 SYMBOL = "BTCUSDT"
+INSTRUMENT_QUANTITY_FIELDS = ("qtyStep", "minOrderQty", "maxOrderQty")
+INSTRUMENT_NOTIONAL_FIELDS = ("minNotional", "minOrderValue", "minOrderNotional")
 NOTIONAL_CAP = Decimal("100")
 LOSS_CONTAINMENT_THRESHOLD = Decimal("25")
 MAX_MONITOR_SECONDS = 30
@@ -25,8 +30,9 @@ LOCK_PATH = Path("/tmp/tradingai_cc_hyro_bounded_trial.lock")
 
 
 class BoundedTrialError(RuntimeError):
-    def __init__(self, safe_code: str) -> None:
+    def __init__(self, safe_code: str, *, detail: Mapping[str, Any] | None = None) -> None:
         self.safe_code = safe_code
+        self.detail = dict(detail) if isinstance(detail, Mapping) else None
         super().__init__(safe_code)
 
 
@@ -69,6 +75,7 @@ class ReadSnapshot:
     blockers: Mapping[str, str]
     reasons: tuple[str, ...]
     error_classifications: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    details: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 _SAFE_REASON_CODE = re.compile(r"^HYRO_[A-Z0-9_]{1,64}$")
@@ -136,11 +143,7 @@ def _decimal(value: object) -> Decimal | None:
 
 
 def _rows(payload: Mapping[str, Any]) -> list[Mapping[str, Any]] | None:
-    for key in ("data", "rows", "items", "result"):
-        value = payload.get(key)
-        if isinstance(value, list) and all(isinstance(row, Mapping) for row in value):
-            return list(value)
-    return None
+    return _payload_rows(payload)
 
 
 def _one_of(payload: Mapping[str, Any], names: tuple[str, ...]) -> Decimal | None:
@@ -222,16 +225,28 @@ def _safe_open_orders(rows: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _safe_instrument(instrument: Mapping[str, Any]) -> dict[str, Any]:
-    result: dict[str, Any] = {"symbol": _text_value(instrument.get("symbol"))}
+    result: dict[str, Any] = {
+        "symbol": _text_value(instrument.get("symbol")),
+        "contractType": _text_value(instrument.get("contractType")),
+        "status": _text_value(instrument.get("status")),
+    }
     values = (
         ("qtyStep", _one_of(instrument, ("qtyStep",))),
         ("minOrderQty", _one_of(instrument, ("minOrderQty",))),
         ("maxOrderQty", _one_of(instrument, ("maxOrderQty",))),
-        ("minNotional", _one_of(instrument, ("minNotional", "minOrderValue", "minOrderNotional"))),
+        ("minNotional", _one_of(instrument, INSTRUMENT_NOTIONAL_FIELDS)),
     )
     for name, value in values:
         if value is not None:
             result[name] = str(value)
+    missing = [
+        name for name in INSTRUMENT_QUANTITY_FIELDS
+        if _one_of(instrument, (name,)) is None
+    ]
+    if _one_of(instrument, INSTRUMENT_NOTIONAL_FIELDS) is None:
+        missing.append("minNotional")
+    if missing:
+        result["missingFields"] = missing
     return result
 
 
@@ -333,36 +348,76 @@ class BoundedTrialCoordinator:
             raise BoundedTrialError("HYRO_RESULT_OBJECT_REQUIRED")
         return payload
 
-    def _all_open_orders(self) -> list[Mapping[str, Any]]:
+    def _paged_rows(
+        self,
+        tool: str,
+        *,
+        symbol: str | None,
+        contract_code: str,
+        paging_code: str,
+        incomplete_code: str,
+    ) -> tuple[list[Mapping[str, Any]], int]:
         rows: list[Mapping[str, Any]] = []
         cursor = None
-        seen = set()
+        seen: set[str] = set()
+        pages = 0
         for _ in range(20):
-            args: dict[str, Any] = {"challengePublicId": self.trial_public_id, "limit": 50}
+            args: dict[str, Any] = {"challengePublicId": self.trial_public_id}
+            if symbol:
+                args["symbol"] = symbol
+            if tool == "list_open_orders":
+                args["limit"] = 50
             if cursor:
                 args["cursor"] = cursor
-            payload = self._call("list_open_orders", args)
+            payload = self._call(tool, args)
             page = _rows(payload)
             if page is None:
-                raise BoundedTrialError("HYRO_OPEN_ORDERS_CONTRACT_UNCONFIRMED")
+                raise BoundedTrialError(contract_code)
+            pages += 1
             rows.extend(page)
-            next_cursor = payload.get("nextPageCursor")
-            if next_cursor in (None, ""):
-                return rows
-            if not isinstance(next_cursor, str) or next_cursor in seen:
-                raise BoundedTrialError("HYRO_OPEN_ORDERS_PAGING_UNCONFIRMED")
-            seen.add(next_cursor)
-            cursor = next_cursor
-        raise BoundedTrialError("HYRO_OPEN_ORDERS_PAGING_INCOMPLETE")
+            if "nextPageCursor" in payload:
+                next_cursor = _payload_next_cursor(payload)
+                if next_cursor in (None, ""):
+                    return rows, pages
+                if not isinstance(next_cursor, str) or next_cursor in seen:
+                    raise BoundedTrialError(paging_code)
+                seen.add(next_cursor)
+                cursor = next_cursor
+                continue
+            if "list" in payload:
+                # The observed container advertises ``nextPageCursor``. Its
+                # absence means terminal-page completeness is not proven.
+                raise BoundedTrialError(paging_code)
+            # Legacy containers without a cursor key are single-page by
+            # contract and retain the previously accepted behaviour.
+            return rows, pages
+        raise BoundedTrialError(incomplete_code)
+
+    def _all_open_orders_paged(self) -> tuple[list[Mapping[str, Any]], int]:
+        return self._paged_rows(
+            "list_open_orders",
+            symbol=None,
+            contract_code="HYRO_OPEN_ORDERS_CONTRACT_UNCONFIRMED",
+            paging_code="HYRO_OPEN_ORDERS_PAGING_UNCONFIRMED",
+            incomplete_code="HYRO_OPEN_ORDERS_PAGING_INCOMPLETE",
+        )
+
+    def _all_open_orders(self) -> list[Mapping[str, Any]]:
+        return self._all_open_orders_paged()[0]
+
+    def _all_positions_paged(
+        self, *, symbol: str | None = None,
+    ) -> tuple[list[Mapping[str, Any]], int]:
+        return self._paged_rows(
+            "list_positions",
+            symbol=symbol,
+            contract_code="HYRO_POSITIONS_CONTRACT_UNCONFIRMED",
+            paging_code="HYRO_POSITIONS_PAGING_UNCONFIRMED",
+            incomplete_code="HYRO_POSITIONS_PAGING_INCOMPLETE",
+        )
 
     def _positions(self, *, symbol: str | None = None) -> list[Mapping[str, Any]]:
-        args: dict[str, Any] = {"challengePublicId": self.trial_public_id}
-        if symbol:
-            args["symbol"] = symbol
-        rows = _rows(self._call("list_positions", args))
-        if rows is None:
-            raise BoundedTrialError("HYRO_POSITIONS_CONTRACT_UNCONFIRMED")
-        return rows
+        return self._all_positions_paged(symbol=symbol)[0]
 
     @staticmethod
     def _flat(rows: list[Mapping[str, Any]]) -> bool:
@@ -372,6 +427,7 @@ class BoundedTrialCoordinator:
         reasons: list[str] = []
         blockers: dict[str, str] = {}
         classifications: dict[str, dict[str, Any]] = {}
+        details: dict[str, dict[str, Any]] = {}
         data: dict[str, Any] = {
             "challenge": None,
             "stage": None,
@@ -380,6 +436,14 @@ class BoundedTrialCoordinator:
             "openOrders": None,
             "instrument": None,
             "preview": None,
+            "completeness": {
+                "positions": {"retrieval": "UNKNOWN"},
+                "openOrders": {
+                    "retrieval": "UNKNOWN", "normal": "UNKNOWN",
+                    "conditional": "UNKNOWN",
+                },
+                "instrument": {"retrieval": "UNKNOWN"},
+            },
         }
         stage_id: str | None = None
         loss: Decimal | None = None
@@ -398,6 +462,9 @@ class BoundedTrialCoordinator:
             )
             if classification is not None:
                 classifications.setdefault(field, classification)
+            detail = getattr(exc, "detail", None)
+            if isinstance(detail, Mapping) and detail:
+                details.setdefault(field, dict(detail))
 
         try:
             discovery = self.transport.initialize_and_list_tools()
@@ -456,22 +523,47 @@ class BoundedTrialCoordinator:
                 capture("metrics", exc, "HYRO_READ_METRICS_FAILED")
 
         try:
-            all_positions = self._positions()
+            all_positions, position_pages = self._all_positions_paged()
             data["positions"] = _safe_positions(all_positions)
-            symbol_positions = self._positions(symbol=SYMBOL)
-            if not self._flat(all_positions) or len(symbol_positions) != 1:
-                raise BoundedTrialError("HYRO_PREFLIGHT_POSITION_NOT_FLAT")
-            row = symbol_positions[0]
-            if _decimal(row.get("size")) != 0 or row.get("positionIdx") != 0:
-                raise BoundedTrialError("HYRO_PREFLIGHT_POSITION_MODE_UNSAFE")
-            if _decimal(row.get("leverage")) != 1:
-                raise BoundedTrialError("HYRO_PREFLIGHT_LEVERAGE_NOT_ONE")
+            symbol_positions, symbol_pages = self._all_positions_paged(symbol=SYMBOL)
+            flat = self._flat(all_positions) and self._flat(symbol_positions)
+            data["completeness"]["positions"] = {
+                "retrieval": "CONFIRMED",
+                "pages": position_pages + symbol_pages,
+                "emptyMeansFlat": bool(flat),
+            }
+            if strict:
+                # The order path keeps its original, stricter confirmation.
+                if not self._flat(all_positions) or len(symbol_positions) != 1:
+                    raise BoundedTrialError("HYRO_PREFLIGHT_POSITION_NOT_FLAT")
+                row = symbol_positions[0]
+                if _decimal(row.get("size")) != 0 or row.get("positionIdx") != 0:
+                    raise BoundedTrialError("HYRO_PREFLIGHT_POSITION_MODE_UNSAFE")
+                if _decimal(row.get("leverage")) != 1:
+                    raise BoundedTrialError("HYRO_PREFLIGHT_LEVERAGE_NOT_ONE")
+            else:
+                if not flat:
+                    raise BoundedTrialError("HYRO_PREFLIGHT_POSITION_NOT_FLAT")
+                if all_positions:
+                    if len(symbol_positions) != 1:
+                        raise BoundedTrialError("HYRO_PREFLIGHT_POSITION_MODE_UNSAFE")
+                    row = symbol_positions[0]
+                    if _decimal(row.get("size")) != 0 or row.get("positionIdx") != 0:
+                        raise BoundedTrialError("HYRO_PREFLIGHT_POSITION_MODE_UNSAFE")
+                    if _decimal(row.get("leverage")) != 1:
+                        raise BoundedTrialError("HYRO_PREFLIGHT_LEVERAGE_NOT_ONE")
         except Exception as exc:
             capture("positions", exc, "HYRO_READ_POSITIONS_FAILED")
 
         try:
-            opens = self._all_open_orders()
+            opens, open_pages = self._all_open_orders_paged()
             data["openOrders"] = _safe_open_orders(opens)
+            data["completeness"]["openOrders"] = {
+                "retrieval": "CONFIRMED",
+                "pages": open_pages,
+                "normal": "CONFIRMED",
+                "conditional": "UNKNOWN",
+            }
             if opens:
                 raise BoundedTrialError("HYRO_PREFLIGHT_OPEN_ORDERS_PRESENT")
         except Exception as exc:
@@ -485,17 +577,39 @@ class BoundedTrialCoordinator:
             instruments = _rows(self._call("get_instruments", {
                 "challengePublicId": self.trial_public_id, "symbol": SYMBOL,
             }))
-            matches = [r for r in (instruments or []) if r.get("symbol") == SYMBOL]
+            if instruments is None:
+                raise BoundedTrialError("HYRO_INSTRUMENT_CONTRACT_UNCONFIRMED")
+            matches = [r for r in instruments if r.get("symbol") == SYMBOL]
             if len(matches) != 1:
-                raise BoundedTrialError("HYRO_INSTRUMENT_IDENTITY_UNCONFIRMED")
+                raise BoundedTrialError(
+                    "HYRO_INSTRUMENT_IDENTITY_UNCONFIRMED",
+                    detail={"symbolMatch": "BTCUSDT_PRESENT" if matches else "NO_BTCUSDT"},
+                )
             instrument = matches[0]
-            data["instrument"] = _safe_instrument(instrument)
+            safe_instrument = _safe_instrument(instrument)
+            data["instrument"] = safe_instrument
+            data["completeness"]["instrument"] = {
+                "retrieval": "CONFIRMED",
+                "symbol": SYMBOL,
+                "constraints": "UNKNOWN" if safe_instrument.get("missingFields") else "CONFIRMED",
+            }
             step = _decimal(instrument.get("qtyStep"))
             minimum = _decimal(instrument.get("minOrderQty"))
             maximum = _decimal(instrument.get("maxOrderQty"))
-            min_notional = _one_of(instrument, ("minNotional", "minOrderValue", "minOrderNotional"))
-            if None in (step, minimum, maximum) or min(step, minimum, maximum) <= 0:
-                raise BoundedTrialError("HYRO_INSTRUMENT_LIMITS_UNCONFIRMED")
+            min_notional = _one_of(instrument, INSTRUMENT_NOTIONAL_FIELDS)
+            missing = list(safe_instrument.get("missingFields") or [])
+            if min_notional is None and "minNotional" not in missing:
+                missing.append("minNotional")
+            if missing or None in (step, minimum, maximum):
+                raise BoundedTrialError(
+                    "HYRO_INSTRUMENT_LIMITS_UNCONFIRMED",
+                    detail={"missingFields": missing},
+                )
+            if min(step, minimum, maximum) <= 0:
+                raise BoundedTrialError(
+                    "HYRO_INSTRUMENT_LIMITS_UNCONFIRMED",
+                    detail={"missingFields": [], "invalidNonPositive": True},
+                )
             if minimum % step != 0 or minimum > maximum:
                 raise BoundedTrialError("HYRO_INSTRUMENT_MINIMUM_INVALID")
         except Exception as exc:
@@ -536,6 +650,7 @@ class BoundedTrialCoordinator:
             blockers=dict(blockers),
             reasons=tuple(reasons),
             error_classifications=dict(classifications),
+            details=dict(details),
         )
 
     def collect_read_only(self, *, include_preview: bool = True) -> ReadSnapshot:

@@ -36,6 +36,7 @@ from backend.execution.hyro_mcp_http_transport import (
     HyroMcpHttpError,
     HyroMcpHttpTransport,
 )
+from backend.execution.hyro_read_payload import rows as _payload_rows
 
 
 TRADING_TOKEN_ENV = "HYRO_MCP_TRADING_TOKEN"
@@ -259,11 +260,7 @@ def _required(tool: object, fields: list[str], *, trade_scope: bool) -> bool:
 
 
 def _rows(payload: Mapping[str, Any]) -> list[Mapping[str, Any]] | None:
-    for name in ("data", "rows", "items", "result"):
-        value = payload.get(name)
-        if isinstance(value, list) and all(isinstance(row, Mapping) for row in value):
-            return list(value)
-    return None
+    return _payload_rows(payload)
 
 
 class HyroMcpTradingAdapter:

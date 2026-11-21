@@ -247,6 +247,9 @@ function PretradeConfirmation({ operator }) {
                     <div><dt>Challenge状態</dt><dd>{shown(read.challenge?.status)}</dd></div><div><dt>Stage種別</dt><dd>{shown(read.stage?.type)}</dd></div>
                     <div><dt>現行損失</dt><dd>{shown(metrics.currentLoss)}</dd></div><div><dt>現行drawdown</dt><dd>{shown(metrics.currentDrawdown)}</dd></div>
                     <div><dt>建玉</dt><dd>{Array.isArray(read.positions) ? `${read.positions.length}件` : "未取得"}</dd></div><div><dt>未約定注文</dt><dd>{Array.isArray(read.openOrders) ? `${read.openOrders.length}件` : "未取得"}</dd></div>
+                    <div><dt>建玉完全性</dt><dd>{shown(read.completeness?.positions?.retrieval)} / 空配列FLAT: {read.completeness?.positions?.emptyMeansFlat === true ? "確認済み" : "未確認"}</dd></div>
+                    <div><dt>注文完全性</dt><dd>通常 {shown(read.completeness?.openOrders?.normal)} / 条件 {shown(read.completeness?.openOrders?.conditional)}</dd></div>
+                    <div><dt>instrument制約不足</dt><dd>{Array.isArray(read.instrument?.missingFields) && read.instrument.missingFields.length > 0 ? read.instrument.missingFields.join(", ") : "不足なし（確認済み）"}</dd></div>
                     <div><dt>instrument limits</dt><dd>{read.instrument ? `step ${shown(read.instrument.qtyStep)} / min ${shown(read.instrument.minOrderQty)} / minNotional ${shown(read.instrument.minNotional)}` : "未取得"}</dd></div>
                     <div><dt>preview</dt><dd>{read.preview ? `price ${shown(read.preview.referencePrice)} / notional ${shown(read.preview.estimatedNotional)}` : "未取得"}</dd></div>
                     <div><dt>損失監視閾値</dt><dd>{result.containment.lossMonitoringThreshold}</dd></div><div><dt>監視期限</dt><dd>{result.containment.monitoringDeadline}</dd></div>
