@@ -29,6 +29,7 @@ if str(REPO_ROOT) not in sys.path:
 from backend.execution.hyro_mcp_http_transport import (
     HYRO_OFFICIAL_MCP_ENDPOINT,
     HyroMcpHttpConfig,
+    HyroMcpHttpError,
     HyroMcpHttpTransport,
 )
 from backend.prop_trading.hyro_bounded_trial_runner import BoundedTrialError
@@ -44,6 +45,21 @@ if FORBIDDEN_TOOLS.intersection(PROBE_TOOLS):
 
 _SAFE_ENUM = re.compile(r"^[A-Za-z0-9_.:-]{1,32}$")
 MAX_TOOL_CALLS = 1 + len(PROBE_TOOLS)
+ACTIVE_STATUS = "ACTIVE"
+
+
+class _ProbeFailure(BoundedTrialError):
+    """Safe, stage-tagged failure that never carries response values."""
+
+    def __init__(
+        self,
+        safe_code: str,
+        stage: str,
+        tool: str | None = None,
+    ) -> None:
+        super().__init__(safe_code)
+        self.stage = stage
+        self.tool = tool
 
 
 def _safe_enum(value: object) -> str:
@@ -52,40 +68,96 @@ def _safe_enum(value: object) -> str:
     return "UNKNOWN"
 
 
+def _status_class(value: object) -> str:
+    if not isinstance(value, str):
+        return "UNKNOWN"
+    if value.lower() == "active":
+        return ACTIVE_STATUS
+    return "NON_ACTIVE" if _SAFE_ENUM.fullmatch(value) else "UNKNOWN"
+
+
+def _challenge_payload(transport, trial_id: str) -> tuple[Mapping[str, Any], str]:
+    try:
+        payload, result_format = transport.call_tool_object(
+            "get_challenge", {"challengePublicId": trial_id}
+        )
+    except HyroMcpHttpError as error:
+        if getattr(error, "safe_code", None) == "HYRO_MCP_TOOL_REPORTED_ERROR":
+            raise _ProbeFailure(
+                "HYRO_STRUCTURE_PROBE_CHALLENGE_TOOL_ERROR", "challenge"
+            ) from None
+        raise _ProbeFailure(
+            "HYRO_STRUCTURE_PROBE_CHALLENGE_UNAVAILABLE", "challenge"
+        ) from None
+    if not isinstance(payload, Mapping):
+        raise _ProbeFailure(
+            "HYRO_STRUCTURE_PROBE_CHALLENGE_INVALID", "challenge"
+        )
+    return payload, result_format
+
+
 def probe(transport, trial_id: str) -> dict[str, Any]:
     discovery = transport.initialize_and_list_tools()
     advertised = {
         getattr(tool, "name", None) for tool in getattr(discovery, "tools", ())
     }
     if any(name not in advertised for name in PROBE_TOOLS):
-        raise BoundedTrialError("HYRO_STRUCTURE_PROBE_TOOL_MISSING")
+        raise _ProbeFailure("HYRO_STRUCTURE_PROBE_TOOL_MISSING", "inventory")
 
-    challenge = transport.call_tool_object(
-        "get_challenge", {"challengePublicId": trial_id}
-    )
-    if not isinstance(challenge, Mapping):
-        raise BoundedTrialError("HYRO_STRUCTURE_PROBE_CHALLENGE_INVALID")
+    challenge, challenge_format = _challenge_payload(transport, trial_id)
     if challenge.get("publicId") != trial_id:
-        raise BoundedTrialError("HYRO_STRUCTURE_PROBE_IDENTITY_MISMATCH")
+        raise _ProbeFailure(
+            "HYRO_STRUCTURE_PROBE_IDENTITY_MISMATCH", "challenge"
+        )
+    status_class = _status_class(challenge.get("status"))
     stage = challenge.get("currentStage")
     reports: dict[str, Any] = {}
     for name in PROBE_TOOLS:
-        report = transport.call_tool_structure(
-            name, {"challengePublicId": trial_id}
-        )
+        try:
+            report = transport.call_tool_structure(
+                name, {"challengePublicId": trial_id}
+            )
+        except HyroMcpHttpError:
+            raise _ProbeFailure(
+                "HYRO_STRUCTURE_PROBE_TOOL_ERROR", "readTools", tool=name
+            ) from None
         reports[name] = report.as_safe_dict()
 
     return {
         "source": "HYRO_OFFICIAL_MCP_STRUCTURE_PROBE",
         "observedAt": datetime.now(timezone.utc).isoformat(),
+        "outcome": "OK",
         "target": {
             "identityVerified": True,
             "status": _safe_enum(challenge.get("status")),
+            "statusClass": status_class,
+            "accountStateEligible": status_class == ACTIVE_STATUS,
+            "stagePresent": isinstance(stage, Mapping),
             "stageType": _safe_enum(stage.get("type")) if isinstance(stage, Mapping) else "UNKNOWN",
         },
+        "challengeResultFormat": _safe_enum(challenge_format),
         "tools": reports,
         "toolCalls": "get_challenge," + ",".join(PROBE_TOOLS),
         "toolCallCount": MAX_TOOL_CALLS,
+        "mutationCalls": 0,
+        "orderCalls": 0,
+        "orderAuthority": "BLOCKED",
+    }
+
+
+def failure_state(error: BoundedTrialError) -> dict[str, Any]:
+    tool = getattr(error, "tool", None)
+    return {
+        "source": "HYRO_OFFICIAL_MCP_STRUCTURE_PROBE",
+        "observedAt": datetime.now(timezone.utc).isoformat(),
+        "outcome": "FAILED_SAFE",
+        "failureCode": error.safe_code,
+        "failureStage": getattr(error, "stage", "unknown"),
+        "failedTool": tool if tool in PROBE_TOOLS else "NONE",
+        "identityVerified": False,
+        "accountStateEligible": False,
+        "orderAuthority": "BLOCKED",
+        "toolCalls": "UNKNOWN",
         "mutationCalls": 0,
         "orderCalls": 0,
     }
@@ -116,15 +188,15 @@ def _interrupted(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def main() -> int:
+def _run() -> dict[str, Any]:
     if not sys.stdin.isatty() or not sys.stderr.isatty():
-        raise BoundedTrialError("TTY_REQUIRED")
+        raise _ProbeFailure("TTY_REQUIRED", "input")
     signal.signal(signal.SIGINT, _interrupted)
     signal.signal(signal.SIGTERM, _interrupted)
     token = getpass.getpass("Hyro Trading token (hidden, read-only): ")
     trial_id = getpass.getpass("Hyro Trial public ID (hidden): ")
     if not token or not trial_id:
-        raise BoundedTrialError("HYRO_STRUCTURE_PROBE_INPUT_REQUIRED")
+        raise _ProbeFailure("HYRO_STRUCTURE_PROBE_INPUT_REQUIRED", "input")
     transport = HyroMcpHttpTransport(
         HyroMcpHttpConfig(
             credential_reference="HYRO_MCP_TRADING_TOKEN",
@@ -135,7 +207,22 @@ def main() -> int:
         _MemoryCredential(token),
         allowed_tool_names=("get_challenge",) + PROBE_TOOLS,
     )
-    state = probe(transport, trial_id)
+    return probe(transport, trial_id)
+
+
+def main() -> int:
+    try:
+        state = _run()
+    except BoundedTrialError as error:
+        path = write_probe_state(failure_state(error))
+        print("STRUCTURE_PROBE_STATUS=FAILED_SAFE")
+        print(f"FAILED_SAFE_CODE={error.safe_code}")
+        print(f"FAILURE_STAGE={getattr(error, 'stage', 'unknown')}")
+        print(f"OWNER_STRUCTURE_PATH={path}")
+        print(f"STRUCTURE_SHA256={_sha256(path)}")
+        print("MUTATION_CALL_COUNT=0")
+        print("ORDER_CALL_COUNT=0")
+        return 2
     path = write_probe_state(state)
     print("STRUCTURE_PROBE_STATUS=OK")
     print(f"TOOLS_PROBED={','.join(PROBE_TOOLS)}")
