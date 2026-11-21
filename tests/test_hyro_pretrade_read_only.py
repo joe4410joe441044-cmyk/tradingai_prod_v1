@@ -233,3 +233,44 @@ def test_read_diagnostics_surface_safe_error_classification():
         },
     }
     assert state["orderAuthority"] == "BLOCKED"
+
+
+def test_order_projection_makes_quantity_basis_and_price_source_explicit():
+    data = snapshot().data
+    data["orderPlan"] = {
+        "quantity": "0.001", "quantityBasis": "MIN_ORDER_QTY_STEP_ALIGNED",
+        "quantityUnit": "BASE_ASSET", "referencePrice": "50000",
+        "priceUnit": "QUOTE_PER_BASE_ASSET", "priceSource": "PREVIEW_ESTIMATED_FILL",
+        "estimatedNotional": "50", "notionalUnit": "QUOTE_ASSET", "notionalCap": "100",
+        "marketPriceMovementLimit": "CAP_NOT_GUARANTEED_MARKET_ORDER",
+    }
+    state = safe_state(snapshot(data=data))
+    assert state["order"]["quantityBasis"] == "MIN_ORDER_QTY_STEP_ALIGNED"
+    assert state["order"]["priceSource"] == "PREVIEW_ESTIMATED_FILL"
+    assert "MARKET price movement not guaranteed" in state["order"]["notionalCap"]
+    assert state["order"]["priceObservedAt"]
+    assert state["read"]["orderPlan"]["quantityUnit"] == "BASE_ASSET"
+    assert state["orderAuthority"] == "BLOCKED"
+
+
+class _InnerTransport:
+    def __init__(self):
+        self.calls = []
+
+    def initialize_and_list_tools(self):
+        return None
+
+    def call_tool_object(self, name, arguments):
+        self.calls.append(name)
+        return {"ok": True}, "X"
+
+
+def test_read_only_transport_rejects_mutations_and_second_preview():
+    transport = script._ReadOnlyTransport(_InnerTransport())
+    transport.call_tool_object("get_instruments", {})
+    transport.call_tool_object("preview_order", {"qty": "0.001"})
+    with pytest.raises(BoundedTrialError, match="HYRO_PRETRADE_PREVIEW_LIMIT"):
+        transport.call_tool_object("preview_order", {"qty": "0.001"})
+    for forbidden in ("place_order", "cancel_order", "close_position", "set_trading_stop"):
+        with pytest.raises(BoundedTrialError, match="HYRO_PRETRADE_MUTATION_BLOCKED"):
+            transport.call_tool_object(forbidden, {})

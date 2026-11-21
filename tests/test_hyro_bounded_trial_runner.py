@@ -36,7 +36,7 @@ class Transport:
             if self.monitor_fails and any(call[0] in {"driver-submit", "place_order"} for call in self.calls): raise TimeoutError
             current_loss = self.loss_after if self.loss_after is not None and submitted else self.loss
             return {"equityMetrics": {"currentDrawdown": "0", "currentLoss": current_loss}, "violations": []}, "X"
-        if name == "get_instruments": return {"data": [{"symbol": "BTCUSDT", "qtyStep": "0.001", "minOrderQty": "0.001", "maxOrderQty": "2", "minNotional": "5"}]}, "X"
+        if name == "get_instruments": return {"data": [{"symbol": "BTCUSDT", "lotSizeFilter": {"qtyStep": "0.001", "minOrderQty": "0.001", "maxOrderQty": "2", "maxMktOrderQty": "1", "minNotionalValue": "5"}, "priceFilter": {"tickSize": "0.1"}}]}, "X"
         if name == "preview_order": return {"estimatedFillPrice": "50000", "notional": "50", "initialMargin": "50", "allInCost": "0.2"}, "X"
         if name == "place_order":
             self.last_order_link_id = arguments["orderLinkId"]
@@ -136,6 +136,16 @@ def test_expired_and_over_cap_fail_before_submit():
         return ({**payload, "notional": "101"}, fmt) if name == "preview_order" else (payload, fmt)
     transport.call_tool_object = too_large
     with pytest.raises(BoundedTrialError, match="HYRO_ACCEPTANCE_CAP_EXCEEDED"): subject(transport).run()
+
+
+def test_preview_below_minimum_notional_is_blocked_before_submit():
+    transport = Transport(); original = transport.call_tool_object
+    def below_minimum(name, arguments):
+        payload, fmt = original(name, arguments)
+        return ({**payload, "notional": "4"}, fmt) if name == "preview_order" else (payload, fmt)
+    transport.call_tool_object = below_minimum
+    with pytest.raises(BoundedTrialError, match="HYRO_MINIMUM_NOTIONAL_NOT_MET"): subject(transport).run()
+    assert not any(name == "driver-submit" for name, _arguments in transport.calls)
 
 
 def test_read_only_collection_runs_without_expiry_and_preserves_state():
@@ -359,3 +369,25 @@ def test_read_only_collection_preserves_safe_error_classification():
         "confidence": "LOW",
         "evidence": ("MCP_TOOL_IS_ERROR", "MESSAGE_HINT"),
     }
+
+
+def test_preview_notional_inconsistent_with_quantity_and_price_is_blocked():
+    transport = Transport(); original = transport.call_tool_object
+    def inconsistent(name, arguments):
+        payload, fmt = original(name, arguments)
+        return ({**payload, "notional": "25"}, fmt) if name == "preview_order" else (payload, fmt)
+    transport.call_tool_object = inconsistent
+    with pytest.raises(BoundedTrialError, match="HYRO_PREVIEW_NOTIONAL_MISMATCH"): subject(transport).run()
+    assert not any(name == "driver-submit" for name, _arguments in transport.calls)
+
+
+def test_minimum_above_limit_maximum_is_invalid():
+    transport = Transport(); original = transport.call_tool_object
+    def smaller_limit_max(name, arguments):
+        payload, fmt = original(name, arguments)
+        if name == "get_instruments":
+            payload["data"][0]["lotSizeFilter"]["maxOrderQty"] = "0.0005"
+        return payload, fmt
+    transport.call_tool_object = smaller_limit_max
+    with pytest.raises(BoundedTrialError, match="HYRO_INSTRUMENT_MINIMUM_INVALID"): subject(transport).run()
+    assert not any(name == "place_order" for name, _arguments in transport.calls)

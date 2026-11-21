@@ -16,13 +16,12 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Mapping, Protocol
 
+from backend.execution.hyro_read_payload import instrument_constraints as _instrument_constraints
 from backend.execution.hyro_read_payload import next_cursor as _payload_next_cursor
 from backend.execution.hyro_read_payload import rows as _payload_rows
 
 
 SYMBOL = "BTCUSDT"
-INSTRUMENT_QUANTITY_FIELDS = ("qtyStep", "minOrderQty", "maxOrderQty")
-INSTRUMENT_NOTIONAL_FIELDS = ("minNotional", "minOrderValue", "minOrderNotional")
 NOTIONAL_CAP = Decimal("100")
 LOSS_CONTAINMENT_THRESHOLD = Decimal("25")
 MAX_MONITOR_SECONDS = 30
@@ -225,26 +224,27 @@ def _safe_open_orders(rows: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _safe_instrument(instrument: Mapping[str, Any]) -> dict[str, Any]:
+    constraints = _instrument_constraints(instrument)
     result: dict[str, Any] = {
         "symbol": _text_value(instrument.get("symbol")),
         "contractType": _text_value(instrument.get("contractType")),
         "status": _text_value(instrument.get("status")),
+        "quantityUnit": "BASE_ASSET",
+        "notionalUnit": "QUOTE_ASSET",
+        "priceUnit": "QUOTE_PER_BASE_ASSET",
     }
     values = (
-        ("qtyStep", _one_of(instrument, ("qtyStep",))),
-        ("minOrderQty", _one_of(instrument, ("minOrderQty",))),
-        ("maxOrderQty", _one_of(instrument, ("maxOrderQty",))),
-        ("minNotional", _one_of(instrument, INSTRUMENT_NOTIONAL_FIELDS)),
+        ("qtyStep", constraints.qty_step),
+        ("minOrderQty", constraints.min_order_qty),
+        ("maxOrderQty", constraints.max_order_qty),
+        ("maxMarketOrderQty", constraints.max_market_order_qty),
+        ("minNotional", constraints.min_notional),
+        ("tickSize", constraints.tick_size),
     )
     for name, value in values:
         if value is not None:
             result[name] = str(value)
-    missing = [
-        name for name in INSTRUMENT_QUANTITY_FIELDS
-        if _one_of(instrument, (name,)) is None
-    ]
-    if _one_of(instrument, INSTRUMENT_NOTIONAL_FIELDS) is None:
-        missing.append("minNotional")
+    missing = list(constraints.missing_fields)
     if missing:
         result["missingFields"] = missing
     return result
@@ -594,6 +594,7 @@ class BoundedTrialCoordinator:
         minimum: Decimal | None = None
         maximum: Decimal | None = None
         min_notional: Decimal | None = None
+        tick_size: Decimal | None = None
         try:
             instruments = _rows(self._call("get_instruments", {
                 "challengePublicId": self.trial_public_id, "symbol": SYMBOL,
@@ -607,6 +608,7 @@ class BoundedTrialCoordinator:
                     detail={"symbolMatch": "BTCUSDT_PRESENT" if matches else "NO_BTCUSDT"},
                 )
             instrument = matches[0]
+            constraints = _instrument_constraints(instrument)
             safe_instrument = _safe_instrument(instrument)
             data["instrument"] = safe_instrument
             data["completeness"]["instrument"] = {
@@ -614,28 +616,26 @@ class BoundedTrialCoordinator:
                 "symbol": SYMBOL,
                 "constraints": "UNKNOWN" if safe_instrument.get("missingFields") else "CONFIRMED",
             }
-            step = _decimal(instrument.get("qtyStep"))
-            minimum = _decimal(instrument.get("minOrderQty"))
-            maximum = _decimal(instrument.get("maxOrderQty"))
-            min_notional = _one_of(instrument, INSTRUMENT_NOTIONAL_FIELDS)
-            missing = list(safe_instrument.get("missingFields") or [])
-            if min_notional is None and "minNotional" not in missing:
-                missing.append("minNotional")
-            if missing or None in (step, minimum, maximum):
+            step = constraints.qty_step
+            minimum = constraints.min_order_qty
+            maximum = constraints.max_market_order_qty
+            min_notional = constraints.min_notional
+            tick_size = constraints.tick_size
+            missing = list(constraints.missing_fields)
+            if missing or None in (step, minimum, maximum, min_notional, tick_size):
                 raise BoundedTrialError(
                     "HYRO_INSTRUMENT_LIMITS_UNCONFIRMED",
                     detail={"missingFields": missing},
                 )
-            if min(step, minimum, maximum) <= 0:
-                raise BoundedTrialError(
-                    "HYRO_INSTRUMENT_LIMITS_UNCONFIRMED",
-                    detail={"missingFields": [], "invalidNonPositive": True},
-                )
-            if minimum % step != 0 or minimum > maximum:
+            if (
+                minimum % step != 0
+                or minimum > maximum
+                or minimum > constraints.max_order_qty
+            ):
                 raise BoundedTrialError("HYRO_INSTRUMENT_MINIMUM_INVALID")
         except Exception as exc:
             capture("instrument", exc, "HYRO_READ_INSTRUMENTS_FAILED")
-            step = minimum = maximum = min_notional = None
+            step = minimum = maximum = min_notional = tick_size = None
 
         if include_preview and minimum is not None:
             try:
@@ -657,7 +657,26 @@ class BoundedTrialCoordinator:
                     raise BoundedTrialError("HYRO_MINIMUM_NOTIONAL_NOT_MET")
                 if notional > NOTIONAL_CAP or margin > NOTIONAL_CAP or all_in > 1:
                     raise BoundedTrialError("HYRO_ACCEPTANCE_CAP_EXCEEDED")
+                expected_notional = minimum * price
+                tolerance = max(
+                    abs(expected_notional) * Decimal("0.01"),
+                    (tick_size or Decimal("0")) * minimum,
+                )
+                if abs(notional - expected_notional) > tolerance:
+                    raise BoundedTrialError("HYRO_PREVIEW_NOTIONAL_MISMATCH")
                 gate = InstrumentGate(minimum, price, notional, margin, all_in)
+                data["orderPlan"] = {
+                    "quantity": str(minimum),
+                    "quantityBasis": "MIN_ORDER_QTY_STEP_ALIGNED",
+                    "quantityUnit": "BASE_ASSET",
+                    "referencePrice": str(price),
+                    "priceUnit": "QUOTE_PER_BASE_ASSET",
+                    "priceSource": "PREVIEW_ESTIMATED_FILL",
+                    "estimatedNotional": str(notional),
+                    "notionalUnit": "QUOTE_ASSET",
+                    "notionalCap": str(NOTIONAL_CAP),
+                    "marketPriceMovementLimit": "CAP_NOT_GUARANTEED_MARKET_ORDER",
+                }
             except Exception as exc:
                 capture("preview", exc, "HYRO_READ_PREVIEW_FAILED")
 

@@ -36,6 +36,7 @@ from backend.execution.hyro_mcp_http_transport import (
     HyroMcpHttpError,
     HyroMcpHttpTransport,
 )
+from backend.execution.hyro_read_payload import instrument_constraints as _instrument_constraints
 from backend.execution.hyro_read_payload import rows as _payload_rows
 
 
@@ -616,10 +617,14 @@ class HyroMcpTradingAdapter:
         if len(matches) != 1:
             raise HyroTradingError("HYRO_INSTRUMENT_IDENTITY_UNCONFIRMED")
         row = matches[0]
-        step = _decimal(row.get("qtyStep"))
-        minimum = _decimal(row.get("minOrderQty"))
-        maximum = _decimal(row.get("maxOrderQty"))
-        if step is None or minimum is None or maximum is None or min(step, minimum, maximum) <= 0:
+        constraints = _instrument_constraints(row)
+        step = constraints.qty_step
+        minimum = constraints.min_order_qty
+        maximum = (
+            constraints.max_market_order_qty
+            if order.order_type == "MARKET" else constraints.max_order_qty
+        )
+        if constraints.missing_fields or step is None or minimum is None or maximum is None:
             raise HyroTradingError("HYRO_INSTRUMENT_LIMITS_UNCONFIRMED")
         if order.quantity < minimum or order.quantity > maximum or order.quantity % step != 0:
             raise HyroTradingError("HYRO_ORDER_QUANTITY_REJECTED")

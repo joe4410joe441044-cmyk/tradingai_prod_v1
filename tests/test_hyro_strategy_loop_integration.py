@@ -122,9 +122,14 @@ class SyntheticHyroTransport:
         if name == "get_instruments":
             return {"data": [{
                 "symbol": arguments["symbol"],
-                "qtyStep": "0.001",
-                "minOrderQty": "0.001",
-                "maxOrderQty": "100",
+                "lotSizeFilter": {
+                    "qtyStep": "0.001",
+                    "minOrderQty": "0.001",
+                    "maxOrderQty": "100",
+                    "maxMktOrderQty": "10",
+                    "minNotionalValue": "5",
+                },
+                "priceFilter": {"tickSize": "0.1"},
             }]}, None
         if name == "preview_order":
             return {"accepted": True}, None

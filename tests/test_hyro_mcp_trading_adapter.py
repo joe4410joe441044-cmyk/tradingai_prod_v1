@@ -76,9 +76,14 @@ class FakeTransport:
         if name == "get_instruments":
             return {"data": [{
                 "symbol": arguments["symbol"],
-                "qtyStep": "0.001",
-                "minOrderQty": "0.001",
-                "maxOrderQty": "100",
+                "lotSizeFilter": {
+                    "qtyStep": "0.001",
+                    "minOrderQty": "0.001",
+                    "maxOrderQty": "100",
+                    "maxMktOrderQty": "10",
+                    "minNotionalValue": "5",
+                },
+                "priceFilter": {"tickSize": "0.1"},
             }]}, None
         if name == "preview_order":
             if self.on_preview is not None:
@@ -276,6 +281,21 @@ def test_quantity_outside_instrument_step_is_rejected_before_place():
     invalid = order("cc-invalid-step", quantity=Decimal("0.0015"))
     result = subject.submit_strategy_order(invalid)
     assert result.state is HyroOrderState.REJECTED
+    assert result.safe_code == "HYRO_ORDER_QUANTITY_REJECTED"
+    assert len(transport.count("place_order")) == 0
+
+
+def test_market_quantity_uses_market_specific_maximum():
+    transport = FakeTransport()
+    original = transport.call_tool_object
+    def smaller_market_max(name, arguments):
+        payload, fmt = original(name, arguments)
+        if name == "get_instruments":
+            payload["data"][0]["lotSizeFilter"]["maxMktOrderQty"] = "0.001"
+        return payload, fmt
+    transport.call_tool_object = smaller_market_max
+    subject = adapter(transport); subject.start()
+    result = subject.submit_strategy_order(order("cc-market-max", quantity=Decimal("0.002")))
     assert result.safe_code == "HYRO_ORDER_QUANTITY_REJECTED"
     assert len(transport.count("place_order")) == 0
 

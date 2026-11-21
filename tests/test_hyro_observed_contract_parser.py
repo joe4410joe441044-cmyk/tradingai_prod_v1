@@ -33,10 +33,14 @@ OBSERVED_FULL_INSTRUMENT = {
     "symbol": "BTCUSDT",
     "contractType": "LinearPerpetual",
     "status": "Trading",
-    "qtyStep": "0.001",
-    "minOrderQty": "0.001",
-    "maxOrderQty": "2",
-    "minNotional": "5",
+    "lotSizeFilter": {
+        "qtyStep": "0.001",
+        "minOrderQty": "0.001",
+        "maxOrderQty": "2",
+        "maxMktOrderQty": "1",
+        "minNotionalValue": "5",
+    },
+    "priceFilter": {"tickSize": "0.1"},
 }
 OBSERVED_MINIMAL_INSTRUMENT = {
     "symbol": "BTCUSDT",
@@ -225,6 +229,13 @@ def test_observed_empty_pages_with_complete_cursor_are_confirmed_flat_and_read()
     assert snapshot.data["completeness"]["openOrders"]["conditional"] == "CONFIRMED"
     assert snapshot.instrument_gate is not None
     assert snapshot.data["preview"]["estimatedNotional"] == "50"
+    assert snapshot.data["instrument"] == {
+        "symbol": "BTCUSDT", "contractType": "LinearPerpetual", "status": "Trading",
+        "quantityUnit": "BASE_ASSET", "notionalUnit": "QUOTE_ASSET",
+        "priceUnit": "QUOTE_PER_BASE_ASSET", "qtyStep": "0.001",
+        "minOrderQty": "0.001", "maxOrderQty": "2",
+        "maxMarketOrderQty": "1", "minNotional": "5", "tickSize": "0.1",
+    }
     assert order_tool_names(transport) == []
 
 
@@ -237,10 +248,10 @@ def test_observed_minimal_instrument_surfaces_exact_missing_constraints():
     assert snapshot.data["instrument"]["symbol"] == "BTCUSDT"
     assert snapshot.data["instrument"]["contractType"] == "LinearPerpetual"
     assert snapshot.data["instrument"]["missingFields"] == [
-        "qtyStep", "minOrderQty", "maxOrderQty", "minNotional",
+        "qtyStep", "minOrderQty", "maxOrderQty", "maxMarketOrderQty", "minNotional", "tickSize",
     ]
     assert snapshot.details["instrument"]["missingFields"] == [
-        "qtyStep", "minOrderQty", "maxOrderQty", "minNotional",
+        "qtyStep", "minOrderQty", "maxOrderQty", "maxMarketOrderQty", "minNotional", "tickSize",
     ]
     assert snapshot.data["completeness"]["instrument"]["constraints"] == "UNKNOWN"
     assert [name for name, _args in transport.calls if name == "preview_order"] == []
@@ -254,6 +265,21 @@ def test_observed_instrument_symbol_mismatch_blocks_identity():
     assert snapshot.details["instrument"]["symbolMatch"] == "NO_BTCUSDT"
     assert snapshot.data["preview"] is None
     assert order_tool_names(transport) == []
+
+
+def test_invalid_or_conflicting_nested_instrument_values_fail_closed():
+    instrument = {
+        **OBSERVED_FULL_INSTRUMENT,
+        "qtyStep": "0.002",
+        "lotSizeFilter": {
+            **OBSERVED_FULL_INSTRUMENT["lotSizeFilter"],
+            "minNotionalValue": "not-a-number",
+        },
+    }
+    snapshot = read(ObservedTransport(instruments=[instrument]))
+    assert snapshot.blockers["instrument"] == "HYRO_INSTRUMENT_LIMITS_UNCONFIRMED"
+    assert set(snapshot.data["instrument"]["missingFields"]) == {"qtyStep", "minNotional"}
+    assert snapshot.data["preview"] is None
 
 
 def test_positions_pagination_is_followed_until_cursor_is_empty():

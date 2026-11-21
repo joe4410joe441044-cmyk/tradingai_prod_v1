@@ -240,8 +240,8 @@ function PretradeConfirmation({ operator }) {
                     <div><dt>日次損失上限</dt><dd>{settings ? `${settings.dailyLossLimitPercent}%` : "未確認"}</dd></div><div><dt>最大損失上限</dt><dd>{settings ? `${settings.maximumLossPercent}%` : "未確認"}</dd></div>
                     <div><dt>設定revision</dt><dd>{shown(operator.settingsRevision)}</dd></div><div><dt>Trial公式ルール</dt><dd>{shown(operator.selectedChallenge?.status)} / 公式判定は別途未確認</dd></div>
                     <div><dt>Core 25K参考</dt><dd>{operator.coreReference?.overall || "UNKNOWN"} — 公式判定ではありません</dd></div><div><dt>注文案</dt><dd>{result.order.symbol} / {result.order.side} / {result.order.type}</dd></div>
-                    <div><dt>Leverage</dt><dd>{result.order.leverage}</dd></div><div><dt>参考価格</dt><dd>{shown(result.order.referencePrice)}</dd></div>
-                    <div><dt>実測quantity</dt><dd>{shown(result.order.quantity)}</dd></div><div><dt>想定元本</dt><dd>{shown(result.order.estimatedNotional)}（上限100 USDT以内）</dd></div>
+                    <div><dt>Leverage</dt><dd>{result.order.leverage}</dd></div>                    <div><dt>参考価格</dt><dd>{shown(result.order.referencePrice)}（取得元: {shown(result.order.priceSource)} / {shown(result.order.priceObservedAt)}）</dd></div>
+                    <div><dt>実測quantity</dt><dd>{shown(result.order.quantity)}（根拠: {shown(result.order.quantityBasis)} / BASE_ASSET）</dd></div><div><dt>想定元本</dt><dd>{shown(result.order.estimatedNotional)}（上限100 USDT以内 / {shown(result.order.notionalCap)}）</dd></div>
                     <div><dt>初期margin</dt><dd>{shown(result.order.initialMargin)}</dd></div><div><dt>fees+slippage</dt><dd>{shown(result.order.allInCost)}</dd></div>
                     <div><dt>instrument制約</dt><dd>{shown(result.order.instrumentConstraints)}</dd></div><div><dt>新規送信上限</dt><dd>{result.order.maximumSubmissions}回</dd></div>
                     <div><dt>Challenge状態</dt><dd>{shown(read.challenge?.status)}</dd></div><div><dt>Stage種別</dt><dd>{shown(read.stage?.type)}</dd></div>

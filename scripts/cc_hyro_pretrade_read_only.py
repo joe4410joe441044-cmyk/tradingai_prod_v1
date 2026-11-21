@@ -24,6 +24,8 @@ READ_ONLY_TOOLS = (
     "get_challenge", "get_stage_metrics", "get_instruments", "preview_order",
     "list_open_orders", "list_positions",
 )
+MAX_TOOL_CALLS = 64  # challenge + metrics + 3x20 paged reads + instrument + preview
+MAX_PREVIEW_CALLS = 1  # one non-ordering preview per run; no automatic retry
 FORBIDDEN_TOOLS = frozenset({
     "place_order", "cancel_order", "cancel_all_orders", "close_position",
     "set_trading_stop", "set_protective_order", "set_leverage",
@@ -47,6 +49,10 @@ class _ReadOnlyTransport:
     def call_tool_object(self, name, arguments):
         if name not in READ_ONLY_TOOLS:
             raise BoundedTrialError("HYRO_PRETRADE_MUTATION_BLOCKED")
+        if len(self.calls) >= MAX_TOOL_CALLS:
+            raise BoundedTrialError("HYRO_PRETRADE_READ_CALL_LIMIT")
+        if name == "preview_order" and self.calls.count("preview_order") >= MAX_PREVIEW_CALLS:
+            raise BoundedTrialError("HYRO_PRETRADE_PREVIEW_LIMIT")
         self.calls.append(name)
         return self._inner.call_tool_object(name, arguments)
 
@@ -83,6 +89,18 @@ def _overall_state(read_status, expiry_status):
     if read_status == "SUCCESS" and expiry_status == "CONFIRMED":
         return "READY"
     return "PARTIAL"
+
+
+def _instrument_summary(instrument):
+    fields = ("qtyStep", "minOrderQty", "maxOrderQty", "maxMarketOrderQty", "minNotional", "tickSize")
+    if not isinstance(instrument, Mapping) or any(instrument.get(name) is None for name in fields):
+        return "UNCONFIRMED"
+    return (
+        f"BASE_ASSET qty step={instrument['qtyStep']} min={instrument['minOrderQty']} "
+        f"marketMax={instrument['maxMarketOrderQty']} limitMax={instrument['maxOrderQty']}; "
+        f"QUOTE_ASSET minNotional={instrument['minNotional']}; "
+        f"QUOTE_PER_BASE_ASSET tick={instrument['tickSize']}"
+    )
 
 
 def _read_diagnostics(snapshot):
@@ -162,6 +180,7 @@ def safe_state(snapshot: ReadSnapshot, operator_expiry=None):
             "openOrders": data.get("openOrders"),
             "instrument": data.get("instrument"),
             "preview": data.get("preview"),
+            "orderPlan": data.get("orderPlan"),
             "completeness": data.get("completeness"),
         },
         "order": {
@@ -170,15 +189,16 @@ def safe_state(snapshot: ReadSnapshot, operator_expiry=None):
             "type": "MARKET",
             "leverage": "1x",
             "quantity": quantity,
+            "quantityBasis": "MIN_ORDER_QTY_STEP_ALIGNED" if quantity is not None else None,
             "estimatedNotional": _usdt(notional),
+            "notionalCap": "100 USDT (MARKET price movement not guaranteed)",
             "maximumSubmissions": 1,
             "referencePrice": _usdt(reference),
+            "priceSource": "PREVIEW_ESTIMATED_FILL" if reference is not None else "UNKNOWN",
+            "priceObservedAt": now.isoformat(),
             "initialMargin": _usdt(margin),
             "allInCost": _usdt(all_in),
-            "instrumentConstraints": (
-                "qtyStep/minOrderQty/maxOrderQty/minNotional PREFLIGHT_VERIFIED"
-                if gate is not None else "UNCONFIRMED"
-            ),
+            "instrumentConstraints": _instrument_summary(instrument),
         },
         "containment": {
             "lossMonitoringThreshold": "25 USDT (NOT GUARANTEED)",
@@ -245,6 +265,8 @@ def main():
     print(f"EXPIRY_STATUS={state['target']['expiryStatus']}")
     print("ORDER_AUTHORITY=BLOCKED")
     print(f"OWNER_STATE_PATH={path}")
+    print(f"TOOL_CALL_COUNT={len(transport.calls)}; MAX_TOOL_CALLS={MAX_TOOL_CALLS}")
+    print(f"PREVIEW_CALL_COUNT={transport.calls.count('preview_order')}; MAX_PREVIEW_CALLS={MAX_PREVIEW_CALLS}")
     print("MUTATION_CALL_COUNT=0")
     return 0
 
