@@ -81,12 +81,16 @@ const delay = (milliseconds) => new Promise((resolve) => {
 
 export const SYNTHETIC_PRETRADE_RESULT = Object.freeze({
     state: "READY_SAMPLE",
+    readStatus: "SUCCESS",
     source: "IN_MEMORY_PREFLIGHT_FIXTURE",
     observedAt: "2026-11-18T04:00:00+09:00",
-    target: Object.freeze({ account: "Hyro Terminal 無料Trial — 25,000 USDT", accountVerified: true, stage: "EVALUATION", expiry: "2026-11-19T00:00:00+09:00" }),
+    target: Object.freeze({ account: "Hyro Terminal 無料Trial — 25,000 USDT", accountVerified: true, stage: "EVALUATION", expiry: "2026-11-19T00:00:00+09:00", expiryStatus: "OPERATOR_INPUT", expirySource: "OPERATOR_INPUT" }),
+    read: Object.freeze({ challenge: Object.freeze({ status: "active", stageType: "EVALUATION" }), stage: Object.freeze({ type: "EVALUATION" }), metrics: Object.freeze({ currentLoss: "0", currentDrawdown: "0" }), positions: Object.freeze([]), openOrders: Object.freeze([]), instrument: Object.freeze({ symbol: "BTCUSDT", qtyStep: "0.001", minOrderQty: "0.001", maxOrderQty: "2", minNotional: "5" }), preview: Object.freeze({ referencePrice: "50000", estimatedNotional: "50", initialMargin: "50", allInCost: "0.2" }) }),
     order: Object.freeze({ symbol: "BTCUSDT", side: "BUY", type: "MARKET", leverage: "1x", quantity: "0.001", estimatedNotional: "50 USDT", maximumSubmissions: 1, referencePrice: "50,000 USDT", initialMargin: "50 USDT", allInCost: "0.2 USDT", instrumentConstraints: "qtyStep / minOrderQty / maxOrderQty / minNotional PREFLIGHT_VERIFIED" }),
     containment: Object.freeze({ lossMonitoringThreshold: "25 USDT（保証ではありません）", monitoringDeadline: "30秒", cancel: "同一orderLinkIdの未約定注文のみ最大1回", close: "preflight flat後のone-way建玉1件のみreduce-only最大1回", fill: "UNKNOWN unless independently confirmed", stop: "place直後に新規entryを遮断。取消・決済の代用ではない" }),
+    orderAuthority: "BLOCKED",
     blockers: Object.freeze([]),
+    individualBlockers: Object.freeze({}),
     toolCalls: "READ_OR_PREVIEW_ONLY_SAMPLE",
     mutationCalls: 0,
     externalNetworkCalls: 0,

@@ -270,21 +270,26 @@ export function HyroTrialOperatorProvider({
             const result = await client.runReadOnlyPretrade();
             if (generation !== requestGeneration.current || selectedChallengeId !== challengeId) return false;
             const blockers = Array.isArray(result?.blockers) ? result.blockers : ["PREFLIGHT_RESULT_INVALID"];
-            const ready = isHyroPretradeReadyState(result?.state) && blockers.length === 0;
-            const expired = ready && result?.state === "READY" && !hyroPretradeFreshness(result).fresh;
+            const readStatus = result?.readStatus
+                || (isHyroPretradeReadyState(result?.state) ? "SUCCESS" : result?.state === "PARTIAL" ? "PARTIAL" : "FAILED");
+            const expiryStatus = result?.expiryStatus || "UNCONFIRMED";
+            const fresh = hyroPretradeFreshness(result).fresh;
+            const expired = !fresh || expiryStatus === "EXPIRED";
+            const failed = readStatus === "FAILED" || result?.state === "BLOCKED";
+            const confirmed = readStatus === "SUCCESS" && expiryStatus === "CONFIRMED" && result?.state === "READY";
             setCounts((current) => ({
                 externalNetworkCalls: current.externalNetworkCalls + Number(result?.externalNetworkCalls || 0),
                 orderCalls: current.orderCalls + Number(result?.orderCalls || 0),
             }));
             setPretrade({
-                state: expired ? "EXPIRED" : ready ? result.state : "BLOCKED",
+                state: expired ? "EXPIRED" : failed ? "BLOCKED" : confirmed ? "READY" : "PARTIAL",
                 result,
                 error: blockers.length
                     ? blockers.join(" / ")
                     : expired ? "PRETRADE_STATE_EXPIRED" : null,
                 settingsRevision: deriveHyroSettingsRevision(selectedSavedSettings),
             });
-            return ready && !expired;
+            return confirmed && !expired;
         } catch {
             if (generation === requestGeneration.current && selectedChallengeId === challengeId) {
                 setPretrade({ state: "FAILED", result: null, error: "READ_ONLY_PREFLIGHT_FAILED" });
@@ -296,17 +301,17 @@ export function HyroTrialOperatorProvider({
     }, [client, selectedChallenge, selectedChallengeId, selectedSavedSettings]);
 
     useEffect(() => {
-        if (pretrade.state !== "READY" || pretrade.result?.state !== "READY") return undefined;
+        if (!["READY", "PARTIAL"].includes(pretrade.state) || !pretrade.result) return undefined;
         const observedAt = Date.parse(pretrade.result.observedAt);
         if (!Number.isFinite(observedAt)) {
-            setPretrade((current) => current.state === "READY"
+            setPretrade((current) => ["READY", "PARTIAL"].includes(current.state)
                 ? { ...current, state: "EXPIRED", error: "PRETRADE_STATE_EXPIRED" }
                 : current);
             return undefined;
         }
         const remaining = observedAt + HYRO_PRETRADE_MAX_AGE_MS - Date.now();
         const timer = globalThis.setTimeout(() => {
-            setPretrade((current) => current.state === "READY"
+            setPretrade((current) => ["READY", "PARTIAL"].includes(current.state)
                 ? { ...current, state: "EXPIRED", error: "PRETRADE_STATE_EXPIRED" }
                 : current);
         }, Math.max(0, remaining) + 1);

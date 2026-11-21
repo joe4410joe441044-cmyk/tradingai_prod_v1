@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.prop_trading.hyro_bounded_trial_runner import BoundedTrialCoordinator, BoundedTrialError, OwnerRunLock
+from backend.execution.hyro_mcp_http_transport import HyroMcpErrorClassification, HyroMcpHttpError
 from scripts import cc_hyro_bounded_trial_runner as runner_script
 from scripts.cc_hyro_bounded_trial_runner import NormalBotManagerDriver
 
@@ -137,6 +138,178 @@ def test_expired_and_over_cap_fail_before_submit():
     with pytest.raises(BoundedTrialError, match="HYRO_ACCEPTANCE_CAP_EXCEEDED"): subject(transport).run()
 
 
+def test_read_only_collection_runs_without_expiry_and_preserves_state():
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    snapshot = coordinator.collect_read_only()
+    assert snapshot.stage_id == STAGE
+    assert snapshot.identity_verified is True
+    assert snapshot.data["instrument"]["minOrderQty"] == "0.001"
+    assert snapshot.data["positions"] is not None
+    assert snapshot.data["openOrders"] is not None
+    assert snapshot.data["preview"]["estimatedNotional"] == "50"
+    assert snapshot.reasons == ()
+    assert [
+        name for name, _arguments in transport.calls
+        if name in {"place_order", "cancel_order", "close_position", "set_trading_stop"}
+    ] == []
+
+
+def test_diagnostics_only_collection_skips_preview_call():
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    snapshot = coordinator.collect_read_only(include_preview=False)
+    assert snapshot.data["preview"] is None
+    assert snapshot.instrument_gate is None
+    assert "preview" not in snapshot.blockers
+    assert [name for name, _arguments in transport.calls if name == "preview_order"] == []
+
+
+def test_order_preflight_rejects_unconfirmed_expiry_before_any_call():
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_TRIAL_EXPIRY_CONFIRMATION_REQUIRED"):
+        coordinator.run()
+    assert transport.calls == []
+
+
+def test_read_only_collection_preserves_partial_results_on_mid_failure():
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def failing(name, arguments):
+        if name == "get_stage_metrics":
+            raise TimeoutError
+        return original(name, arguments)
+
+    transport.call_tool_object = failing
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    snapshot = coordinator.collect_read_only()
+    assert snapshot.data["challenge"] is not None
+    assert snapshot.data["stage"] is not None
+    assert snapshot.data["metrics"] is None
+    assert snapshot.data["positions"] is not None
+    assert snapshot.data["instrument"] is not None
+    assert snapshot.blockers["metrics"] == "HYRO_READ_METRICS_FAILED"
+    assert snapshot.stage_id == STAGE
+
+
+def test_read_only_collection_preserves_transport_safe_code():
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def failing(name, arguments):
+        if name == "get_challenge":
+            raise HyroMcpHttpError("HYRO_MCP_AUTH_REJECTED")
+        return original(name, arguments)
+
+    transport.call_tool_object = failing
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    snapshot = coordinator.collect_read_only()
+    assert snapshot.data["challenge"] is None
+    assert snapshot.blockers["challenge"] == "HYRO_MCP_AUTH_REJECTED"
+    assert snapshot.identity_verified is False
+
+
+def test_unconfirmed_expiry_field_is_not_treated_as_official():
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def with_expiry(name, arguments):
+        payload, result_format = original(name, arguments)
+        if name == "get_challenge":
+            return ({**payload, "expiresAt": "2026-11-19T00:00:00Z"}, result_format)
+        return (payload, result_format)
+
+    transport.call_tool_object = with_expiry
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    assert coordinator.collect_read_only().official_expiry is None
+
+
+def test_configured_official_expiry_field_is_parsed(monkeypatch):
+    import backend.prop_trading.hyro_bounded_trial_runner as runner_module
+
+    monkeypatch.setattr(runner_module, "CONFIRMED_OFFICIAL_EXPIRY_FIELDS", ("expiresAt",))
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def with_expiry(name, arguments):
+        payload, result_format = original(name, arguments)
+        if name == "get_challenge":
+            return ({**payload, "expiresAt": "2026-11-19T00:00:00Z"}, result_format)
+        return (payload, result_format)
+
+    transport.call_tool_object = with_expiry
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    assert coordinator.collect_read_only().official_expiry == datetime(2026, 11, 19, tzinfo=timezone.utc)
+
+
+def test_official_expiry_from_mismatched_challenge_is_not_confirmed(monkeypatch):
+    import backend.prop_trading.hyro_bounded_trial_runner as runner_module
+
+    monkeypatch.setattr(runner_module, "CONFIRMED_OFFICIAL_EXPIRY_FIELDS", ("expiresAt",))
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def mismatched(name, arguments):
+        payload, result_format = original(name, arguments)
+        if name == "get_challenge":
+            return ({
+                **payload,
+                "publicId": "other-trial",
+                "expiresAt": "2026-11-19T00:00:00Z",
+            }, result_format)
+        return (payload, result_format)
+
+    transport.call_tool_object = mismatched
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    snapshot = coordinator.collect_read_only()
+    assert snapshot.identity_verified is False
+    assert snapshot.official_expiry is None
+
+
+def test_read_only_collection_propagates_interrupt():
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def interrupted(name, arguments):
+        if name == "get_stage_metrics":
+            raise KeyboardInterrupt
+        return original(name, arguments)
+
+    transport.call_tool_object = interrupted
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        coordinator.collect_read_only()
+
+
 def test_duplicate_owner_lock_is_rejected(tmp_path):
     path = Path(tmp_path) / "runner.lock"
     with OwnerRunLock(path):
@@ -158,3 +331,31 @@ def test_real_runner_driver_uses_normal_manager_path_once():
     assert result["mutationCounts"] == {"place": 1, "cancel": 1, "close": 0}
     assert len([call for call in transport.calls if call[0] == "place_order"]) == 1
     assert result["containment"]["contained"] is True
+
+
+def test_read_only_collection_preserves_safe_error_classification():
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def failing(name, arguments):
+        if name == "list_positions":
+            raise HyroMcpHttpError(
+                "HYRO_MCP_TOOL_REPORTED_ERROR",
+                classification=HyroMcpErrorClassification(
+                    "AUTH_SCOPE", "LOW", ("MCP_TOOL_IS_ERROR", "MESSAGE_HINT"),
+                ),
+            )
+        return original(name, arguments)
+
+    transport.call_tool_object = failing
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    snapshot = coordinator.collect_read_only()
+    assert snapshot.blockers["positions"] == "HYRO_MCP_TOOL_REPORTED_ERROR"
+    assert snapshot.error_classifications["positions"] == {
+        "category": "AUTH_SCOPE",
+        "confidence": "LOW",
+        "evidence": ("MCP_TOOL_IS_ERROR", "MESSAGE_HINT"),
+    }

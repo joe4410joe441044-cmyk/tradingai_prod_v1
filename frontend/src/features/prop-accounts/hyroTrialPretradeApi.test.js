@@ -14,6 +14,7 @@ const now = Date.now();
 
 const projection = (overrides = {}) => ({
     state: "READY",
+    readStatus: "SUCCESS",
     source: "HYRO_OFFICIAL_MCP_READ_PREVIEW_ONLY",
     observedAt: new Date(now - 10_000).toISOString(),
     ageSeconds: 10,
@@ -23,6 +24,17 @@ const projection = (overrides = {}) => ({
         accountVerified: true,
         stage: "EVALUATION",
         expiry: "2026-11-19T00:00:00+00:00",
+        expiryStatus: "CONFIRMED",
+        expirySource: "OFFICIAL",
+    },
+    read: {
+        challenge: { status: "active", stageType: "EVALUATION" },
+        stage: { type: "EVALUATION" },
+        metrics: { currentLoss: "0", currentDrawdown: "0" },
+        positions: [],
+        openOrders: [],
+        instrument: { symbol: "BTCUSDT", minOrderQty: "0.001" },
+        preview: { referencePrice: "50000", estimatedNotional: "50" },
     },
     order: {
         symbol: "BTCUSDT", side: "BUY", type: "MARKET", leverage: "1x",
@@ -35,7 +47,9 @@ const projection = (overrides = {}) => ({
         close: "ONE_WAY_EXPOSURE_REDUCE_ONLY_MAX_ONCE",
         fill: "UNKNOWN",
     },
+    orderAuthority: "BLOCKED",
     blockers: [],
+    individualBlockers: {},
     toolCalls: "get_challenge,get_stage_metrics",
     mutationCalls: 0,
     orderCalls: 0,
@@ -65,18 +79,57 @@ test("freshness expires after five minutes and invalid timestamps fail closed", 
     assert.equal(validateHyroPretrade(old), null);
 });
 
+test("partial read with unknown expiry stays displayable and orders stay blocked", () => {
+    const partial = projection({
+        state: "PARTIAL",
+        readStatus: "PARTIAL",
+        target: {
+            ...projection().target,
+            accountVerified: false,
+            expiry: null,
+            expiryStatus: "UNCONFIRMED",
+            expirySource: "UNKNOWN",
+        },
+        order: { ...projection().order, quantity: null, estimatedNotional: null },
+        blockers: ["HYRO_TRIAL_EXPIRY_UNCONFIRMED"],
+        individualBlockers: { expiry: "HYRO_TRIAL_EXPIRY_UNCONFIRMED" },
+    });
+    const result = validateHyroPretrade(partial);
+    assert.equal(result.state, "PARTIAL");
+    assert.equal(result.readStatus, "PARTIAL");
+    assert.equal(result.target.expiry, null);
+    assert.equal(result.target.expiryStatus, "UNCONFIRMED");
+    assert.equal(result.order.quantity, null);
+    assert.equal(result.orderAuthority, "BLOCKED");
+    assert.equal(result.individualBlockers.expiry, "HYRO_TRIAL_EXPIRY_UNCONFIRMED");
+    assert.equal(isHyroPretradeReadyState(result.state), false);
+});
+
+test("operator expiry input is not treated as confirmed readiness", () => {
+    const result = validateHyroPretrade(projection({
+        state: "PARTIAL",
+        target: {
+            ...projection().target,
+            expiryStatus: "OPERATOR_INPUT",
+            expirySource: "OPERATOR_INPUT",
+        },
+        blockers: ["HYRO_TRIAL_EXPIRY_OPERATOR_INPUT_NOT_OFFICIAL"],
+    }));
+    assert.equal(result.target.expiryStatus, "OPERATOR_INPUT");
+    assert.equal(result.target.expirySource, "OPERATOR_INPUT");
+    assert.equal(isHyroPretradeReadyState(result.state), false);
+});
+
 test("out-of-scope, secret-bearing, or mutating projections are rejected", () => {
     assert.equal(validateHyroPretrade(projection({ mutationCalls: 1 })), null);
     assert.equal(validateHyroPretrade(projection({ orderCalls: 1 })), null);
+    assert.equal(validateHyroPretrade(projection({ orderAuthority: "ENABLED" })), null);
     assert.equal(validateHyroPretrade(projection({ debug: { trialPublicId: "secret" } })), null);
     assert.equal(validateHyroPretrade(projection({
         order: { ...projection().order, side: "SELL" },
     })), null);
     assert.equal(validateHyroPretrade(projection({
         order: { ...projection().order, maximumSubmissions: 2 },
-    })), null);
-    assert.equal(validateHyroPretrade(projection({
-        target: { ...projection().target, accountVerified: false },
     })), null);
     assert.equal(validateHyroPretrade(projection({ containment: {} })), null);
     assert.equal(validateHyroPretrade(projection({ blockers: ["HYRO_PREFLIGHT_BLOCKED"] })).blockers[0], "HYRO_PREFLIGHT_BLOCKED");
@@ -106,6 +159,7 @@ test("operator surface displays the pretrade gate, warnings, and invalidation ru
         "25 USDTの監視閾値は損失額の保証ではありません",
         "hard killや応答不明のcloseでは終了確認が残り得ます",
         "約定未確定はUNKNOWN", "画面準備状態", "外部発注の許可状態", "5分",
+        "有効期限", "実注文", "部分成功", "期限切れ", "手入力（公式未確認）",
     ]) {
         assert.match(surface, new RegExp(expected));
     }
@@ -115,4 +169,42 @@ test("operator surface displays the pretrade gate, warnings, and invalidation ru
     assert.match(context, /PRETRADE_STATE_EXPIRED/);
     assert.match(context, /setPretrade\(\{ state: "NOT_CHECKED"/);
     assert.match(context, /saveSelectedSettings/);
+});
+
+test("read diagnostics expose only safe failure classification fields", () => {
+    const result = validateHyroPretrade(projection({
+        readDiagnostics: {
+            failureStage: "positions",
+            failureCodes: { positions: "HYRO_MCP_TOOL_REPORTED_ERROR", raw: "secret" },
+            itemsObtained: ["challenge", "raw-id"],
+            inventoryVerified: true,
+            errorClassifications: {
+                positions: {
+                    category: "AUTH_SCOPE",
+                    confidence: "LOW",
+                    evidence: ["MCP_TOOL_IS_ERROR", "MESSAGE_HINT"],
+                    rawMessage: "must-not-survive",
+                    jsonrpcCode: -32602,
+                },
+                raw: { category: "AUTH_SCOPE", confidence: "LOW", evidence: [] },
+            },
+        },
+    }));
+    assert.deepEqual(result.readDiagnostics, {
+        failureStage: "positions",
+        inventoryVerified: true,
+        itemsObtained: ["challenge"],
+        failureCodes: { positions: "HYRO_MCP_TOOL_REPORTED_ERROR" },
+        errorClassifications: {
+            positions: {
+                category: "AUTH_SCOPE",
+                confidence: "LOW",
+                evidence: ["MCP_TOOL_IS_ERROR", "MESSAGE_HINT"],
+                jsonrpcCode: -32602,
+                httpStatus: null,
+            },
+        },
+    });
+    assert.equal(JSON.stringify(result).includes("must-not-survive"), false);
+    assert.equal(result.orderAuthority, "BLOCKED");
 });

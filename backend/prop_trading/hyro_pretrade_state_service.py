@@ -25,14 +25,85 @@ _FORBIDDEN_KEY = re.compile(
     r"token|secret|credential|authorization|publicid|trialid|accountid",
     re.IGNORECASE,
 )
-_READY_STATES = {"READY", "READY_SAMPLE"}
-_ORDER_FIELDS = (
-    "symbol", "side", "type", "leverage", "quantity",
-    "estimatedNotional", "maximumSubmissions",
-)
+_ACCEPTED_STATES = {"READY", "READY_SAMPLE", "PARTIAL", "BLOCKED"}
+_READ_STATUSES = {"SUCCESS", "PARTIAL", "FAILED"}
+_EXPIRY_STATUSES = {"CONFIRMED", "UNCONFIRMED", "EXPIRED", "OPERATOR_INPUT"}
+_EXPIRY_SOURCES = {"OFFICIAL", "OPERATOR_INPUT", "UNKNOWN"}
 _CONTAINMENT_FIELDS = (
     "lossMonitoringThreshold", "monitoringDeadline", "cancel", "close", "fill",
 )
+_DIAGNOSTIC_ITEMS = frozenset(
+    {"challenge", "stage", "metrics", "positions", "openOrders", "instrument", "preview"}
+)
+_DIAGNOSTIC_STAGES = _DIAGNOSTIC_ITEMS | {"inventory", "NONE"}
+_CLASSIFICATION_CATEGORIES = frozenset(
+    {
+        "AUTH_SCOPE", "INVALID_ARGUMENT", "ACCOUNT_OR_STAGE",
+        "PROVIDER_UNAVAILABLE", "RATE_LIMIT", "UNKNOWN",
+    }
+)
+_CLASSIFICATION_CONFIDENCES = frozenset({"HIGH", "MEDIUM", "LOW", "NONE"})
+_SAFE_FAILURE_CODE = re.compile(r"^HYRO_[A-Z0-9_]{1,64}$")
+_SAFE_EVIDENCE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+
+
+def _safe_read_diagnostics(value: object) -> dict[str, Any] | None:
+    if not isinstance(value, Mapping):
+        return None
+    result: dict[str, Any] = {}
+    stage = value.get("failureStage")
+    if isinstance(stage, str) and stage in _DIAGNOSTIC_STAGES:
+        result["failureStage"] = stage
+    inventory = value.get("inventoryVerified")
+    if isinstance(inventory, bool):
+        result["inventoryVerified"] = inventory
+    items = value.get("itemsObtained")
+    if isinstance(items, list):
+        result["itemsObtained"] = [
+            item for item in items if isinstance(item, str) and item in _DIAGNOSTIC_ITEMS
+        ]
+    codes = value.get("failureCodes")
+    if isinstance(codes, Mapping):
+        result["failureCodes"] = {
+            name: code for name, code in codes.items()
+            if isinstance(name, str)
+            and name in _DIAGNOSTIC_ITEMS
+            and isinstance(code, str)
+            and _SAFE_FAILURE_CODE.fullmatch(code)
+        }
+    classifications = value.get("errorClassifications")
+    if isinstance(classifications, Mapping):
+        clean: dict[str, Any] = {}
+        for name, classification in classifications.items():
+            if not isinstance(name, str) or name not in _DIAGNOSTIC_ITEMS:
+                continue
+            if not isinstance(classification, Mapping):
+                continue
+            category = classification.get("category")
+            confidence = classification.get("confidence")
+            evidence = classification.get("evidence")
+            if category not in _CLASSIFICATION_CATEGORIES:
+                continue
+            if confidence not in _CLASSIFICATION_CONFIDENCES:
+                continue
+            if not isinstance(evidence, list) or not all(
+                isinstance(item, str) and _SAFE_EVIDENCE.fullmatch(item)
+                for item in evidence
+            ):
+                continue
+            entry: dict[str, Any] = {
+                "category": category,
+                "confidence": confidence,
+                "evidence": list(evidence),
+            }
+            for key in ("jsonrpcCode", "httpStatus"):
+                number = classification.get(key)
+                if type(number) is int:
+                    entry[key] = number
+            clean[name] = entry
+        if clean:
+            result["errorClassifications"] = clean
+    return result or None
 
 
 class HyroPretradeStateError(RuntimeError):
@@ -82,7 +153,8 @@ def _text(value: object) -> str | None:
 def _project(payload: object, *, now: datetime) -> dict[str, Any]:
     if not isinstance(payload, Mapping) or _contains_forbidden_key(payload):
         raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409)
-    if payload.get("state") not in _READY_STATES:
+    state = payload.get("state")
+    if state not in _ACCEPTED_STATES:
         raise HyroPretradeStateError("HYRO_PRETRADE_STATE_NOT_READY", 409)
     if payload.get("mutationCalls", 0) != 0 or payload.get("orderCalls", 0) != 0:
         raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409)
@@ -107,10 +179,37 @@ def _project(payload: object, *, now: datetime) -> dict[str, Any]:
     account = _text(target.get("account"))
     stage = _text(target.get("stage"))
     expiry = _timestamp(target.get("expiry"))
-    if account is None or stage is None or expiry is None:
-        raise HyroPretradeStateError("HYRO_PRETRADE_TARGET_INCOMPLETE", 409)
-    if target.get("accountVerified") is not True:
+    if account is None:
+        account = "UNKNOWN"
+    if stage is None:
+        stage = "UNKNOWN"
+    if not isinstance(target.get("accountVerified"), bool):
         raise HyroPretradeStateError("HYRO_PRETRADE_TARGET_UNVERIFIED", 409)
+
+    default_read_status = (
+        "SUCCESS" if state in {"READY", "READY_SAMPLE"}
+        else "PARTIAL" if state == "PARTIAL"
+        else "FAILED"
+    )
+    read_status = _text(payload.get("readStatus")) or default_read_status
+    if read_status not in _READ_STATUSES:
+        raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409)
+
+    expiry_status = _text(target.get("expiryStatus"))
+    if expiry_status is None:
+        expiry_status = (
+            "EXPIRED" if expiry is not None and expiry <= now
+            else "CONFIRMED" if expiry is not None
+            else "UNCONFIRMED"
+        )
+    if expiry_status not in _EXPIRY_STATUSES:
+        raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409)
+
+    expiry_source = _text(target.get("expirySource"))
+    if expiry_source is None:
+        expiry_source = "UNKNOWN" if expiry is None else "OPERATOR_INPUT"
+    if expiry_source not in _EXPIRY_SOURCES:
+        raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409)
 
     if (
         order.get("symbol") != "BTCUSDT"
@@ -118,27 +217,49 @@ def _project(payload: object, *, now: datetime) -> dict[str, Any]:
         or order.get("type") != "MARKET"
         or str(order.get("leverage")) != "1x"
         or order.get("maximumSubmissions") != 1
-        or any(_text(order.get(name)) is None for name in _ORDER_FIELDS
-               if name != "maximumSubmissions")
+    ):
+        raise HyroPretradeStateError("HYRO_PRETRADE_ORDER_OUT_OF_SCOPE", 409)
+    if any(
+        order.get(name) is not None and _text(order.get(name)) is None
+        for name in ("quantity", "estimatedNotional")
     ):
         raise HyroPretradeStateError("HYRO_PRETRADE_ORDER_OUT_OF_SCOPE", 409)
 
     if any(_text(containment.get(name)) is None for name in _CONTAINMENT_FIELDS):
         raise HyroPretradeStateError("HYRO_PRETRADE_CONTAINMENT_INCOMPLETE", 409)
 
+    if str(payload.get("orderAuthority") or "BLOCKED") != "BLOCKED":
+        raise HyroPretradeStateError("HYRO_PRETRADE_ORDER_OUT_OF_SCOPE", 409)
+    individual = payload.get("individualBlockers", {})
+    if (
+        not isinstance(individual, Mapping)
+        or not all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in individual.items()
+        )
+    ):
+        raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409)
+    read = payload.get("read")
+    read_projection = dict(read) if isinstance(read, Mapping) else {}
+
     age_seconds = max(0, int((now - observed_at).total_seconds()))
     return {
-        "state": payload["state"],
+        "state": state,
+        "readStatus": read_status,
         "source": source,
         "observedAt": observed_at.isoformat(),
         "ageSeconds": age_seconds,
         "stale": age_seconds > MAX_STATE_AGE_SECONDS,
         "target": {
             "account": account,
-            "accountVerified": True,
+            "accountVerified": target.get("accountVerified"),
             "stage": stage,
-            "expiry": expiry.isoformat(),
+            "expiry": expiry.isoformat() if expiry is not None else None,
+            "expiryStatus": expiry_status,
+            "expirySource": expiry_source,
         },
+        "read": read_projection,
+        "readDiagnostics": _safe_read_diagnostics(payload.get("readDiagnostics")),
         "order": {
             "symbol": "BTCUSDT",
             "side": "BUY",
@@ -156,7 +277,9 @@ def _project(payload: object, *, now: datetime) -> dict[str, Any]:
             **{name: _text(containment.get(name)) for name in _CONTAINMENT_FIELDS},
             "stop": _text(containment.get("stop")) or "place直後に新規entryを遮断。取消・決済の代用ではない",
         },
+        "orderAuthority": "BLOCKED",
         "blockers": list(blockers),
+        "individualBlockers": dict(individual),
         "toolCalls": _text(payload.get("toolCalls")) or "READ_OR_PREVIEW_ONLY",
         "mutationCalls": 0,
         "orderCalls": 0,

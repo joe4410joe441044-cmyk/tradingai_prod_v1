@@ -41,9 +41,113 @@ _FIXED_PAYLOAD_FIELDS = frozenset(
     }
 )
 
+# Structure-probe allowlist: only these read tools may be described by field
+# name/type/count.  Unknown/dynamic keys are counted, never reproduced.
+_STRUCTURE_PROBE_TOOL_NAMES = frozenset(
+    {"list_positions", "list_open_orders", "get_instruments"}
+)
+_STRUCTURE_CONTAINER_KEYS = frozenset(
+    {
+        "data", "rows", "items", "result", "results", "list", "records",
+        "entries", "payload", "body", "response", "positions", "position",
+        "orders", "openOrders", "open_orders", "instruments", "instrument",
+    }
+)
+_STRUCTURE_ELEMENT_KEYS = frozenset(
+    {
+        "symbol", "size", "side", "positionIdx", "position_idx",
+        "positionMode", "position_mode", "leverage", "qty", "quantity",
+        "orderId", "order_id", "orderLinkId", "order_link_id", "orderType",
+        "order_type", "type", "status", "orderStatus", "order_status",
+        "reduceOnly", "reduce_only", "triggerPrice", "trigger_price",
+        "qtyStep", "qty_step", "minOrderQty", "min_order_qty",
+        "maxOrderQty", "max_order_qty", "minNotional", "min_notional",
+        "minOrderValue", "min_order_value", "minOrderNotional",
+        "min_order_notional", "tickSize", "tick_size", "priceStep",
+        "price_step", "category", "market", "tradingStatus",
+        "trading_status", "maxLeverage", "max_leverage", "contractType",
+        "contract_type",
+    }
+)
+_STRUCTURE_PAGINATION_KEYS = frozenset(
+    {
+        "page", "pageSize", "page_size", "total", "totalCount", "total_count",
+        "totalItems", "total_items", "totalPages", "total_pages", "hasNext",
+        "has_next", "hasNextPage", "has_next_page", "nextPage", "next_page",
+        "nextCursor", "next_cursor", "nextPageCursor", "next_page_cursor",
+        "cursor", "limit",
+    }
+)
+_STRUCTURE_SUCCESS_KEYS = frozenset(
+    {"success", "ok", "status", "code", "retCode", "ret_code", "error", "msg", "message"}
+)
+_MAX_STRUCTURE_ARRAYS = 8
+_MAX_STRUCTURE_ARRAY_ITEMS = 50
+_STRUCTURE_SYMBOL = "BTCUSDT"
+
+ERROR_CATEGORY_AUTH_SCOPE = "AUTH_SCOPE"
+ERROR_CATEGORY_INVALID_ARGUMENT = "INVALID_ARGUMENT"
+ERROR_CATEGORY_ACCOUNT_OR_STAGE = "ACCOUNT_OR_STAGE"
+ERROR_CATEGORY_PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
+ERROR_CATEGORY_RATE_LIMIT = "RATE_LIMIT"
+ERROR_CATEGORY_UNKNOWN = "UNKNOWN"
+_SAFE_ERROR_CATEGORIES = frozenset(
+    {
+        ERROR_CATEGORY_AUTH_SCOPE, ERROR_CATEGORY_INVALID_ARGUMENT,
+        ERROR_CATEGORY_ACCOUNT_OR_STAGE, ERROR_CATEGORY_PROVIDER_UNAVAILABLE,
+        ERROR_CATEGORY_RATE_LIMIT, ERROR_CATEGORY_UNKNOWN,
+    }
+)
+_SAFE_ERROR_CONFIDENCES = frozenset({"HIGH", "MEDIUM", "LOW", "NONE"})
+_SAFE_EVIDENCE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_ERROR_CODE_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+_ERROR_CODE_FIELDS = ("code", "errorCode", "error_code", "retCode", "ret_code")
+_ERROR_MESSAGE_FIELDS = ("message", "error", "reason", "detail")
+_MAX_ERROR_SIGNAL_CHARS = 4096
+
 
 class _DuplicateJsonKey(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class HyroMcpErrorClassification:
+    """Value-free classification of an MCP/HTTP/tool failure.
+
+    Only enumerated categories, confidence, evidence labels and numeric
+    protocol/HTTP codes are retained. Response text, ``error.data``, headers
+    and identifiers are never stored in this object.
+    """
+
+    category: str
+    confidence: str
+    evidence: tuple[str, ...] = ()
+    jsonrpc_code: int | None = None
+    http_status: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.category not in _SAFE_ERROR_CATEGORIES:
+            raise ValueError("HYRO_MCP_ERROR_CATEGORY_INVALID")
+        if self.confidence not in _SAFE_ERROR_CONFIDENCES:
+            raise ValueError("HYRO_MCP_ERROR_CONFIDENCE_INVALID")
+        if not all(isinstance(item, str) and _SAFE_EVIDENCE.fullmatch(item) for item in self.evidence):
+            raise ValueError("HYRO_MCP_ERROR_EVIDENCE_INVALID")
+        if self.jsonrpc_code is not None and type(self.jsonrpc_code) is not int:
+            raise ValueError("HYRO_MCP_ERROR_JSONRPC_CODE_INVALID")
+        if self.http_status is not None and type(self.http_status) is not int:
+            raise ValueError("HYRO_MCP_ERROR_HTTP_STATUS_INVALID")
+
+    def as_safe_dict(self) -> dict[str, object]:
+        value: dict[str, object] = {
+            "category": self.category,
+            "confidence": self.confidence,
+            "evidence": list(self.evidence),
+        }
+        if self.jsonrpc_code is not None:
+            value["jsonrpcCode"] = self.jsonrpc_code
+        if self.http_status is not None:
+            value["httpStatus"] = self.http_status
+        return value
 
 
 class HyroMcpCredentialResolver(Protocol):
@@ -53,8 +157,14 @@ class HyroMcpCredentialResolver(Protocol):
 class HyroMcpHttpError(RuntimeError):
     """Safe error whose text never includes response bodies or credentials."""
 
-    def __init__(self, safe_code: str) -> None:
+    def __init__(
+        self,
+        safe_code: str,
+        *,
+        classification: HyroMcpErrorClassification | None = None,
+    ) -> None:
         self.safe_code = safe_code
+        self.classification = classification
         super().__init__(safe_code)
 
 
@@ -160,6 +270,63 @@ class HyroListChallengesResult:
             f"list_completeness={self.list_completeness!r}, "
             f"account_match={self.account_match!r})"
         )
+
+
+@dataclass(frozen=True)
+class HyroMcpArrayShape:
+    """Value-free shape for one array discovered in a tool payload.
+
+    Only recognised key names, value types, a capped item count, the presence
+    of ``BTCUSDT`` and pagination/success markers are retained. Unknown key
+    names are collapsed to ``UNKNOWN`` and are never reproduced.
+    """
+
+    location: str
+    key: str
+    kind: str
+    length: str
+    element_field_types: tuple[tuple[str, str], ...]
+    unknown_element_field_count: int
+    symbol_match: str
+
+
+@dataclass(frozen=True)
+class HyroMcpToolStructureReport:
+    """Value-free description of one structure-probed MCP tool result."""
+
+    tool_name: str
+    classification: str
+    payload_object_available: bool
+    object_field_types: tuple[tuple[str, str], ...]
+    unknown_field_count: int
+    arrays: tuple[HyroMcpArrayShape, ...]
+    pagination_keys: tuple[str, ...]
+    success_keys: tuple[str, ...]
+    symbol_btcusdt_present: str
+
+    def as_safe_dict(self) -> dict[str, object]:
+        return {
+            "tool": self.tool_name,
+            "classification": self.classification,
+            "payloadObjectAvailable": self.payload_object_available,
+            "objectFieldTypes": [list(item) for item in self.object_field_types],
+            "unknownFieldCount": self.unknown_field_count,
+            "arrays": [
+                {
+                    "location": shape.location,
+                    "key": shape.key,
+                    "kind": shape.kind,
+                    "length": shape.length,
+                    "elementFieldTypes": [list(item) for item in shape.element_field_types],
+                    "unknownElementFieldCount": shape.unknown_element_field_count,
+                    "symbolMatch": shape.symbol_match,
+                }
+                for shape in self.arrays
+            ],
+            "paginationKeys": list(self.pagination_keys),
+            "successKeys": list(self.success_keys),
+            "symbolBtcusdtPresent": self.symbol_btcusdt_present,
+        }
 
 
 class HyroMcpHttpTransport(HyroMcpReadTransport):
@@ -281,6 +448,147 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
         self._request_id += 1
         return self._request_id
 
+    @staticmethod
+    def _http_status_classification(status: int) -> HyroMcpErrorClassification | None:
+        if status in (401, 403):
+            return HyroMcpErrorClassification(
+                ERROR_CATEGORY_AUTH_SCOPE, "MEDIUM", ("HTTP_AUTH_REJECTED",),
+                http_status=status,
+            )
+        if status == 429:
+            return HyroMcpErrorClassification(
+                ERROR_CATEGORY_RATE_LIMIT, "MEDIUM", ("HTTP_RATE_LIMIT",),
+                http_status=status,
+            )
+        if 500 <= status < 600:
+            return HyroMcpErrorClassification(
+                ERROR_CATEGORY_PROVIDER_UNAVAILABLE, "LOW", ("HTTP_SERVER_ERROR",),
+                http_status=status,
+            )
+        return None
+
+    @staticmethod
+    def _jsonrpc_error_classification(error: object) -> HyroMcpErrorClassification:
+        code = error.get("code") if isinstance(error, Mapping) else None
+        if type(code) is not int:
+            return HyroMcpErrorClassification(
+                ERROR_CATEGORY_UNKNOWN, "NONE", ("JSONRPC_ERROR_CODE_ABSENT",),
+            )
+        if code in (-32600, -32602):
+            return HyroMcpErrorClassification(
+                ERROR_CATEGORY_INVALID_ARGUMENT,
+                "MEDIUM",
+                ("JSONRPC_INVALID_REQUEST" if code == -32600 else "JSONRPC_INVALID_PARAMS",),
+                jsonrpc_code=code,
+            )
+        if code == -32700:
+            return HyroMcpErrorClassification(
+                ERROR_CATEGORY_INVALID_ARGUMENT, "LOW", ("JSONRPC_PARSE_ERROR",),
+                jsonrpc_code=code,
+            )
+        if code == -32603:
+            return HyroMcpErrorClassification(
+                ERROR_CATEGORY_PROVIDER_UNAVAILABLE, "LOW", ("JSONRPC_INTERNAL_ERROR",),
+                jsonrpc_code=code,
+            )
+        if code == -32601:
+            return HyroMcpErrorClassification(
+                ERROR_CATEGORY_UNKNOWN, "LOW", ("JSONRPC_METHOD_NOT_FOUND",),
+                jsonrpc_code=code,
+            )
+        return HyroMcpErrorClassification(
+            ERROR_CATEGORY_UNKNOWN, "LOW", ("JSONRPC_ERROR_CODE_UNMAPPED",),
+            jsonrpc_code=code,
+        )
+
+    @staticmethod
+    def _category_from_text(value: str) -> str | None:
+        text = value.lower()
+        if "scope" in text or "permission" in text or "unauthor" in text or "forbidden" in text:
+            return ERROR_CATEGORY_AUTH_SCOPE
+        if "rate limit" in text or "rate_limit" in text or "too many" in text:
+            return ERROR_CATEGORY_RATE_LIMIT
+        if "invalid" in text or "param" in text or "argument" in text or "required" in text:
+            return ERROR_CATEGORY_INVALID_ARGUMENT
+        if "account" in text or "challenge" in text or "stage" in text or "trial" in text:
+            return ERROR_CATEGORY_ACCOUNT_OR_STAGE
+        if (
+            "unavailable" in text or "upstream" in text or "internal" in text
+            or "timeout" in text or "temporar" in text
+        ):
+            return ERROR_CATEGORY_PROVIDER_UNAVAILABLE
+        return None
+
+    @classmethod
+    def _tool_error_signals(
+        cls,
+        result: Mapping[str, Any],
+    ) -> tuple[int | str | None, str | None]:
+        payload = result.get("structuredContent")
+        if not isinstance(payload, Mapping):
+            content = result.get("content")
+            if (
+                isinstance(content, list)
+                and len(content) == 1
+                and isinstance(content[0], Mapping)
+                and content[0].get("type") == "text"
+            ):
+                raw = content[0].get("text")
+                if isinstance(raw, str):
+                    _parse_classification, parsed = cls._strict_text_json_object(raw)
+                    if isinstance(parsed, Mapping):
+                        payload = parsed
+                    else:
+                        return None, raw[:_MAX_ERROR_SIGNAL_CHARS]
+                else:
+                    return None, None
+            else:
+                return None, None
+        if not isinstance(payload, Mapping):
+            return None, None
+        code: int | str | None = None
+        for name in _ERROR_CODE_FIELDS:
+            value = payload.get(name)
+            if type(value) is int:
+                code = value
+                break
+            if isinstance(value, str) and _ERROR_CODE_PATTERN.fullmatch(value):
+                code = value
+                break
+        message: str | None = None
+        for name in _ERROR_MESSAGE_FIELDS:
+            value = payload.get(name)
+            if isinstance(value, str) and value:
+                message = value[:_MAX_ERROR_SIGNAL_CHARS]
+                break
+        return code, message
+
+    @classmethod
+    def _classify_tool_error(
+        cls,
+        result: Mapping[str, Any],
+    ) -> HyroMcpErrorClassification:
+        code, message = cls._tool_error_signals(result)
+        evidence = ["MCP_TOOL_IS_ERROR"]
+        if type(code) is int:
+            evidence.append("PROVIDER_NUMERIC_CODE_UNMAPPED")
+        elif isinstance(code, str):
+            evidence.append("PROVIDER_ENUM_CODE")
+            category = cls._category_from_text(code)
+            if category is not None:
+                return HyroMcpErrorClassification(
+                    category, "MEDIUM", tuple([*evidence, "PROVIDER_CODE_HINT"]),
+                )
+        if message:
+            category = cls._category_from_text(message)
+            if category is not None:
+                return HyroMcpErrorClassification(
+                    category, "LOW", tuple([*evidence, "MESSAGE_HINT"]),
+                )
+        return HyroMcpErrorClassification(
+            ERROR_CATEGORY_UNKNOWN, "NONE", tuple(evidence),
+        )
+
     def _post(
         self,
         method: str,
@@ -304,19 +612,27 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
             )
         except HyroMcpHttpError:
             raise
+        except requests.exceptions.Timeout:
+            raise HyroMcpHttpError("HYRO_MCP_TRANSPORT_TIMEOUT") from None
         except Exception:
             raise HyroMcpHttpError("HYRO_MCP_TRANSPORT_FAILURE") from None
         status = getattr(response, "status_code", None)
         if isinstance(status, int) and 300 <= status < 400:
             raise HyroMcpHttpError("HYRO_MCP_REDIRECT_REJECTED")
         if status in (401, 403):
-            raise HyroMcpHttpError("HYRO_MCP_AUTH_REJECTED")
+            raise HyroMcpHttpError(
+                "HYRO_MCP_AUTH_REJECTED",
+                classification=self._http_status_classification(status),
+            )
         if notification and status in (200, 202, 204):
             body = getattr(response, "content", b"")
             if body in (b"", None):
                 return None
         if status != 200:
-            raise HyroMcpHttpError("HYRO_MCP_HTTP_STATUS_REJECTED")
+            raise HyroMcpHttpError(
+                "HYRO_MCP_HTTP_STATUS_REJECTED",
+                classification=self._http_status_classification(status),
+            )
         if method == "initialize":
             session_id = self._header(getattr(response, "headers", None), "MCP-Session-Id")
             if session_id is not None:
@@ -329,7 +645,10 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
         if message.get("id") != request_id or message.get("jsonrpc") != "2.0":
             raise HyroMcpHttpError("HYRO_MCP_RESPONSE_BINDING_INVALID")
         if "error" in message:
-            raise HyroMcpHttpError("HYRO_MCP_REMOTE_ERROR")
+            raise HyroMcpHttpError(
+                "HYRO_MCP_REMOTE_ERROR",
+                classification=self._jsonrpc_error_classification(message.get("error")),
+            )
         result = message.get("result")
         if not isinstance(result, Mapping):
             raise HyroMcpHttpError("HYRO_MCP_RESPONSE_INVALID")
@@ -453,7 +772,7 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
         """
 
         result = self._call_allowed_tool(tool_name, arguments)
-        return self._list_challenges_payload_object(result)
+        return self._list_challenges_payload_object(result, tool_name=tool_name)
 
     def call_tool_diagnostic(
         self,
@@ -465,6 +784,25 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
         if tool_name != _DIAGNOSTIC_TOOL_NAME:
             raise PermissionError("MCP_DIAGNOSTIC_TOOL_NOT_ALLOWED")
         return self._diagnose_tool_result(self._call_allowed_tool(tool_name, arguments))
+
+    def call_tool_structure(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, Any],
+    ) -> HyroMcpToolStructureReport:
+        """Describe one probe-tool result without values or dynamic key names.
+
+        Only ``list_positions``/``list_open_orders``/``get_instruments`` are
+        accepted.  The report keeps recognised field names, their value types,
+        a capped array length, the presence of ``BTCUSDT`` and whether
+        pagination/success markers exist.  Unknown key names are folded to a
+        count or ``UNKNOWN`` and are never reproduced.
+        """
+
+        if tool_name not in _STRUCTURE_PROBE_TOOL_NAMES:
+            raise PermissionError("MCP_STRUCTURE_TOOL_NOT_ALLOWED")
+        result = self._call_allowed_tool(tool_name, arguments)
+        return self._describe_tool_result(result, tool_name=tool_name)
 
     def call_list_challenges(
         self,
@@ -592,9 +930,187 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
         )
 
     @classmethod
+    def _describe_tool_result(
+        cls,
+        result: Mapping[str, Any],
+        *,
+        tool_name: str,
+    ) -> HyroMcpToolStructureReport:
+        classification, payload = cls._structure_payload_object(result)
+        if payload is None:
+            return HyroMcpToolStructureReport(
+                tool_name=tool_name,
+                classification=classification,
+                payload_object_available=False,
+                object_field_types=(),
+                unknown_field_count=0,
+                arrays=(),
+                pagination_keys=(),
+                success_keys=(),
+                symbol_btcusdt_present="UNKNOWN",
+            )
+        known = (
+            _STRUCTURE_CONTAINER_KEYS
+            | _STRUCTURE_PAGINATION_KEYS
+            | _STRUCTURE_SUCCESS_KEYS
+        )
+        arrays: list[HyroMcpArrayShape] = []
+        for key, value in sorted(payload.items(), key=lambda item: str(item[0])):
+            if len(arrays) >= _MAX_STRUCTURE_ARRAYS:
+                break
+            if isinstance(value, list):
+                arrays.append(
+                    cls._array_shape(
+                        value,
+                        location="TOP",
+                        key=key if key in _STRUCTURE_CONTAINER_KEYS else "UNKNOWN",
+                    )
+                )
+        for _parent, value in sorted(payload.items(), key=lambda item: str(item[0])):
+            if len(arrays) >= _MAX_STRUCTURE_ARRAYS:
+                break
+            if not isinstance(value, Mapping):
+                continue
+            for child, nested in sorted(value.items(), key=lambda item: str(item[0])):
+                if len(arrays) >= _MAX_STRUCTURE_ARRAYS:
+                    break
+                if isinstance(nested, list):
+                    arrays.append(
+                        cls._array_shape(
+                            nested,
+                            location="DEPTH_1",
+                            key=child if child in _STRUCTURE_CONTAINER_KEYS else "UNKNOWN",
+                        )
+                    )
+        matches = [shape.symbol_match for shape in arrays]
+        if "BTCUSDT_PRESENT" in matches:
+            symbol_present = "BTCUSDT_PRESENT"
+        elif "NO_BTCUSDT" in matches:
+            symbol_present = "NO_BTCUSDT"
+        elif "NO_SYMBOL" in matches:
+            symbol_present = "NO_SYMBOL"
+        elif matches and all(match == "EMPTY" for match in matches):
+            symbol_present = "EMPTY"
+        else:
+            symbol_present = "UNKNOWN"
+        return HyroMcpToolStructureReport(
+            tool_name=tool_name,
+            classification=classification,
+            payload_object_available=True,
+            object_field_types=cls._fixed_field_types(payload, known),
+            unknown_field_count=cls._unknown_field_count(payload, known),
+            arrays=tuple(arrays),
+            pagination_keys=tuple(
+                sorted(key for key in payload if key in _STRUCTURE_PAGINATION_KEYS)
+            ),
+            success_keys=tuple(
+                sorted(key for key in payload if key in _STRUCTURE_SUCCESS_KEYS)
+            ),
+            symbol_btcusdt_present=symbol_present,
+        )
+
+    @classmethod
+    def _structure_payload_object(
+        cls,
+        result: Mapping[str, Any],
+    ) -> tuple[str, Mapping[str, Any] | None]:
+        if not isinstance(result, Mapping):
+            return "RESULT_TYPE_INVALID", None
+        is_error = result.get("isError", False)
+        if not isinstance(is_error, bool):
+            return "IS_ERROR_TYPE_INVALID", None
+        if is_error:
+            return "TOOL_REPORTED_ERROR", None
+
+        has_structured = "structuredContent" in result
+        structured = result.get("structuredContent")
+        if has_structured and not isinstance(structured, Mapping):
+            return "STRUCTURED_CONTENT_TYPE_INVALID", None
+
+        content_payload: Mapping[str, Any] | None = None
+        if "content" in result:
+            content = result.get("content")
+            if not isinstance(content, list) or len(content) != 1:
+                return "CONTENT_BLOCKS_INVALID", None
+            block = content[0]
+            if (
+                not isinstance(block, Mapping)
+                or block.get("type") != "text"
+                or not isinstance(block.get("text"), str)
+            ):
+                return "CONTENT_BLOCK_INVALID", None
+            classification, content_payload = cls._strict_text_json_object(block["text"])
+            if content_payload is None:
+                return classification, None
+
+        if has_structured and content_payload is not None:
+            if dict(structured) != dict(content_payload):
+                return "RESULT_FORMAT_CONFLICT", None
+            return "STRUCTURED_AND_TEXT_EQUIVALENT", structured
+        if has_structured:
+            return "STRUCTURED_CONTENT_OBJECT", structured
+        if content_payload is not None:
+            return "CONTENT_TEXT_JSON_OBJECT", content_payload
+        return "SCHEMA_UNCONFIRMED", None
+
+    @classmethod
+    def _array_shape(
+        cls,
+        items: list[Any],
+        *,
+        location: str,
+        key: str,
+    ) -> HyroMcpArrayShape:
+        raw_length = len(items)
+        length = (
+            str(raw_length)
+            if raw_length <= _MAX_STRUCTURE_ARRAY_ITEMS
+            else f">{_MAX_STRUCTURE_ARRAY_ITEMS}"
+        )
+        sample = items[:_MAX_STRUCTURE_ARRAY_ITEMS]
+        objects = [item for item in sample if isinstance(item, Mapping)]
+        if raw_length == 0:
+            kind = "empty"
+        elif len(objects) == len(sample):
+            kind = "object"
+        elif not objects:
+            kind = "scalar"
+        else:
+            kind = "mixed"
+
+        if raw_length == 0:
+            return HyroMcpArrayShape(location, key, kind, length, (), 0, "EMPTY")
+        if not objects:
+            return HyroMcpArrayShape(location, key, kind, length, (), 0, "NO_SYMBOL")
+
+        first = objects[0]
+        return HyroMcpArrayShape(
+            location,
+            key,
+            kind,
+            length,
+            cls._fixed_field_types(first, _STRUCTURE_ELEMENT_KEYS),
+            cls._unknown_field_count(first, _STRUCTURE_ELEMENT_KEYS),
+            cls._array_symbol_match(objects),
+        )
+
+    @staticmethod
+    def _array_symbol_match(objects: list[Mapping[str, Any]]) -> str:
+        saw_symbol = False
+        for item in objects:
+            value = item.get("symbol")
+            if isinstance(value, str):
+                saw_symbol = True
+                if value == _STRUCTURE_SYMBOL:
+                    return "BTCUSDT_PRESENT"
+        return "NO_BTCUSDT" if saw_symbol else "NO_SYMBOL"
+
+    @classmethod
     def _list_challenges_payload_object(
         cls,
         result: Mapping[str, Any],
+        *,
+        tool_name: str | None = None,
     ) -> tuple[Mapping[str, Any], str]:
         if cls._unknown_field_count(result, _FIXED_RESULT_FIELDS):
             raise HyroMcpHttpError("HYRO_MCP_TOOL_RESULT_FIELDS_UNCONFIRMED")
@@ -602,7 +1118,10 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
         if not isinstance(is_error, bool):
             raise HyroMcpHttpError("HYRO_MCP_TOOL_IS_ERROR_INVALID")
         if is_error:
-            raise HyroMcpHttpError("HYRO_MCP_TOOL_REPORTED_ERROR")
+            raise HyroMcpHttpError(
+                "HYRO_MCP_TOOL_REPORTED_ERROR",
+                classification=cls._classify_tool_error(result),
+            )
 
         has_structured = "structuredContent" in result
         has_content = "content" in result

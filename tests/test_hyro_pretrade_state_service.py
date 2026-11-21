@@ -19,6 +19,7 @@ NOW = datetime(2026, 11, 18, 5, 0, tzinfo=timezone.utc)
 def payload(**overrides):
     value = {
         "state": "READY",
+        "readStatus": "SUCCESS",
         "source": "HYRO_OFFICIAL_MCP_READ_PREVIEW_ONLY",
         "observedAt": (NOW - timedelta(seconds=10)).isoformat(),
         "target": {
@@ -26,6 +27,17 @@ def payload(**overrides):
             "accountVerified": True,
             "stage": "EVALUATION",
             "expiry": "2026-11-19T00:00:00+00:00",
+            "expiryStatus": "CONFIRMED",
+            "expirySource": "OFFICIAL",
+        },
+        "read": {
+            "challenge": {"status": "active", "stageType": "EVALUATION"},
+            "stage": {"type": "EVALUATION"},
+            "metrics": {"currentLoss": "0", "currentDrawdown": "0", "violationCount": 0},
+            "positions": [],
+            "openOrders": [],
+            "instrument": {"symbol": "BTCUSDT", "qtyStep": "0.001", "minOrderQty": "0.001"},
+            "preview": {"referencePrice": "50000", "estimatedNotional": "50"},
         },
         "order": {
             "symbol": "BTCUSDT", "side": "BUY", "type": "MARKET", "leverage": "1x",
@@ -38,7 +50,9 @@ def payload(**overrides):
             "close": "ONE_WAY_EXPOSURE_REDUCE_ONLY_MAX_ONCE",
             "fill": "UNKNOWN",
         },
+        "orderAuthority": "BLOCKED",
         "blockers": [],
+        "individualBlockers": {},
         "toolCalls": "get_challenge,get_stage_metrics",
         "mutationCalls": 0,
         "orderCalls": 0,
@@ -88,9 +102,9 @@ def test_latest_file_wins_and_symlinks_are_ignored(tmp_path):
     [
         (payload(mutationCalls=1), "HYRO_PRETRADE_STATE_INVALID"),
         (payload(orderCalls=1), "HYRO_PRETRADE_STATE_INVALID"),
-        (payload(state="BLOCKED"), "HYRO_PRETRADE_STATE_NOT_READY"),
+        (payload(state="UNKNOWN"), "HYRO_PRETRADE_STATE_NOT_READY"),
         (payload(order={"symbol": "XBTUSDT", "side": "BUY", "type": "MARKET", "leverage": "1x", "quantity": "1", "estimatedNotional": "50 USDT", "maximumSubmissions": 1}), "HYRO_PRETRADE_ORDER_OUT_OF_SCOPE"),
-        (payload(target={**payload()["target"], "accountVerified": False}), "HYRO_PRETRADE_TARGET_UNVERIFIED"),
+        (payload(orderAuthority="ENABLED"), "HYRO_PRETRADE_ORDER_OUT_OF_SCOPE"),
         (payload(containment={}), "HYRO_PRETRADE_CONTAINMENT_INCOMPLETE"),
     ],
 )
@@ -99,6 +113,66 @@ def test_out_of_scope_or_incomplete_state_is_rejected(tmp_path, value, code):
     with pytest.raises(HyroPretradeStateError) as error:
         HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
     assert error.value.safe_code == code
+
+
+def test_partial_read_with_unknown_expiry_is_projectable(tmp_path):
+    value = payload(
+        state="PARTIAL",
+        readStatus="PARTIAL",
+        target={
+            **payload()["target"],
+            "accountVerified": False,
+            "expiry": None,
+            "expiryStatus": "UNCONFIRMED",
+            "expirySource": "UNKNOWN",
+        },
+        blockers=["HYRO_TRIAL_EXPIRY_UNCONFIRMED", "HYRO_READ_METRICS_FAILED"],
+        individualBlockers={"metrics": "HYRO_READ_METRICS_FAILED", "expiry": "HYRO_TRIAL_EXPIRY_UNCONFIRMED"},
+    )
+    write_state(tmp_path, value)
+    result = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
+    assert result["state"] == "PARTIAL"
+    assert result["readStatus"] == "PARTIAL"
+    assert result["target"]["expiry"] is None
+    assert result["target"]["expiryStatus"] == "UNCONFIRMED"
+    assert result["target"]["accountVerified"] is False
+    assert result["orderAuthority"] == "BLOCKED"
+    assert result["individualBlockers"]["expiry"] == "HYRO_TRIAL_EXPIRY_UNCONFIRMED"
+
+
+def test_blocked_read_and_operator_expiry_are_distinguished(tmp_path):
+    value = payload(
+        state="BLOCKED",
+        readStatus="FAILED",
+        target={
+            **payload()["target"],
+            "expiryStatus": "OPERATOR_INPUT",
+            "expirySource": "OPERATOR_INPUT",
+        },
+        blockers=["HYRO_TRIAL_EXPIRY_OPERATOR_INPUT_NOT_OFFICIAL"],
+    )
+    write_state(tmp_path, value)
+    result = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
+    assert result["state"] == "BLOCKED"
+    assert result["readStatus"] == "FAILED"
+    assert result["target"]["expiryStatus"] == "OPERATOR_INPUT"
+    assert result["target"]["expirySource"] == "OPERATOR_INPUT"
+    assert result["orderAuthority"] == "BLOCKED"
+
+
+def test_expired_expiry_is_reported_without_enabling_orders(tmp_path):
+    value = payload(
+        state="BLOCKED",
+        target={
+            **payload()["target"],
+            "expiry": (NOW - timedelta(hours=1)).isoformat(),
+            "expiryStatus": "EXPIRED",
+        },
+    )
+    write_state(tmp_path, value)
+    result = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
+    assert result["target"]["expiryStatus"] == "EXPIRED"
+    assert result["orderAuthority"] == "BLOCKED"
 
 
 def test_forbidden_identifier_key_is_rejected(tmp_path):
@@ -169,3 +243,45 @@ def test_pretrade_api_returns_only_projection_and_safe_error():
     response = TestClient(app_for(failed)).get("/api/prop-accounts/hyro-trial/pretrade")
     assert response.status_code == 404
     assert response.json() == {"ok": False, "error": {"code": "HYRO_PRETRADE_STATE_NOT_FOUND"}}
+
+
+def test_projection_surfaces_only_safe_read_diagnostics(tmp_path):
+    value = payload(
+        state="PARTIAL",
+        readStatus="PARTIAL",
+        readDiagnostics={
+            "failureStage": "positions",
+            "failureCodes": {"positions": "HYRO_MCP_TOOL_REPORTED_ERROR", "raw": "secret"},
+            "itemsObtained": ["challenge", "stage", "metrics", "raw-id"],
+            "inventoryVerified": True,
+            "errorClassifications": {
+                "positions": {
+                    "category": "AUTH_SCOPE",
+                    "confidence": "LOW",
+                    "evidence": ["MCP_TOOL_IS_ERROR", "MESSAGE_HINT"],
+                    "rawMessage": "must-not-survive",
+                    "jsonrpcCode": -32602,
+                },
+                "raw": {"category": "AUTH_SCOPE", "confidence": "LOW", "evidence": []},
+            },
+        },
+    )
+    write_state(tmp_path, value)
+    result = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
+    diagnostics = result["readDiagnostics"]
+    assert diagnostics == {
+        "failureStage": "positions",
+        "inventoryVerified": True,
+        "itemsObtained": ["challenge", "stage", "metrics"],
+        "failureCodes": {"positions": "HYRO_MCP_TOOL_REPORTED_ERROR"},
+        "errorClassifications": {
+            "positions": {
+                "category": "AUTH_SCOPE",
+                "confidence": "LOW",
+                "evidence": ["MCP_TOOL_IS_ERROR", "MESSAGE_HINT"],
+                "jsonrpcCode": -32602,
+            },
+        },
+    }
+    assert "must-not-survive" not in json.dumps(result)
+    assert result["orderAuthority"] == "BLOCKED"
