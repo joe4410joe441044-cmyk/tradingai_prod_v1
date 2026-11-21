@@ -25,7 +25,7 @@ class Transport:
         read = {"get_challenge": ["challengePublicId"], "get_stage_metrics": ["stagePublicId"]}
         trade = {"get_instruments": ["challengePublicId"], "preview_order": ["challengePublicId", "symbol", "side", "orderType", "qty"], "place_order": ["challengePublicId", "symbol", "side", "orderType", "qty"], "list_open_orders": ["challengePublicId"], "list_positions": ["challengePublicId"], "cancel_order": ["challengePublicId", "symbol"], "cancel_all_orders": ["challengePublicId"], "close_position": ["challengePublicId", "symbol"]}
         tools = [SimpleNamespace(name=name, description="read only", input_schema={"type": "object", "required": required}) for name, required in read.items()]
-        tools += [SimpleNamespace(name=name, description="requires the `trade` scope", input_schema={"type": "object", "required": required}) for name, required in trade.items()]
+        tools += [SimpleNamespace(name=name, description=("List resting / untriggered orders with nextPageCursor (requires the `trade` scope)" if name == "list_open_orders" else "requires the `trade` scope"), input_schema={"type": "object", "required": required}) for name, required in trade.items()]
         return SimpleNamespace(tools=tools)
 
     def call_tool_object(self, name, arguments):

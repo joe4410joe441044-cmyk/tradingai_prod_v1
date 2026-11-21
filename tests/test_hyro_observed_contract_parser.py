@@ -62,6 +62,10 @@ class ObservedTransport:
         positions_pages=None,
         open_orders_pages=None,
         position_symbol_rows=None,
+        open_orders_description=(
+            "List resting / untriggered orders with nextPageCursor "
+            "(requires the `trade` scope)"
+        ),
         calls=None,
     ):
         self.instruments = (
@@ -70,6 +74,7 @@ class ObservedTransport:
         self.positions_pages = positions_pages or [observed([])]
         self.open_orders_pages = open_orders_pages or [observed([])]
         self.position_symbol_rows = position_symbol_rows
+        self.open_orders_description = open_orders_description
         self.calls = calls if calls is not None else []
         self._position_page = 0
         self._symbol_page = 0
@@ -98,7 +103,12 @@ class ObservedTransport:
         ]
         tools += [
             SimpleNamespace(
-                name=name, description="requires the `trade` scope",
+                name=name,
+                description=(
+                    self.open_orders_description
+                    if name == "list_open_orders"
+                    else "requires the `trade` scope"
+                ),
                 input_schema={"type": "object", "required": required},
             )
             for name, required in trade.items()
@@ -212,7 +222,7 @@ def test_observed_empty_pages_with_complete_cursor_are_confirmed_flat_and_read()
     }
     assert snapshot.data["completeness"]["openOrders"]["retrieval"] == "CONFIRMED"
     assert snapshot.data["completeness"]["openOrders"]["normal"] == "CONFIRMED"
-    assert snapshot.data["completeness"]["openOrders"]["conditional"] == "UNKNOWN"
+    assert snapshot.data["completeness"]["openOrders"]["conditional"] == "CONFIRMED"
     assert snapshot.instrument_gate is not None
     assert snapshot.data["preview"]["estimatedNotional"] == "50"
     assert order_tool_names(transport) == []
@@ -303,7 +313,7 @@ def test_unknown_container_is_not_promoted_to_empty():
     assert snapshot.data["completeness"]["positions"]["retrieval"] == "UNKNOWN"
 
 
-def test_open_orders_pagination_collects_all_pages_but_conditional_stays_unknown():
+def test_open_orders_pagination_collects_all_pages_and_confirmed_scope():
     transport = ObservedTransport(
         open_orders_pages=[
             observed([{"symbol": "BTCUSDT", "orderId": "o1"}], cursor="c1"),
@@ -315,6 +325,19 @@ def test_open_orders_pagination_collects_all_pages_but_conditional_stays_unknown
     assert [row["symbol"] for row in snapshot.data["openOrders"]] == ["BTCUSDT", "BTCUSDT"]
     assert snapshot.data["completeness"]["openOrders"] == {
         "retrieval": "CONFIRMED", "pages": 2,
+        "normal": "CONFIRMED", "conditional": "CONFIRMED",
+    }
+    assert order_tool_names(transport) == []
+
+
+def test_open_orders_complete_page_without_current_scope_contract_stays_unknown():
+    transport = ObservedTransport(
+        open_orders_description="requires the `trade` scope",
+    )
+    snapshot = read(transport)
+    assert snapshot.data["openOrders"] == []
+    assert snapshot.data["completeness"]["openOrders"] == {
+        "retrieval": "CONFIRMED", "pages": 1,
         "normal": "CONFIRMED", "conditional": "UNKNOWN",
     }
     assert order_tool_names(transport) == []

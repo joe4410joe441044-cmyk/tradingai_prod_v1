@@ -303,7 +303,7 @@ class BoundedTrialCoordinator:
         self.mutations = {"place": 0, "cancel": 0, "close": 0}
 
     @staticmethod
-    def _validate_inventory(discovery: object) -> None:
+    def _validate_inventory(discovery: object) -> bool:
         tools = {
             getattr(tool, "name", None): tool
             for tool in getattr(discovery, "tools", ())
@@ -340,6 +340,22 @@ class BoundedTrialCoordinator:
                 or mentions_trade is not needs_trade
             ):
                 raise BoundedTrialError("HYRO_BOUNDED_TOOL_CONTRACT_MISMATCH")
+
+        # The current official inventory describes list_open_orders as the
+        # complete resting/untriggered collection and declares cursor paging.
+        # A saved description is not enough: only project conditional-order
+        # completeness when the current session advertises all three facts.
+        open_orders_description = getattr(
+            tools.get("list_open_orders"), "description", None,
+        )
+        open_orders_text = (
+            open_orders_description.lower()
+            if isinstance(open_orders_description, str) else ""
+        )
+        return all(
+            marker in open_orders_text
+            for marker in ("resting", "untriggered", "nextpagecursor")
+        )
 
 
     def _call(self, name: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -450,6 +466,7 @@ class BoundedTrialCoordinator:
         gate: InstrumentGate | None = None
         official_expiry: datetime | None = None
         identity_verified = False
+        open_orders_scope_confirmed = False
 
         def capture(field: str, exc: Exception, fallback: str) -> None:
             if strict:
@@ -468,7 +485,7 @@ class BoundedTrialCoordinator:
 
         try:
             discovery = self.transport.initialize_and_list_tools()
-            self._validate_inventory(discovery)
+            open_orders_scope_confirmed = self._validate_inventory(discovery)
         except Exception as exc:
             capture("inventory", exc, "HYRO_READ_INVENTORY_FAILED")
 
@@ -562,8 +579,12 @@ class BoundedTrialCoordinator:
                 "retrieval": "CONFIRMED",
                 "pages": open_pages,
                 "normal": "CONFIRMED",
-                "conditional": "UNKNOWN",
+                "conditional": (
+                    "CONFIRMED" if open_orders_scope_confirmed else "UNKNOWN"
+                ),
             }
+            if strict and not open_orders_scope_confirmed:
+                raise BoundedTrialError("HYRO_OPEN_ORDERS_SCOPE_UNCONFIRMED")
             if opens:
                 raise BoundedTrialError("HYRO_PREFLIGHT_OPEN_ORDERS_PRESENT")
         except Exception as exc:
