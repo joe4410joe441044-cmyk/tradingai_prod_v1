@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -181,15 +182,73 @@ def test_diagnostics_only_collection_skips_preview_call():
     assert [name for name, _arguments in transport.calls if name == "preview_order"] == []
 
 
-def test_order_preflight_rejects_unconfirmed_expiry_before_any_call():
+def test_preflight_does_not_require_manual_expiry_when_official_state_is_confirmed():
     transport = Transport()
     coordinator = BoundedTrialCoordinator(
         transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
         clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
     )
-    with pytest.raises(BoundedTrialError, match="HYRO_TRIAL_EXPIRY_CONFIRMATION_REQUIRED"):
-        coordinator.run()
-    assert transport.calls == []
+    preflight = coordinator.preflight()
+    assert preflight.stage_public_id == STAGE
+    assert preflight.instrument.quantity == Decimal("0.001")
+    assert any(name == "get_challenge" for name, _arguments in transport.calls)
+
+
+def test_halted_challenge_blocks_preflight():
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def halted(name, arguments):
+        payload, fmt = original(name, arguments)
+        if name == "get_challenge":
+            return ({**payload, "status": "halted"}, fmt)
+        return (payload, fmt)
+
+    transport.call_tool_object = halted
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_CHALLENGE_NOT_ACTIVE"):
+        coordinator.preflight()
+
+
+def test_preview_reference_only_builds_local_estimate_without_zero_fill():
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def reference_only(name, arguments):
+        payload, fmt = original(name, arguments)
+        if name == "preview_order":
+            return ({"estimatedFillPrice": "50000"}, fmt)
+        return (payload, fmt)
+
+    transport.call_tool_object = reference_only
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    snapshot = coordinator.collect_read_only()
+    gate = snapshot.instrument_gate
+    assert gate is not None
+    assert gate.notional == Decimal("50")
+    assert gate.notional_basis == "LOCAL_ESTIMATE"
+    assert gate.initial_margin is None
+    assert gate.all_in_cost is None
+    assert snapshot.data["orderPlan"]["notionalBasis"] == "LOCAL_ESTIMATE"
+    assert snapshot.data["orderPlan"]["providerNotional"] is None
+    assert "preview" not in snapshot.blockers
+
+
+def test_target_binding_key_is_safe_digest():
+    coordinator = BoundedTrialCoordinator(
+        transport=Transport(), trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver"),
+    )
+    snapshot = coordinator.collect_read_only()
+    assert snapshot.target_key
+    assert TRIAL not in snapshot.target_key
+    assert snapshot.target_key == coordinator.collect_read_only().target_key
 
 
 def test_read_only_collection_preserves_partial_results_on_mid_failure():

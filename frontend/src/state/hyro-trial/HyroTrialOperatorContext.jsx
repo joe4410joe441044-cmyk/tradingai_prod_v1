@@ -272,11 +272,16 @@ export function HyroTrialOperatorProvider({
             const blockers = Array.isArray(result?.blockers) ? result.blockers : ["PREFLIGHT_RESULT_INVALID"];
             const readStatus = result?.readStatus
                 || (isHyroPretradeReadyState(result?.state) ? "SUCCESS" : result?.state === "PARTIAL" ? "PARTIAL" : "FAILED");
-            const expiryStatus = result?.expiryStatus || "UNCONFIRMED";
+            const expiryStatus = result?.expiryStatus || result?.target?.expiryStatus || "UNCONFIRMED";
+            const validityStatus = result?.preOrderValidity?.status
+                || (result?.state === "READY" ? "PASS" : "BLOCKED");
             const fresh = hyroPretradeFreshness(result).fresh;
             const expired = !fresh || expiryStatus === "EXPIRED";
             const failed = readStatus === "FAILED" || result?.state === "BLOCKED";
-            const confirmed = readStatus === "SUCCESS" && expiryStatus === "CONFIRMED" && result?.state === "READY";
+            // Pre-order readiness comes from official-response validity, not
+            // from a manually confirmed expiry.  Unknown expiry alone does not
+            // invalidate the view.
+            const confirmed = readStatus === "SUCCESS" && result?.state === "READY" && validityStatus === "PASS";
             setCounts((current) => ({
                 externalNetworkCalls: current.externalNetworkCalls + Number(result?.externalNetworkCalls || 0),
                 orderCalls: current.orderCalls + Number(result?.orderCalls || 0),

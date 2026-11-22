@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import getpass
 import json
 import os
@@ -17,8 +18,13 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from backend.execution.hyro_mcp_http_transport import HYRO_OFFICIAL_MCP_ENDPOINT, HyroMcpHttpConfig, HyroMcpHttpTransport
-from backend.prop_trading.hyro_bounded_trial_runner import BoundedTrialCoordinator, BoundedTrialError, ReadSnapshot
-from scripts.cc_hyro_bounded_trial_runner import _MemoryCredential, _parse_expiry
+from backend.prop_trading.hyro_bounded_trial_runner import (
+    BoundedTrialCoordinator,
+    BoundedTrialError,
+    ReadSnapshot,
+    assess_validity,
+)
+from scripts.cc_hyro_bounded_trial_runner import _MemoryCredential
 
 READ_ONLY_TOOLS = (
     "get_challenge", "get_stage_metrics", "get_instruments", "preview_order",
@@ -64,16 +70,16 @@ def _usdt(value):
     return text if "USDT" in text else f"{text} USDT"
 
 
-def _expiry_view(official_expiry, operator_expiry, now):
-    if official_expiry is not None:
-        expiry, source = official_expiry, "OFFICIAL"
-    elif operator_expiry is not None:
-        expiry, source = operator_expiry, "OPERATOR_INPUT"
-    else:
+def _official_expiry_view(snapshot, now):
+    """Only an official expiry field can ever produce CONFIRMED/EXPIRED."""
+
+    expiry = snapshot.official_expiry
+    if expiry is None:
         return None, "UNKNOWN", "UNCONFIRMED"
+    expiry = expiry.astimezone(timezone.utc)
     if expiry <= now:
-        return expiry, source, "EXPIRED"
-    return expiry, source, "CONFIRMED" if source == "OFFICIAL" else "OPERATOR_INPUT"
+        return expiry, "OFFICIAL", "EXPIRED"
+    return expiry, "OFFICIAL", "CONFIRMED"
 
 
 def _read_status(snapshot):
@@ -83,12 +89,47 @@ def _read_status(snapshot):
     return "SUCCESS" if all(present) else "PARTIAL"
 
 
-def _overall_state(read_status, expiry_status):
-    if read_status == "FAILED" or expiry_status == "EXPIRED":
+def _overall_state(read_status, validity):
+    if read_status == "FAILED":
         return "BLOCKED"
-    if read_status == "SUCCESS" and expiry_status == "CONFIRMED":
+    if validity.hard_reasons:
+        return "BLOCKED"
+    if read_status == "SUCCESS" and validity.status == "PASS":
         return "READY"
+    # Retrieval or required-field gaps without an explicit disqualification are
+    # shown as PARTIAL.  They still block new orders; they do not claim closure.
     return "PARTIAL"
+
+
+def _local_notional(quantity, reference):
+    if quantity is None or reference is None:
+        return None
+    try:
+        return Decimal(str(quantity)) * Decimal(str(reference))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _validity_blockers(validity):
+    individual = {}
+    for code in validity.reasons:
+        if code == "HYRO_TARGET_ID_MISMATCH":
+            individual.setdefault("target", code)
+        elif code == "HYRO_STAGE_TYPE_NOT_ELIGIBLE":
+            individual.setdefault("stage", code)
+        elif code == "HYRO_STAGE_UNCONFIRMED":
+            individual.setdefault("stage", code)
+        elif code == "HYRO_RISK_UNCONFIRMED":
+            individual.setdefault("risk", code)
+        elif code == "HYRO_INSTRUMENT_UNCONFIRMED":
+            individual.setdefault("instrument", code)
+        elif code == "HYRO_TRIAL_EXPIRED":
+            individual.setdefault("expiry", code)
+        elif code.startswith("HYRO_TRIAL_") or code.startswith("HYRO_CHALLENGE_"):
+            individual.setdefault("challenge", code)
+        else:
+            individual.setdefault("validity", code)
+    return individual
 
 
 def _instrument_summary(instrument):
@@ -122,13 +163,12 @@ def _read_diagnostics(snapshot):
     return diagnostics
 
 
-def safe_state(snapshot: ReadSnapshot, operator_expiry=None):
+def safe_state(snapshot: ReadSnapshot):
     now = datetime.now(timezone.utc)
-    expiry, expiry_source, expiry_status = _expiry_view(
-        snapshot.official_expiry, operator_expiry, now,
-    )
+    expiry, expiry_source, expiry_status = _official_expiry_view(snapshot, now)
+    validity = assess_validity(snapshot, now)
     read_status = _read_status(snapshot)
-    state = _overall_state(read_status, expiry_status)
+    state = _overall_state(read_status, validity)
     data = snapshot.data
     stage = data.get("stage") if isinstance(data.get("stage"), Mapping) else {}
     instrument = data.get("instrument") if isinstance(data.get("instrument"), Mapping) else {}
@@ -136,28 +176,31 @@ def safe_state(snapshot: ReadSnapshot, operator_expiry=None):
     gate = snapshot.instrument_gate
 
     quantity = str(gate.quantity) if gate is not None else instrument.get("minOrderQty")
-    notional = str(gate.notional) if gate is not None else preview.get("estimatedNotional")
-    reference = str(gate.reference_price) if gate is not None else preview.get("referencePrice")
-    margin = str(gate.initial_margin) if gate is not None else preview.get("initialMargin")
-    all_in = str(gate.all_in_cost) if gate is not None else preview.get("allInCost")
+    if gate is not None:
+        reference = str(gate.reference_price)
+        notional = str(gate.notional)
+        notional_basis = gate.notional_basis
+        margin = gate.initial_margin if gate.initial_margin is not None else preview.get("initialMargin")
+        all_in = gate.all_in_cost if gate.all_in_cost is not None else preview.get("allInCost")
+    else:
+        reference = preview.get("referencePrice")
+        provider_notional = preview.get("estimatedNotional")
+        if provider_notional is not None:
+            notional, notional_basis = provider_notional, "PROVIDER"
+        else:
+            local = _local_notional(quantity, reference)
+            notional = str(local) if local is not None else None
+            notional_basis = "LOCAL_ESTIMATE" if local is not None else "UNKNOWN"
+        margin = preview.get("initialMargin")
+        all_in = preview.get("allInCost")
 
     blockers = list(snapshot.reasons)
-    if expiry_status == "UNCONFIRMED":
-        blockers.append("HYRO_TRIAL_EXPIRY_UNCONFIRMED")
-    elif expiry_status == "OPERATOR_INPUT":
-        blockers.append("HYRO_TRIAL_EXPIRY_OPERATOR_INPUT_NOT_OFFICIAL")
-    elif expiry_status == "EXPIRED":
-        blockers.append("HYRO_TRIAL_EXPIRED")
+    blockers.extend(validity.reasons)
     blockers = list(dict.fromkeys(blockers))
 
     individual = dict(snapshot.blockers)
-    if expiry_status in {"UNCONFIRMED", "OPERATOR_INPUT", "EXPIRED"}:
-        individual["expiry"] = (
-            "HYRO_TRIAL_EXPIRED" if expiry_status == "EXPIRED"
-            else "HYRO_TRIAL_EXPIRY_UNCONFIRMED"
-            if expiry_status == "UNCONFIRMED"
-            else "HYRO_TRIAL_EXPIRY_OPERATOR_INPUT_NOT_OFFICIAL"
-        )
+    for name, code in _validity_blockers(validity).items():
+        individual.setdefault(name, code)
 
     return {
         "state": state,
@@ -171,6 +214,7 @@ def safe_state(snapshot: ReadSnapshot, operator_expiry=None):
             "expiry": expiry.astimezone(timezone.utc).isoformat() if expiry is not None else None,
             "expiryStatus": expiry_status,
             "expirySource": expiry_source,
+            "key": snapshot.target_key if snapshot.target_key else None,
         },
         "read": {
             "challenge": data.get("challenge"),
@@ -191,6 +235,7 @@ def safe_state(snapshot: ReadSnapshot, operator_expiry=None):
             "quantity": quantity,
             "quantityBasis": "MIN_ORDER_QTY_STEP_ALIGNED" if quantity is not None else None,
             "estimatedNotional": _usdt(notional),
+            "notionalBasis": notional_basis,
             "notionalCap": "100 USDT (MARKET price movement not guaranteed)",
             "maximumSubmissions": 1,
             "referencePrice": _usdt(reference),
@@ -207,6 +252,19 @@ def safe_state(snapshot: ReadSnapshot, operator_expiry=None):
             "close": "ONE_WAY_EXPOSURE_REDUCE_ONLY_MAX_ONCE",
             "fill": "UNKNOWN",
             "stop": "IMMEDIATE_NEW_ENTRY_BLOCK_NOT_CANCEL_OR_CLOSE",
+        },
+        "preOrderValidity": {
+            "status": validity.status,
+            "targetMatches": validity.target_matches,
+            "challengeActive": validity.challenge_active,
+            "stageConfirmed": validity.stage_confirmed,
+            "riskConfirmed": validity.risk_confirmed,
+            "instrumentConfirmed": validity.instrument_confirmed,
+            "positionsComplete": validity.positions_complete,
+            "ordersComplete": validity.orders_complete,
+            "expiryStatus": validity.expiry_status,
+            "hardReasons": list(validity.hard_reasons),
+            "unknownReasons": list(validity.unknown_reasons),
         },
         "orderAuthority": "BLOCKED",
         "blockers": blockers,
@@ -238,10 +296,10 @@ def main():
         raise BoundedTrialError("TTY_REQUIRED")
     signal.signal(signal.SIGINT, _interrupted)
     signal.signal(signal.SIGTERM, _interrupted)
-    token = getpass.getpass("Hyro Trading token for read/preview only (hidden): ")
+    # Exactly two connection inputs.  No expiry prompt exists; any official
+    # expiry is read from the provider response instead.
+    token = getpass.getpass("Hyro Trading ON token (hidden): ")
     trial_id = getpass.getpass("Hyro Trial public ID (hidden): ")
-    raw_expiry = getpass.getpass("Official Trial expiry ISO-8601 (optional, hidden; Enter to skip): ")
-    operator_expiry = _parse_expiry(raw_expiry) if raw_expiry.strip() else None
     if not token or not trial_id:
         raise BoundedTrialError("HYRO_PRETRADE_INPUT_REQUIRED")
     transport = _ReadOnlyTransport(HyroMcpHttpTransport(
@@ -249,25 +307,23 @@ def main():
         _MemoryCredential(token), allowed_tool_names=READ_ONLY_TOOLS,
     ))
     coordinator = BoundedTrialCoordinator(
-        transport=transport, trial_public_id=trial_id, confirmed_expiry=operator_expiry,
+        transport=transport, trial_public_id=trial_id, confirmed_expiry=None,
         driver_factory=lambda _preflight: None,
     )
     include_preview = "--diagnostics-only" not in sys.argv[1:]
-    state = safe_state(
-        coordinator.collect_read_only(include_preview=include_preview),
-        operator_expiry,
-    )
+    state = safe_state(coordinator.collect_read_only(include_preview=include_preview))
     state["toolCalls"] = ",".join(transport.calls) or "NONE"
     state["toolCallCount"] = len(transport.calls)
     path = write_state(state)
     print(f"PRETRADE_STATUS={state['state']}")
     print(f"READ_STATUS={state['readStatus']}")
     print(f"EXPIRY_STATUS={state['target']['expiryStatus']}")
+    print(f"TARGET_BINDING_KEY={state['target']['key']}")
     print("ORDER_AUTHORITY=BLOCKED")
     print(f"OWNER_STATE_PATH={path}")
     print(f"TOOL_CALL_COUNT={len(transport.calls)}; MAX_TOOL_CALLS={MAX_TOOL_CALLS}")
     print(f"PREVIEW_CALL_COUNT={transport.calls.count('preview_order')}; MAX_PREVIEW_CALLS={MAX_PREVIEW_CALLS}")
-    print("MUTATION_CALL_COUNT=0")
+    print("MUTATION_CALL_COUNT=0; AUTO_RETRY=NONE")
     return 0
 
 

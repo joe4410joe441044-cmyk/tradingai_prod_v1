@@ -15,12 +15,16 @@ import re
 from typing import Any, Mapping
 
 STATE_DIR_ENV = "HYRO_PRETRADE_STATE_DIR"
+TARGET_KEY_ENV = "HYRO_PRETRADE_TARGET_KEY"
 STATE_PREFIX = "cc_hyro_pretrade_"
 STATE_SUFFIX = ".json"
 MAX_STATE_AGE_SECONDS = 300
 MAX_STATE_BYTES = 64 * 1024
 
 _STATE_NAME = re.compile(r"^cc_hyro_pretrade_\d{8}_\d{6}Z\.json$")
+# Salted, non-reversible target digest emitted by the owner runner.  The raw
+# Trial public ID / token is never stored or accepted here.
+_TARGET_KEY = re.compile(r"^[a-f0-9]{16,64}$")
 _FORBIDDEN_KEY = re.compile(
     r"token|secret|credential|authorization|publicid|trialid|accountid",
     re.IGNORECASE,
@@ -106,6 +110,35 @@ def _safe_read_diagnostics(value: object) -> dict[str, Any] | None:
     return result or None
 
 
+_VALIDITY_BOOLEANS = (
+    "targetMatches", "challengeActive", "stageConfirmed",
+    "riskConfirmed", "instrumentConfirmed",
+)
+
+
+def _safe_validity(value: object) -> dict[str, Any] | None:
+    if not isinstance(value, Mapping):
+        return None
+    status = value.get("status")
+    if status not in {"PASS", "BLOCKED"}:
+        return None
+    result: dict[str, Any] = {"status": status}
+    for name in _VALIDITY_BOOLEANS:
+        if isinstance(value.get(name), bool):
+            result[name] = value.get(name)
+    expiry_status = value.get("expiryStatus")
+    if expiry_status in _EXPIRY_STATUSES:
+        result["expiryStatus"] = expiry_status
+    for name in ("hardReasons", "unknownReasons"):
+        items = value.get(name)
+        if isinstance(items, list) and all(
+            isinstance(item, str) and _SAFE_FAILURE_CODE.fullmatch(item)
+            for item in items
+        ):
+            result[name] = list(items)
+    return result
+
+
 class HyroPretradeStateError(RuntimeError):
     def __init__(self, safe_code: str, status_code: int = 503) -> None:
         self.safe_code = safe_code
@@ -150,7 +183,9 @@ def _text(value: object) -> str | None:
     return value.strip()
 
 
-def _project(payload: object, *, now: datetime) -> dict[str, Any]:
+def _project(
+    payload: object, *, now: datetime, expected_target_key: str | None = None,
+) -> dict[str, Any]:
     if not isinstance(payload, Mapping) or _contains_forbidden_key(payload):
         raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409)
     state = payload.get("state")
@@ -185,6 +220,13 @@ def _project(payload: object, *, now: datetime) -> dict[str, Any]:
         stage = "UNKNOWN"
     if not isinstance(target.get("accountVerified"), bool):
         raise HyroPretradeStateError("HYRO_PRETRADE_TARGET_UNVERIFIED", 409)
+
+    raw_target_key = target.get("key")
+    target_key = _text(raw_target_key)
+    if target_key is not None and not _TARGET_KEY.fullmatch(target_key):
+        raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409)
+    if expected_target_key is not None and target_key != expected_target_key:
+        raise HyroPretradeStateError("HYRO_PRETRADE_TARGET_MISMATCH", 409)
 
     default_read_status = (
         "SUCCESS" if state in {"READY", "READY_SAMPLE"}
@@ -257,6 +299,8 @@ def _project(payload: object, *, now: datetime) -> dict[str, Any]:
             "expiry": expiry.isoformat() if expiry is not None else None,
             "expiryStatus": expiry_status,
             "expirySource": expiry_source,
+            "key": target_key,
+            "binding": "BOUND" if target_key is not None else "UNBOUND",
         },
         "read": read_projection,
         "readDiagnostics": _safe_read_diagnostics(payload.get("readDiagnostics")),
@@ -268,6 +312,7 @@ def _project(payload: object, *, now: datetime) -> dict[str, Any]:
             "quantity": _text(order.get("quantity")),
             "quantityBasis": _text(order.get("quantityBasis")) or "UNKNOWN",
             "estimatedNotional": _text(order.get("estimatedNotional")),
+            "notionalBasis": _text(order.get("notionalBasis")) or "UNKNOWN",
             "notionalCap": _text(order.get("notionalCap")) or "100 USDT (MARKET price movement not guaranteed)",
             "maximumSubmissions": 1,
             "referencePrice": _text(order.get("referencePrice")) or "UNKNOWN",
@@ -281,6 +326,7 @@ def _project(payload: object, *, now: datetime) -> dict[str, Any]:
             **{name: _text(containment.get(name)) for name in _CONTAINMENT_FIELDS},
             "stop": _text(containment.get("stop")) or "place直後に新規entryを遮断。取消・決済の代用ではない",
         },
+        "preOrderValidity": _safe_validity(payload.get("preOrderValidity")),
         "orderAuthority": "BLOCKED",
         "blockers": list(blockers),
         "individualBlockers": dict(individual),
@@ -309,7 +355,7 @@ class HyroPretradeStateService:
         self._directory = directory or _state_directory()
         self._clock = clock
 
-    def _latest_path(self) -> Path:
+    def _candidate_paths(self) -> list[Path]:
         try:
             candidates = [
                 path for path in self._directory.glob(f"{STATE_PREFIX}*{STATE_SUFFIX}")
@@ -319,10 +365,14 @@ class HyroPretradeStateService:
             raise HyroPretradeStateError("HYRO_PRETRADE_STATE_NOT_FOUND", 404) from None
         if not candidates:
             raise HyroPretradeStateError("HYRO_PRETRADE_STATE_NOT_FOUND", 404)
-        return max(candidates, key=lambda path: (path.stat().st_mtime_ns, path.name))
+        return sorted(
+            candidates,
+            key=lambda path: (path.stat().st_mtime_ns, path.name),
+            reverse=True,
+        )
 
-    def latest(self) -> dict[str, Any]:
-        path = self._latest_path()
+    @staticmethod
+    def _read_payload(path: Path) -> dict[str, Any]:
         descriptor = None
         try:
             descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
@@ -337,7 +387,50 @@ class HyroPretradeStateService:
         if len(raw) > MAX_STATE_BYTES:
             raise HyroPretradeStateError("HYRO_PRETRADE_STATE_TOO_LARGE", 409)
         try:
-            payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
+            return json.loads(
+                raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys,
+            )
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise HyroPretradeStateError("HYRO_PRETRADE_STATE_INVALID", 409) from None
-        return _project(payload, now=self._clock().astimezone(timezone.utc))
+
+    @staticmethod
+    def _target_key_of(payload: object) -> str | None:
+        if not isinstance(payload, Mapping):
+            return None
+        target = payload.get("target")
+        if not isinstance(target, Mapping):
+            return None
+        key = target.get("key")
+        return key.strip() if isinstance(key, str) and _TARGET_KEY.fullmatch(key.strip()) else None
+
+    def latest(self, target_key: str | None = None) -> dict[str, Any]:
+        expected = target_key if target_key is not None else os.environ.get(TARGET_KEY_ENV)
+        if expected is not None:
+            expected = expected.strip()
+            if not _TARGET_KEY.fullmatch(expected):
+                raise HyroPretradeStateError("HYRO_PRETRADE_TARGET_KEY_INVALID", 409)
+        now = self._clock().astimezone(timezone.utc)
+        candidates = self._candidate_paths()
+        if expected is None:
+            # Even without an explicit binding, never blend two different
+            # targets.  Prefer the newest keyed projection (ignoring older
+            # unkeyed legacy evidence); refuse when keyed targets conflict.
+            keyed: list[tuple[dict[str, Any], str]] = []
+            for path in candidates:
+                payload = self._read_payload(path)
+                key = self._target_key_of(payload)
+                if key is not None:
+                    keyed.append((payload, key))
+            if len({key for _payload, key in keyed}) > 1:
+                raise HyroPretradeStateError("HYRO_PRETRADE_TARGET_AMBIGUOUS", 409)
+            if keyed:
+                return _project(keyed[0][0], now=now)
+            return _project(self._read_payload(candidates[0]), now=now)
+        # Never adopt the newest file unconditionally when a target is bound:
+        # only a file whose safe binding key matches the selected target may be
+        # projected, so an older/newer Trial result cannot leak into this view.
+        for path in candidates:
+            payload = self._read_payload(path)
+            if self._target_key_of(payload) == expected:
+                return _project(payload, now=now, expected_target_key=expected)
+        raise HyroPretradeStateError("HYRO_PRETRADE_TARGET_NOT_FOUND", 404)

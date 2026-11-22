@@ -4,9 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.prop_trading.hyro_bounded_trial_runner import BoundedTrialError, InstrumentGate, ReadSnapshot
+from backend.prop_trading.hyro_bounded_trial_runner import (
+    BoundedTrialError,
+    InstrumentGate,
+    ReadSnapshot,
+    target_binding_key,
+)
 from scripts import cc_hyro_pretrade_read_only as script
-from scripts.cc_hyro_bounded_trial_runner import _parse_expiry
 from scripts.cc_hyro_pretrade_read_only import safe_state
 
 
@@ -24,15 +28,25 @@ def snapshot(**overrides):
         "openOrders": [],
         "instrument": {
             "symbol": "BTCUSDT", "qtyStep": "0.001", "minOrderQty": "0.001",
-            "maxOrderQty": "2", "minNotional": "5",
+            "maxOrderQty": "2", "maxMarketOrderQty": "1", "minNotional": "5",
+            "tickSize": "0.1",
         },
         "preview": {
             "referencePrice": "50000", "estimatedNotional": "50",
             "initialMargin": "50", "allInCost": "0.2",
         },
+        "completeness": {
+            "positions": {"retrieval": "CONFIRMED", "emptyMeansFlat": True},
+            "openOrders": {
+                "retrieval": "CONFIRMED", "normal": "CONFIRMED",
+                "conditional": "CONFIRMED",
+            },
+            "instrument": {"retrieval": "CONFIRMED", "constraints": "CONFIRMED"},
+        },
     }
     gate = InstrumentGate(
         Decimal("0.001"), Decimal("50000"), Decimal("50"), Decimal("50"), Decimal("0.2"),
+        "PROVIDER",
     )
     values = {
         "stage_id": "stage-fixture",
@@ -43,32 +57,25 @@ def snapshot(**overrides):
         "data": data,
         "blockers": {},
         "reasons": (),
+        "target_key": "0123456789abcdef0123456789abcdef",
     }
     values.update(overrides)
     return ReadSnapshot(**values)
 
 
-def test_missing_expiry_still_returns_partial_result_and_blocks_orders():
+def test_unknown_official_expiry_still_ready_and_never_blocks_by_itself():
     state = safe_state(snapshot())
-    assert state["state"] == "PARTIAL"
+    assert state["state"] == "READY"
     assert state["readStatus"] == "SUCCESS"
     assert state["target"]["expiry"] is None
     assert state["target"]["expiryStatus"] == "UNCONFIRMED"
     assert state["target"]["expirySource"] == "UNKNOWN"
     assert state["orderAuthority"] == "BLOCKED"
-    assert "HYRO_TRIAL_EXPIRY_UNCONFIRMED" in state["blockers"]
+    assert "HYRO_TRIAL_EXPIRY_UNCONFIRMED" not in state["blockers"]
+    assert state["preOrderValidity"]["status"] == "PASS"
+    assert state["target"]["key"] == "0123456789abcdef0123456789abcdef"
     assert state["read"]["positions"] == []
     assert state["order"]["quantity"] == "0.001"
-
-
-def test_operator_input_expiry_is_not_official_confirmation():
-    state = safe_state(snapshot(), FUTURE)
-    assert state["state"] == "PARTIAL"
-    assert state["target"]["expiryStatus"] == "OPERATOR_INPUT"
-    assert state["target"]["expirySource"] == "OPERATOR_INPUT"
-    assert state["orderAuthority"] == "BLOCKED"
-    assert "HYRO_TRIAL_EXPIRY_OPERATOR_INPUT_NOT_OFFICIAL" in state["blockers"]
-    assert state["individualBlockers"]["expiry"] == "HYRO_TRIAL_EXPIRY_OPERATOR_INPUT_NOT_OFFICIAL"
 
 
 def test_official_confirmed_expiry_allows_read_ready_but_orders_stay_blocked():
@@ -80,12 +87,33 @@ def test_official_confirmed_expiry_allows_read_ready_but_orders_stay_blocked():
     assert "HYRO_TRIAL_EXPIRY_UNCONFIRMED" not in state["blockers"]
 
 
-def test_expired_expiry_is_blocked_even_with_complete_reads():
+def test_expired_official_expiry_is_an_additional_block():
     state = safe_state(snapshot(official_expiry=PAST))
     assert state["state"] == "BLOCKED"
     assert state["target"]["expiryStatus"] == "EXPIRED"
     assert state["orderAuthority"] == "BLOCKED"
     assert "HYRO_TRIAL_EXPIRED" in state["blockers"]
+    assert state["individualBlockers"]["expiry"] == "HYRO_TRIAL_EXPIRED"
+    assert state["preOrderValidity"]["status"] == "BLOCKED"
+
+
+def test_explicit_halted_status_blocks_even_with_verified_identity():
+    data = snapshot().data
+    data["challenge"] = {"status": "halted", "stageType": "EVALUATION"}
+    state = safe_state(snapshot(data=data))
+    assert state["state"] == "BLOCKED"
+    assert state["preOrderValidity"]["challengeActive"] is False
+    assert state["preOrderValidity"]["status"] == "BLOCKED"
+    assert state["target"]["accountVerified"] is True
+    assert state["orderAuthority"] == "BLOCKED"
+
+
+def test_target_binding_key_is_stable_and_not_the_raw_id():
+    key = target_binding_key("trial-fixture")
+    assert key == target_binding_key("trial-fixture")
+    assert key != target_binding_key("other-trial")
+    assert "trial-fixture" not in key
+    assert len(key) >= 16
 
 
 def test_partial_read_keeps_acquired_items_and_does_not_fill_missing_values():
@@ -177,10 +205,7 @@ def test_interrupt_handler_raises_keyboard_interrupt():
 def test_main_interruption_does_not_write_owner_state(monkeypatch):
     monkeypatch.setattr(script.sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(script.sys, "stderr", SimpleNamespace(isatty=lambda: True))
-    monkeypatch.setattr(
-        script.getpass, "getpass",
-        lambda prompt="": "" if "expiry" in prompt else "fixture",
-    )
+    monkeypatch.setattr(script.getpass, "getpass", lambda prompt="": "fixture")
     monkeypatch.setattr(script, "HyroMcpHttpTransport", lambda *args, **kwargs: object())
 
     class InterruptedCoordinator:
@@ -198,11 +223,43 @@ def test_main_interruption_does_not_write_owner_state(monkeypatch):
     assert written == []
 
 
-def test_invalid_or_timezone_less_operator_expiry_is_rejected():
-    with pytest.raises(BoundedTrialError, match="HYRO_TRIAL_EXPIRY_INPUT_INVALID"):
-        _parse_expiry("not-a-timestamp")
-    with pytest.raises(BoundedTrialError, match="HYRO_TRIAL_EXPIRY_TIMEZONE_REQUIRED"):
-        _parse_expiry("2026-11-19T00:00:00")
+def test_reference_only_preview_is_labelled_local_estimate_and_not_zero_filled():
+    data = snapshot().data
+    data["preview"] = {"referencePrice": "50000"}
+    state = safe_state(snapshot(data=data, instrument_gate=None))
+    assert state["order"]["quantity"] == "0.001"
+    assert state["order"]["estimatedNotional"] == "50.000 USDT"
+    assert state["order"]["notionalBasis"] == "LOCAL_ESTIMATE"
+    assert state["order"]["initialMargin"] is None
+    assert state["order"]["allInCost"] is None
+    assert state["read"]["preview"]["referencePrice"] == "50000"
+    assert state["orderAuthority"] == "BLOCKED"
+
+
+def test_main_collects_only_two_hidden_inputs_without_expiry(monkeypatch):
+    prompts = []
+    monkeypatch.setattr(script.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(script.sys, "stderr", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(
+        script.getpass, "getpass",
+        lambda prompt="": prompts.append(prompt) or "fixture",
+    )
+    monkeypatch.setattr(script, "HyroMcpHttpTransport", lambda *args, **kwargs: object())
+
+    class _Coordinator:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def collect_read_only(self, **_kwargs):
+            return snapshot()
+
+    monkeypatch.setattr(script, "BoundedTrialCoordinator", _Coordinator)
+    written = []
+    monkeypatch.setattr(script, "write_state", lambda payload: written.append(payload) or "/tmp/state.json")
+    assert script.main() == 0
+    assert len(prompts) == 2
+    assert not any("expiry" in prompt.lower() for prompt in prompts)
+    assert written and written[0]["target"]["key"] == "0123456789abcdef0123456789abcdef"
 
 
 def test_read_diagnostics_surface_safe_error_classification():

@@ -44,9 +44,19 @@ def create_hyro_trial_read_router(
     pretrade_reader = pretrade_service or HyroPretradeStateService()
 
     @router.get("/pretrade")
-    def pretrade(_identity: str = Depends(require_operator_session)) -> JSONResponse:
+    def pretrade(
+        target: str | None = None,
+        _identity: str = Depends(require_operator_session),
+    ) -> JSONResponse:
         try:
-            state = pretrade_reader.latest()
+            # An optional safe binding key narrows the projection to one Trial
+            # without ever accepting a raw ID.  Unbound calls keep the legacy
+            # newest-file behaviour for read-only historical evidence.
+            state = (
+                pretrade_reader.latest(target)
+                if target is not None
+                else pretrade_reader.latest()
+            )
         except HyroPretradeStateError as error:
             return JSONResponse(
                 status_code=error.status_code,

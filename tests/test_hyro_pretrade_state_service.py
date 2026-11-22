@@ -191,6 +191,103 @@ def test_non_owner_state_json_is_never_selected(tmp_path):
     assert error.value.safe_code == "HYRO_PRETRADE_STATE_NOT_FOUND"
 
 
+def test_target_key_filter_never_adopts_newest_unrelated_file(tmp_path):
+    key_a, key_b = "a" * 32, "b" * 32
+    matching = write_state(
+        tmp_path,
+        payload(target={**payload()["target"], "key": key_a, "binding": "BOUND"}),
+        name="cc_hyro_pretrade_20261118_045000Z.json",
+    )
+    unrelated = write_state(
+        tmp_path,
+        payload(target={**payload()["target"], "key": key_b, "binding": "BOUND"}),
+        name="cc_hyro_pretrade_20261118_050000Z.json",
+    )
+    os.utime(matching, (1, 1))
+    os.utime(unrelated, (2, 2))
+    service = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW)
+    result = service.latest(key_a)
+    assert result["target"]["key"] == key_a
+    assert result["target"]["binding"] == "BOUND"
+    with pytest.raises(HyroPretradeStateError) as error:
+        service.latest("c" * 32)
+    assert error.value.safe_code == "HYRO_PRETRADE_TARGET_NOT_FOUND"
+
+
+def test_unbound_multiple_keyed_targets_are_ambiguous_not_newest(tmp_path):
+    write_state(
+        tmp_path,
+        payload(target={**payload()["target"], "key": "a" * 32, "binding": "BOUND"}),
+        name="cc_hyro_pretrade_20261118_045000Z.json",
+    )
+    write_state(
+        tmp_path,
+        payload(target={**payload()["target"], "key": "b" * 32, "binding": "BOUND"}),
+        name="cc_hyro_pretrade_20261118_050000Z.json",
+    )
+    service = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW)
+    with pytest.raises(HyroPretradeStateError) as error:
+        service.latest()
+    assert error.value.safe_code == "HYRO_PRETRADE_TARGET_AMBIGUOUS"
+
+
+def test_unbound_prefers_keyed_projection_over_legacy_evidence(tmp_path):
+    write_state(
+        tmp_path,
+        payload(target={**payload()["target"], "key": "a" * 32, "binding": "BOUND"}),
+        name="cc_hyro_pretrade_20261118_045000Z.json",
+    )
+    # A newer legacy file without a key must not override a keyed target.
+    write_state(
+        tmp_path,
+        payload(),
+        name="cc_hyro_pretrade_20261118_050000Z.json",
+    )
+    result = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
+    assert result["target"]["key"] == "a" * 32
+
+
+def test_legacy_state_without_target_key_is_skipped_when_bound(tmp_path):
+    write_state(tmp_path, payload())
+    service = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW)
+    assert service.latest()["target"]["binding"] == "UNBOUND"
+    with pytest.raises(HyroPretradeStateError) as error:
+        service.latest("a" * 32)
+    assert error.value.safe_code == "HYRO_PRETRADE_TARGET_NOT_FOUND"
+
+
+def test_invalid_target_key_is_rejected(tmp_path):
+    write_state(tmp_path, payload())
+    service = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW)
+    with pytest.raises(HyroPretradeStateError) as error:
+        service.latest("not-a-safe-key")
+    assert error.value.safe_code == "HYRO_PRETRADE_TARGET_KEY_INVALID"
+
+
+def test_pre_order_validity_is_projected_with_safe_fields(tmp_path):
+    value = payload(
+        preOrderValidity={
+            "status": "BLOCKED",
+            "targetMatches": True,
+            "challengeActive": True,
+            "stageConfirmed": True,
+            "riskConfirmed": False,
+            "instrumentConfirmed": True,
+            "expiryStatus": "UNCONFIRMED",
+            "hardReasons": [],
+            "unknownReasons": ["HYRO_RISK_UNCONFIRMED"],
+            "rawMessage": "must-not-survive",
+        },
+        order={**payload()["order"], "notionalBasis": "LOCAL_ESTIMATE"},
+    )
+    write_state(tmp_path, value)
+    result = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
+    assert result["preOrderValidity"]["status"] == "BLOCKED"
+    assert result["preOrderValidity"]["unknownReasons"] == ["HYRO_RISK_UNCONFIRMED"]
+    assert result["order"]["notionalBasis"] == "LOCAL_ESTIMATE"
+    assert "must-not-survive" not in json.dumps(result)
+
+
 def test_missing_and_unreadable_state_fail_closed(tmp_path):
     with pytest.raises(HyroPretradeStateError) as error:
         HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()

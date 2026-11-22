@@ -15,6 +15,8 @@ const ERROR_CATEGORIES = new Set(["AUTH_SCOPE", "INVALID_ARGUMENT", "ACCOUNT_OR_
 const ERROR_CONFIDENCES = new Set(["HIGH", "MEDIUM", "LOW", "NONE"]);
 const SAFE_FAILURE_CODE = /^HYRO_[A-Z0-9_]{1,64}$/;
 const SAFE_EVIDENCE = /^[A-Z][A-Z0-9_]{0,63}$/;
+const SAFE_TARGET_KEY = /^[a-f0-9]{16,64}$/;
+const VALIDITY_BOOLEANS = ["targetMatches", "challengeActive", "stageConfirmed", "riskConfirmed", "instrumentConfirmed", "positionsComplete", "ordersComplete"];
 
 const hasForbiddenKey = (value) => {
     if (!value || typeof value !== "object") return false;
@@ -69,6 +71,22 @@ const sanitizeReadDiagnostics = (value) => {
     return Object.keys(result).length > 0 ? Object.freeze(result) : null;
 };
 
+const sanitizePreOrderValidity = (value) => {
+    const source = object(value);
+    if (!source || !["PASS", "BLOCKED"].includes(source.status)) return null;
+    const result = { status: source.status };
+    for (const name of VALIDITY_BOOLEANS) {
+        if (typeof source[name] === "boolean") result[name] = source[name];
+    }
+    if (HYRO_PRETRADE_EXPIRY_STATUSES.includes(source.expiryStatus)) result.expiryStatus = source.expiryStatus;
+    for (const name of ["hardReasons", "unknownReasons"]) {
+        if (Array.isArray(source[name])) {
+            result[name] = source[name].filter((item) => typeof item === "string" && SAFE_FAILURE_CODE.test(item));
+        }
+    }
+    return Object.freeze(result);
+};
+
 export function isHyroPretradeReadyState(state) {
     return HYRO_PRETRADE_READY_STATES.includes(state);
 }
@@ -106,11 +124,15 @@ export function validateHyroPretrade(value) {
         || (text(target?.expiry) ? "CONFIRMED" : "UNCONFIRMED");
     const expirySource = text(target?.expirySource)
         || (text(target?.expiry) ? "OPERATOR_INPUT" : "UNKNOWN");
+    const targetKey = text(target?.key);
+    const targetBinding = text(target?.binding) || (targetKey ? "BOUND" : "UNBOUND");
     if (
         !HYRO_PRETRADE_STATES.includes(state)
         || !HYRO_PRETRADE_READ_STATUSES.includes(readStatus)
         || !HYRO_PRETRADE_EXPIRY_STATUSES.includes(expiryStatus)
         || !HYRO_PRETRADE_EXPIRY_SOURCES.includes(expirySource)
+        || (targetKey && !SAFE_TARGET_KEY.test(targetKey))
+        || !["BOUND", "UNBOUND"].includes(targetBinding)
         || !text(value.source)
         || !text(value.observedAt)
         || !freshness.fresh
@@ -154,9 +176,12 @@ export function validateHyroPretrade(value) {
             expiry: text(target.expiry),
             expiryStatus,
             expirySource,
+            key: targetKey,
+            binding: targetBinding,
         }),
         read: object(value.read) ? Object.freeze({ ...value.read }) : null,
         readDiagnostics: sanitizeReadDiagnostics(value.readDiagnostics),
+        preOrderValidity: sanitizePreOrderValidity(value.preOrderValidity),
         order: Object.freeze({
             symbol: "BTCUSDT",
             side: "BUY",
@@ -165,6 +190,7 @@ export function validateHyroPretrade(value) {
             quantity: text(order.quantity),
             quantityBasis: text(order.quantityBasis) || "UNKNOWN",
             estimatedNotional: text(order.estimatedNotional),
+            notionalBasis: text(order.notionalBasis) || "UNKNOWN",
             notionalCap: text(order.notionalCap) || "100 USDT (MARKET price movement not guaranteed)",
             maximumSubmissions: 1,
             referencePrice: text(order.referencePrice) || "UNKNOWN",

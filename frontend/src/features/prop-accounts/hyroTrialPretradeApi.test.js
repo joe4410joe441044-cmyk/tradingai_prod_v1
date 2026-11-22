@@ -27,6 +27,8 @@ const projection = (overrides = {}) => ({
         expiry: "2026-11-19T00:00:00+00:00",
         expiryStatus: "CONFIRMED",
         expirySource: "OFFICIAL",
+        key: "0123456789abcdef0123456789abcdef",
+        binding: "BOUND",
     },
     read: {
         challenge: { status: "active", stageType: "EVALUATION" },
@@ -47,6 +49,19 @@ const projection = (overrides = {}) => ({
         cancel: "SAME_ORDER_LINK_ID_MAX_ONCE",
         close: "ONE_WAY_EXPOSURE_REDUCE_ONLY_MAX_ONCE",
         fill: "UNKNOWN",
+    },
+    preOrderValidity: {
+        status: "PASS",
+        targetMatches: true,
+        challengeActive: true,
+        stageConfirmed: true,
+        riskConfirmed: true,
+        instrumentConfirmed: true,
+        positionsComplete: true,
+        ordersComplete: true,
+        expiryStatus: "CONFIRMED",
+        hardReasons: [],
+        unknownReasons: [],
     },
     orderAuthority: "BLOCKED",
     blockers: [],
@@ -121,6 +136,47 @@ test("operator expiry input is not treated as confirmed readiness", () => {
     assert.equal(isHyroPretradeReadyState(result.state), false);
 });
 
+test("unknown official expiry with PASS validity stays displayable and ready", () => {
+    const unknownExpiry = projection({
+        target: {
+            ...projection().target,
+            expiry: null,
+            expiryStatus: "UNCONFIRMED",
+            expirySource: "UNKNOWN",
+        },
+        preOrderValidity: { ...projection().preOrderValidity, expiryStatus: "UNCONFIRMED" },
+    });
+    const result = validateHyroPretrade(unknownExpiry);
+    assert.equal(result.state, "READY");
+    assert.equal(result.target.expiry, null);
+    assert.equal(result.target.expiryStatus, "UNCONFIRMED");
+    assert.equal(result.target.key, "0123456789abcdef0123456789abcdef");
+    assert.equal(result.target.binding, "BOUND");
+    assert.equal(result.preOrderValidity.status, "PASS");
+    assert.equal(result.orderAuthority, "BLOCKED");
+});
+
+test("target binding key is validated and validity output is sanitized", () => {
+    assert.equal(validateHyroPretrade(projection({
+        target: { ...projection().target, key: "NOT-A-SAFE-KEY" },
+    })), null);
+    const result = validateHyroPretrade(projection({
+        preOrderValidity: {
+            status: "BLOCKED",
+            targetMatches: true,
+            riskConfirmed: false,
+            expiryStatus: "UNCONFIRMED",
+            hardReasons: [],
+            unknownReasons: ["HYRO_RISK_UNCONFIRMED", "raw-message"],
+            rawMessage: "must-not-survive",
+        },
+    }));
+    assert.equal(result.preOrderValidity.status, "BLOCKED");
+    assert.equal(result.preOrderValidity.riskConfirmed, false);
+    assert.deepEqual(result.preOrderValidity.unknownReasons, ["HYRO_RISK_UNCONFIRMED"]);
+    assert.equal(JSON.stringify(result).includes("must-not-survive"), false);
+});
+
 test("out-of-scope, secret-bearing, or mutating projections are rejected", () => {
     assert.equal(validateHyroPretrade(projection({ mutationCalls: 1 })), null);
     assert.equal(validateHyroPretrade(projection({ orderCalls: 1 })), null);
@@ -161,6 +217,7 @@ test("operator surface displays the pretrade gate, warnings, and invalidation ru
         "hard killや応答不明のcloseでは終了確認が残り得ます",
         "約定未確定はUNKNOWN", "画面準備状態", "外部発注の許可状態", "5分",
         "有効期限", "実注文", "部分成功", "期限切れ", "手入力（公式未確認）",
+        "2つだけ", "公式応答による注文前有効性", "算出区別", "UNKNOWN単独では阻害しません",
     ]) {
         assert.match(surface, new RegExp(expected));
     }

@@ -202,16 +202,6 @@ class NormalBotManagerDriver:
         return status
 
 
-def _parse_expiry(value: str) -> datetime:
-    try:
-        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
-        raise BoundedTrialError("HYRO_TRIAL_EXPIRY_INPUT_INVALID") from None
-    if parsed.tzinfo is None:
-        raise BoundedTrialError("HYRO_TRIAL_EXPIRY_TIMEZONE_REQUIRED")
-    return parsed
-
-
 def _write_owner_state(payload):
     directory = REPO_ROOT / "tmp" / "chatgpt_reviews"
     directory.mkdir(parents=True, exist_ok=True)
@@ -235,7 +225,9 @@ def main() -> int:
     trading_off = getpass.getpass("Hyro Trading-OFF token (hidden): ")
     trading = getpass.getpass("Hyro Trading token (hidden): ")
     trial_id = getpass.getpass("Hyro Trial public ID (hidden): ")
-    expiry = _parse_expiry(getpass.getpass("Official Trial expiry ISO-8601 (hidden): "))
+    # No manual expiry is requested.  Official challenge/stage/risk responses
+    # are the validity source; an unknown official expiry is not fatal by
+    # itself and can never be supplied as a fabricated date.
     if not all((trading_off, trading, trial_id)) or trading_off == trading:
         raise BoundedTrialError("HYRO_CREDENTIAL_SEPARATION_INVALID")
 
@@ -261,7 +253,7 @@ def main() -> int:
         _MemoryCredential(trading), allowed_tool_names=DISCOVERY_TOOLS,
     )
     coordinator = BoundedTrialCoordinator(
-        transport=transport, trial_public_id=trial_id, confirmed_expiry=expiry,
+        transport=transport, trial_public_id=trial_id, confirmed_expiry=None,
         driver_factory=lambda preflight: NormalBotManagerDriver(
             preflight=preflight, transport=transport, trial_id=trial_id,
         ),

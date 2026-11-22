@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -26,6 +27,21 @@ NOTIONAL_CAP = Decimal("100")
 LOSS_CONTAINMENT_THRESHOLD = Decimal("25")
 MAX_MONITOR_SECONDS = 30
 LOCK_PATH = Path("/tmp/tradingai_cc_hyro_bounded_trial.lock")
+
+# A non-reversible, stable per-target binding key.  The raw Trial public ID and
+# token never leave the owner-run process; only this salted digest may be stored
+# in a state projection or selected by an isolated UI.
+TARGET_BINDING_SALT = "TRADINGAI_HYRO_TARGET_V1:"
+TARGET_BINDING_KEY = re.compile(r"^[a-f0-9]{16,64}$")
+
+
+def target_binding_key(trial_public_id: str) -> str:
+    if not isinstance(trial_public_id, str) or not trial_public_id:
+        raise BoundedTrialError("HYRO_TARGET_BINDING_INPUT_INVALID")
+    digest = hashlib.sha256(
+        (TARGET_BINDING_SALT + trial_public_id).encode("utf-8")
+    ).hexdigest()
+    return digest[:32]
 
 
 class BoundedTrialError(RuntimeError):
@@ -52,8 +68,12 @@ class InstrumentGate:
     quantity: Decimal
     reference_price: Decimal
     notional: Decimal
-    initial_margin: Decimal
-    all_in_cost: Decimal
+    # Provider-reported values stay ``None`` when the provider did not return
+    # them; they are never zero-filled.  ``notional_basis`` distinguishes a
+    # provider-approved notional from a local ``qty * referencePrice`` estimate.
+    initial_margin: Decimal | None
+    all_in_cost: Decimal | None
+    notional_basis: str = "UNKNOWN"
 
 
 @dataclass(frozen=True)
@@ -75,6 +95,133 @@ class ReadSnapshot:
     reasons: tuple[str, ...]
     error_classifications: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     details: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    target_key: str | None = None
+
+
+@dataclass(frozen=True)
+class ValidityAssessment:
+    """Official-response eligibility derived without any manual expiry input.
+
+    ``status`` is PASS only when the target, current stage, live challenge
+    status, risk metrics and instrument constraints are all confirmed.  An
+    unknown official expiry is *not* a blocking reason by itself.  An official
+    expiry that is present and in the past is an additional block.
+    """
+
+    status: str
+    target_matches: bool
+    challenge_active: bool
+    stage_confirmed: bool
+    risk_confirmed: bool
+    instrument_confirmed: bool
+    positions_complete: bool
+    orders_complete: bool
+    expiry_status: str
+    expiry: datetime | None
+    hard_reasons: tuple[str, ...]
+    unknown_reasons: tuple[str, ...]
+
+    @property
+    def reasons(self) -> tuple[str, ...]:
+        return self.hard_reasons + self.unknown_reasons
+
+
+_EXPLICIT_INELIGIBLE_STATES = frozenset(
+    {
+        "halted", "stopped", "disqualified", "failed", "expired", "passed",
+        "cancelled", "canceled", "suspended", "violated",
+    }
+)
+_CONFIRMED_STAGE_TYPES = frozenset({"EVALUATION", "FUNDED"})
+
+
+def _mapping(value: object) -> Mapping[str, Any] | None:
+    return value if isinstance(value, Mapping) else None
+
+
+def assess_validity(snapshot: ReadSnapshot, now: datetime) -> ValidityAssessment:
+    """Fail-closed eligibility from confirmed official fields only."""
+
+    data = snapshot.data
+    challenge = _mapping(data.get("challenge")) or {}
+    stage = _mapping(data.get("stage")) or {}
+    metrics = _mapping(data.get("metrics"))
+    instrument = _mapping(data.get("instrument"))
+    completeness = _mapping(data.get("completeness")) or {}
+    positions = _mapping(completeness.get("positions")) or {}
+    orders = _mapping(completeness.get("openOrders")) or {}
+
+    status = str(challenge.get("status") or "").strip().lower()
+    challenge_active = status == "active"
+    stage_type = str(stage.get("type") or "").strip().upper()
+    stage_confirmed = stage_type in _CONFIRMED_STAGE_TYPES
+    risk_confirmed = bool(
+        isinstance(metrics, Mapping)
+        and metrics.get("currentLoss") is not None
+        and metrics.get("currentDrawdown") is not None
+        and metrics.get("violationCount") is not None
+    )
+    instrument_confirmed = bool(
+        isinstance(instrument, Mapping)
+        and instrument.get("symbol") == SYMBOL
+        and not instrument.get("missingFields")
+        and instrument.get("qtyStep") is not None
+        and instrument.get("minOrderQty") is not None
+        and instrument.get("maxMarketOrderQty") is not None
+        and instrument.get("minNotional") is not None
+    )
+    positions_complete = positions.get("retrieval") == "CONFIRMED"
+    orders_complete = (
+        orders.get("retrieval") == "CONFIRMED"
+        and orders.get("conditional") == "CONFIRMED"
+    )
+
+    hard: list[str] = []
+    unknown: list[str] = []
+    if not snapshot.identity_verified:
+        hard.append("HYRO_TARGET_ID_MISMATCH")
+    if not challenge_active:
+        if status in _EXPLICIT_INELIGIBLE_STATES:
+            hard.append("HYRO_TRIAL_NOT_ELIGIBLE")
+        else:
+            unknown.append("HYRO_TRIAL_STATUS_UNCONFIRMED")
+    if not stage_confirmed:
+        if stage_type and stage_type not in _CONFIRMED_STAGE_TYPES:
+            hard.append("HYRO_STAGE_TYPE_NOT_ELIGIBLE")
+        else:
+            unknown.append("HYRO_STAGE_UNCONFIRMED")
+    if not risk_confirmed:
+        unknown.append("HYRO_RISK_UNCONFIRMED")
+    if not instrument_confirmed:
+        unknown.append("HYRO_INSTRUMENT_UNCONFIRMED")
+    if not positions_complete:
+        unknown.append("HYRO_POSITIONS_UNCONFIRMED")
+    if not orders_complete:
+        unknown.append("HYRO_OPEN_ORDERS_UNCONFIRMED")
+
+    expiry = snapshot.official_expiry
+    if expiry is None:
+        expiry_status = "UNCONFIRMED"
+    elif expiry <= now:
+        expiry_status = "EXPIRED"
+        hard.append("HYRO_TRIAL_EXPIRED")
+    else:
+        expiry_status = "CONFIRMED"
+
+    return ValidityAssessment(
+        status="PASS" if not hard and not unknown else "BLOCKED",
+        target_matches=snapshot.identity_verified,
+        challenge_active=challenge_active,
+        stage_confirmed=stage_confirmed,
+        risk_confirmed=risk_confirmed,
+        instrument_confirmed=instrument_confirmed,
+        positions_complete=positions_complete,
+        orders_complete=orders_complete,
+        expiry_status=expiry_status,
+        expiry=expiry,
+        hard_reasons=tuple(dict.fromkeys(hard)),
+        unknown_reasons=tuple(dict.fromkeys(unknown)),
+    )
 
 
 _SAFE_REASON_CODE = re.compile(r"^HYRO_[A-Z0-9_]{1,64}$")
@@ -494,11 +641,14 @@ class BoundedTrialCoordinator:
             challenge = self._call("get_challenge", {"challengePublicId": self.trial_public_id})
             if challenge.get("publicId") != self.trial_public_id:
                 raise BoundedTrialError("HYRO_CHALLENGE_ID_MISMATCH")
-            if str(challenge.get("status") or "").lower() != "active":
-                raise BoundedTrialError("HYRO_CHALLENGE_NOT_ACTIVE")
+            # Exact target identity is established independently of the live
+            # status so a halted/expired target is reported as ineligible
+            # rather than as an unverified identity.
             identity_verified = True
             data["challenge"] = _safe_challenge(challenge)
             official_expiry = _official_expiry(challenge)
+            if str(challenge.get("status") or "").lower() != "active":
+                raise BoundedTrialError("HYRO_CHALLENGE_NOT_ACTIVE")
         except Exception as exc:
             capture("challenge", exc, "HYRO_READ_CHALLENGE_FAILED")
             if isinstance(challenge, Mapping):
@@ -510,7 +660,8 @@ class BoundedTrialCoordinator:
                 stage_id = stage.get("publicId") if isinstance(stage, Mapping) else None
                 if not isinstance(stage_id, str) or not stage_id:
                     raise BoundedTrialError("HYRO_STAGE_ID_UNCONFIRMED")
-                if str((stage or {}).get("type") or "").upper() not in {"", "EVALUATION"}:
+                stage_type = str((stage or {}).get("type") or "").upper()
+                if stage_type and stage_type not in _CONFIRMED_STAGE_TYPES:
                     raise BoundedTrialError("HYRO_STAGE_TYPE_MISMATCH")
                 data["stage"] = _safe_stage(stage)
             except Exception as exc:
@@ -646,25 +797,39 @@ class BoundedTrialCoordinator:
                 })
                 data["preview"] = _safe_preview(preview)
                 price = _one_of(preview, ("estimatedFillPrice", "fillPrice", "price", "markPrice"))
-                notional = _one_of(preview, ("notional", "orderNotional", "value"))
+                provider_notional = _one_of(preview, ("notional", "orderNotional", "value"))
                 margin = _one_of(preview, ("initialMargin", "margin"))
                 all_in = _one_of(preview, ("allInCost", "feesAndSlippage", "estimatedCost"))
-                if None in (price, notional, margin, all_in):
-                    raise BoundedTrialError("HYRO_PREVIEW_CONTRACT_UNCONFIRMED")
+                if price is None:
+                    # Without a reference price no notional estimate exists.
+                    raise BoundedTrialError("HYRO_PREVIEW_REFERENCE_PRICE_UNCONFIRMED")
                 if min_notional is None:
                     raise BoundedTrialError("HYRO_INSTRUMENT_MIN_NOTIONAL_UNCONFIRMED")
+                local_notional = minimum * price
+                notional = provider_notional if provider_notional is not None else local_notional
+                notional_basis = "PROVIDER" if provider_notional is not None else "LOCAL_ESTIMATE"
+                # The 100 USDT cap is enforced against the provider value when
+                # present and always against the local reference estimate so a
+                # MARKET move cannot silently bypass the bounded scope.
                 if notional < min_notional:
                     raise BoundedTrialError("HYRO_MINIMUM_NOTIONAL_NOT_MET")
-                if notional > NOTIONAL_CAP or margin > NOTIONAL_CAP or all_in > 1:
+                if local_notional > NOTIONAL_CAP or (provider_notional is not None and provider_notional > NOTIONAL_CAP):
                     raise BoundedTrialError("HYRO_ACCEPTANCE_CAP_EXCEEDED")
-                expected_notional = minimum * price
-                tolerance = max(
-                    abs(expected_notional) * Decimal("0.01"),
-                    (tick_size or Decimal("0")) * minimum,
+                if margin is not None and margin > NOTIONAL_CAP:
+                    raise BoundedTrialError("HYRO_ACCEPTANCE_CAP_EXCEEDED")
+                if all_in is not None and all_in > 1:
+                    raise BoundedTrialError("HYRO_ACCEPTANCE_CAP_EXCEEDED")
+                if provider_notional is not None:
+                    expected_notional = minimum * price
+                    tolerance = max(
+                        abs(expected_notional) * Decimal("0.01"),
+                        (tick_size or Decimal("0")) * minimum,
+                    )
+                    if abs(provider_notional - expected_notional) > tolerance:
+                        raise BoundedTrialError("HYRO_PREVIEW_NOTIONAL_MISMATCH")
+                gate = InstrumentGate(
+                    minimum, price, notional, margin, all_in, notional_basis,
                 )
-                if abs(notional - expected_notional) > tolerance:
-                    raise BoundedTrialError("HYRO_PREVIEW_NOTIONAL_MISMATCH")
-                gate = InstrumentGate(minimum, price, notional, margin, all_in)
                 data["orderPlan"] = {
                     "quantity": str(minimum),
                     "quantityBasis": "MIN_ORDER_QTY_STEP_ALIGNED",
@@ -673,6 +838,10 @@ class BoundedTrialCoordinator:
                     "priceUnit": "QUOTE_PER_BASE_ASSET",
                     "priceSource": "PREVIEW_ESTIMATED_FILL",
                     "estimatedNotional": str(notional),
+                    "notionalBasis": notional_basis,
+                    "providerNotional": str(provider_notional) if provider_notional is not None else None,
+                    "initialMargin": str(margin) if margin is not None else None,
+                    "allInCost": str(all_in) if all_in is not None else None,
                     "notionalUnit": "QUOTE_ASSET",
                     "notionalCap": str(NOTIONAL_CAP),
                     "marketPriceMovementLimit": "CAP_NOT_GUARANTEED_MARKET_ORDER",
@@ -691,21 +860,33 @@ class BoundedTrialCoordinator:
             reasons=tuple(reasons),
             error_classifications=dict(classifications),
             details=dict(details),
+            target_key=target_binding_key(self.trial_public_id),
         )
 
     def collect_read_only(self, *, include_preview: bool = True) -> ReadSnapshot:
         return self._collect(strict=False, include_preview=include_preview)
 
     def preflight(self) -> Preflight:
-        if self.confirmed_expiry is None:
-            raise BoundedTrialError("HYRO_TRIAL_EXPIRY_CONFIRMATION_REQUIRED")
+        # A manual expiry is no longer required to authorize a preflight.  The
+        # official challenge/stage/risk/instrument response is authoritative.
+        # A manually supplied expiry, if any, can only add a rejection; it never
+        # authorizes anything and an unknown official expiry is not fatal.
         now = self.clock().astimezone(timezone.utc)
-        expiry = self.confirmed_expiry.astimezone(timezone.utc)
-        if expiry <= now:
-            raise BoundedTrialError("HYRO_TRIAL_EXPIRED")
-        if (expiry - now).total_seconds() > 31 * 24 * 60 * 60:
-            raise BoundedTrialError("HYRO_TRIAL_EXPIRY_CONFIRMATION_UNSAFE")
+        if self.confirmed_expiry is not None:
+            manual = self.confirmed_expiry.astimezone(timezone.utc)
+            if manual <= now:
+                raise BoundedTrialError("HYRO_TRIAL_EXPIRED")
         snapshot = self._collect(strict=True)
+        validity = assess_validity(snapshot, now)
+        if validity.status != "PASS":
+            code = (
+                validity.hard_reasons[0]
+                if validity.hard_reasons
+                else validity.unknown_reasons[0]
+                if validity.unknown_reasons
+                else "HYRO_PREFLIGHT_INCOMPLETE"
+            )
+            raise BoundedTrialError(code)
         if (
             snapshot.stage_id is None
             or snapshot.loss is None
