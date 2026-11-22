@@ -1,5 +1,6 @@
 import { useState } from "react";
 import MoneyManagementAnalysisWorkspace from "../components/money-management/MoneyManagementAnalysisWorkspace";
+import MoneyManagementApplicationProjectionCard from "../components/money-management/MoneyManagementApplicationProjectionCard";
 import MoneyManagementConfigurationWorkspace from "../components/money-management/MoneyManagementConfigurationWorkspace";
 import MoneyManagementCurrentConfiguration from "../components/money-management/MoneyManagementCurrentConfiguration";
 import MoneyManagementHeader from "../components/money-management/MoneyManagementHeader";
@@ -10,6 +11,7 @@ import MoneyManagementRiskVisualization from "../components/money-management/Mon
 import MoneyManagementSimulationWorkspace from "../components/money-management/MoneyManagementSimulationWorkspace";
 import { initialViewAuthority, requireViewAuthority } from "../features/money-management/contracts/moneyManagementMonitoringContracts.js";
 import { createMoneyManagementDesignReconciliationViewModel } from "../features/money-management/view/moneyManagementDesignReconciliationViewModel.js";
+import { createMoneyManagementApplicationProjectionViewModel } from "../features/money-management/view/moneyManagementApplicationProjectionViewModel.js";
 import { useMoneyManagementMonitoring } from "../features/money-management/hooks/useMoneyManagementMonitoring.js";
 import {
     createAccountSurvivalViewModel,
@@ -94,6 +96,13 @@ export default function MoneyManagementPage() {
         draft: moneyManagement.configurationDraft,
         interaction,
     });
+    const applicationProjection = createMoneyManagementApplicationProjectionViewModel({
+        current,
+        status: moneyManagement.status,
+        configuration: moneyManagement.configuration,
+        draft: moneyManagement.configurationDraft,
+        interaction,
+    });
     const isProp = profile === MM_PROFILE.PROP_CHALLENGE;
 
     return (
@@ -156,6 +165,11 @@ export default function MoneyManagementPage() {
                     </button>
                 ))}
             </nav>
+
+            <MoneyManagementApplicationProjectionCard
+                model={applicationProjection}
+                moneyManagement={moneyManagement}
+            />
 
             <section className="mm-tab-panel" aria-label={`${tab} panel`}>
                 {tab === "CONFIGURATION" && !isProp && (

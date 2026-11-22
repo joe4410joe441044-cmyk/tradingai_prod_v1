@@ -44,6 +44,10 @@ const DEFAULT_CLIENT = Object.freeze({
   recover: requestMoneyManagementRecovery,
 });
 
+const IS_READ_ONLY_PREVIEW = String(
+  import.meta.env?.VITE_MM_PREVIEW_READ_ONLY || "",
+).toLowerCase() === "true";
+
 function normalizeError(error, operation) {
   if (error instanceof MoneyManagementDataError) return error;
   if (error instanceof MoneyManagementContractError) {
@@ -238,6 +242,9 @@ export function useMoneyManagement({
   }, []);
 
   const saveConfiguration = useCallback(async () => {
+    if (IS_READ_ONLY_PREVIEW) {
+      return Object.freeze({ ok: false, readOnlyPreview: true });
+    }
     if (
       updateRunningRef.current ||
       recoveryRunningRef.current ||
@@ -311,7 +318,7 @@ export function useMoneyManagement({
   // Defined after saveConfiguration so the dependency array never references
   // a const that is still in the temporal dead zone (a black-screen crash).
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || IS_READ_ONLY_PREVIEW) return undefined;
     const config = state.configuration;
     const draft = state.configurationDraft;
     if (!config || !draft) return undefined;
@@ -431,6 +438,7 @@ export function useMoneyManagement({
     lastSuccessfulFetchAt: state.lastSuccessfulFetchAt,
     consecutiveFailures: state.consecutiveFailures,
     pollingState: state.pollingState,
+    isReadOnlyPreview: IS_READ_ONLY_PREVIEW,
     refresh,
     updateConfigurationDraft,
     resetConfigurationDraft,

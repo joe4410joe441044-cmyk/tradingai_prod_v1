@@ -74,7 +74,7 @@ export default function MoneyManagementCurrentConfiguration({
                     <div className="mm-current-detail__body"><EffectiveValues fields={model.fields} /></div>
                 </details>
 
-                <details className="mm-current-detail" data-panel="effect-explanation" open>
+                <details className="mm-current-detail" data-panel="effect-explanation">
                     <summary>MM EFFECT EXPLANATION <span>決定論的な設定効果</span></summary>
                     <div className="mm-current-detail__body mm-effect-grid">
                         {reconciliation.effects.map((effect) => (

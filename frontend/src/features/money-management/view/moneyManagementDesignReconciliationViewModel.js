@@ -45,6 +45,7 @@ export function createMoneyManagementDesignReconciliationViewModel({
 
   const summary = frozenRows([
     { label: "Viewing Profile", value: current?.profileLabel ?? "UNKNOWN", tone: "profile" },
+    { label: "Saved Profile", value: isProp ? "NOT_CONNECTED" : configuration ? "NORMAL TRADING" : "UNKNOWN", tone: configuration ? "safe" : "unknown" },
     { label: "Effective Runtime Profile", value: isProp ? "NOT_CONNECTED" : isCurrent ? "NORMAL TRADING" : "UNKNOWN", tone: isCurrent && !isProp ? "safe" : "unknown" },
     { label: "MM Status", value: current?.mmStatus ?? "UNKNOWN", tone: current?.statusLabel?.tone ?? "unknown" },
     { label: "Active Rules", value: String(active.length), tone: active.length ? "safe" : "unknown" },

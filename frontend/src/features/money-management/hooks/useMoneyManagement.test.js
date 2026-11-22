@@ -12,6 +12,7 @@ test("hook exposes the MM-5C data interface without API details", async () => {
     "rawStatus",
     "configuration",
     "configurationDraft",
+    "isReadOnlyPreview",
     "isInitialLoading",
     "isRefreshing",
     "isManualRefreshing",
@@ -29,6 +30,17 @@ test("hook exposes the MM-5C data interface without API details", async () => {
     assert.match(source, new RegExp(`\\b${publicName}\\b`));
   }
   assert.doesNotMatch(source, /\/api\/money-management/);
+});
+
+test("isolated read-only preview blocks all configuration persistence", async () => {
+  const source = await readFile(
+    new URL("./useMoneyManagement.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /VITE_MM_PREVIEW_READ_ONLY/);
+  assert.match(source, /if \(IS_READ_ONLY_PREVIEW\) \{/);
+  assert.match(source, /readOnlyPreview: true/);
+  assert.match(source, /if \(!enabled \|\| IS_READ_ONLY_PREVIEW\) return undefined/);
 });
 
 test("configuration and recovery await controlled refreshes", async () => {

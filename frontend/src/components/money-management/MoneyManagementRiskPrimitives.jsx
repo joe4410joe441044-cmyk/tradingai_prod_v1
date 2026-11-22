@@ -75,16 +75,21 @@ export function MoneyManagementRiskGauge({ gauge }) {
                 <MoneyManagementZoneBadge zone={gauge.zone} />
             </header>
             <div
-                aria-hidden="true"
+                aria-label={`${gauge.label} utilization ${percent === null ? "unknown" : `${percent.toFixed(0)} percent`}`}
                 className="mm-gauge__meter"
+                role="img"
             >
                 <span
                     className="mm-gauge__meter-fill"
-                    style={{ width: `${percent ?? 0}%` }}
-                />
-                {percent === null && (
-                    <span className="mm-gauge__meter-unknown">NO METRIC</span>
-                )}
+                    style={{
+                        "--mm-gauge-angle": `${((percent ?? 0) / 100) * 180}deg`,
+                        "--mm-gauge-needle": `${-90 + ((percent ?? 0) / 100) * 180}deg`,
+                    }}
+                >
+                    <span className="mm-gauge__needle" />
+                </span>
+                <strong>{percent === null ? "UNKNOWN" : `${percent.toFixed(0)}%`}</strong>
+                {percent === null && <span className="mm-gauge__meter-unknown">NO METRIC</span>}
             </div>
             <dl className="mm-gauge__values">
                 {rows.map(([label, value, unit, kind]) => {

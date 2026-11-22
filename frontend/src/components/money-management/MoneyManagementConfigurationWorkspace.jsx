@@ -7,11 +7,14 @@ function readValue(source, key) {
     return value === null || value === undefined || value === "" ? null : value;
 }
 
-function AccordionCard({ children, meta = null, open = false, state = {}, title }) {
+function AccordionCard({ children, icon = "MM", meta = null, open = false, state = {}, summary = null, title }) {
     return (
         <details className="mm-config-accordion" open={open}>
             <summary>
-                <span>{title}</span>
+                <span className="mm-config-card-heading">
+                    <span aria-hidden="true" className="mm-config-card-icon">{icon}</span>
+                    <span><strong>{title}</strong>{summary && <small>{summary}</small>}</span>
+                </span>
                 <span className="mm-accordion-meta">
                     <span>{state.mode ?? "READ ONLY"}</span>
                     <span>ZONE {state.zone ?? "UNKNOWN"}</span>
@@ -94,9 +97,10 @@ export default function MoneyManagementConfigurationWorkspace({
             className="mm-config-workspace"
         >
             <AccordionCard
+                icon="01"
                 meta={`REV ${interaction.configuration.revision}`}
-                open
                 state={headerState}
+                summary={`Risk ${readValue(configuration, "riskPerTradePercent") ?? "UNKNOWN"}% / Daily ${readValue(configuration, "dailyBlockPercent") ?? "UNKNOWN"}% / DD ${readValue(configuration, "maximumDrawdownPercent") ?? "UNKNOWN"}%`}
                 title="BASIC MM"
             >
                 <MoneyManagementConfigurationCard
@@ -112,6 +116,8 @@ export default function MoneyManagementConfigurationWorkspace({
             </AccordionCard>
 
             <AccordionCard
+                icon="02"
+                summary={configuration?.smallAccountMinimumContractMode === true ? "Minimum contract profile configured ON" : "Minimum contract profile configured OFF"}
                 meta={configuration?.smallAccountMinimumContractMode === true
                     ? "CONFIGURED ON / EFFECTIVE UNKNOWN"
                     : "CONFIGURED OFF"}
@@ -139,7 +145,9 @@ export default function MoneyManagementConfigurationWorkspace({
             </AccordionCard>
 
             <AccordionCard
+                icon="03"
                 meta="CALCULATOR IN SIMULATION TAB"
+                summary={`Notional ${readValue(configuration, "maximumPositionNotional") ?? "UNKNOWN"} USDT / Leverage ${readValue(configuration, "maximumLeverage") ?? "UNKNOWN"}x`}
                 title="POSITION SIZING"
             >
                 <MetricList rows={positionRows} />
@@ -149,14 +157,14 @@ export default function MoneyManagementConfigurationWorkspace({
                 </p>
             </AccordionCard>
 
-            <AccordionCard meta="NOT IMPLEMENTED" title="KELLY CRITERION">
+            <AccordionCard icon="04" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="KELLY CRITERION">
                 <UnavailableFeature
                     description="Kelly allocation is not exposed or applied by the current MM backend. No Kelly fraction is calculated or shown."
                     id="kelly"
                 />
             </AccordionCard>
 
-            <AccordionCard meta="NOT IMPLEMENTED" title="BALSARA RISK OF RUIN">
+            <AccordionCard icon="05" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="BALSARA RISK OF RUIN">
                 <UnavailableFeature
                     description="Balsara risk of ruin is not implemented/calibrated. A probability is not displayed."
                     id="balsara"
@@ -164,7 +172,9 @@ export default function MoneyManagementConfigurationWorkspace({
             </AccordionCard>
 
             <AccordionCard
+                icon="06"
                 meta={`${survival.groups.length} GROUPS`}
+                summary={`Remaining budget ${readValue(status?.metrics, "riskBudgetRemaining") ?? "UNKNOWN"} USDT / ${status?.riskState ?? "UNKNOWN"}`}
                 title="ACCOUNT SURVIVAL MM"
             >
                 <p className="mm-current-field__note">
@@ -207,7 +217,7 @@ export default function MoneyManagementConfigurationWorkspace({
                 </div>
             </AccordionCard>
 
-            <AccordionCard meta="READ-ONLY" title="ADVANCED MM">
+            <AccordionCard icon="07" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM">
                 <MetricList rows={advancedRows} />
                 <p className="mm-current-field__note">
                     Backend config responseに存在しない高度設定はUNKNOWNです。
