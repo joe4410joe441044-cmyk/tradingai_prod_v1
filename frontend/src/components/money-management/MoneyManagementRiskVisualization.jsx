@@ -27,7 +27,7 @@ export default function MoneyManagementRiskVisualization({ model }) {
 
             <details className="mm-disclosure mm-expanded-gauges">
                 <summary>
-                    Expanded Risk Gauges（詳細メトリクス）
+                    ALL RISK GAUGES（詳細メトリクス）
                 </summary>
                 <div className="mm-disclosure__content">
                     <div className="mm-gauge-grid mm-gauge-grid--compact">

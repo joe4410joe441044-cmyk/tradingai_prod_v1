@@ -171,6 +171,34 @@ export default function MoneyManagementPropChallengeWorkspace({
                 </div>
             </section>
 
+            <section className="mm-prop-section" aria-label="PROP Account Survival preview">
+                <h3>INTERNAL ACCOUNT SURVIVAL MM（PREVIEW ONLY）</h3>
+                <p className="mm-current-field__note">
+                    PROP契約必須ルールとは別の内部保護プレビューです。NORMAL設定値を
+                    流用せず、保存・Runtime・Execution Authorityへ接続しません。
+                </p>
+                <div className="mm-survival-grid">
+                    {survival.groups.map((group) => (
+                        <details className="mm-survival-group" key={group.id}>
+                            <summary><span>{group.label}</span><small>NOT CONNECTED</small></summary>
+                            <div className="mm-survival-group__body">
+                                <dl>
+                                    {group.rows.map((row) => (
+                                        <div key={`${group.id}-${row.label}`}>
+                                            <dt>{row.label}</dt>
+                                            <dd className="mm-value--unavailable">UNKNOWN</dd>
+                                        </div>
+                                    ))}
+                                </dl>
+                                <p className="mm-current-field__meta">
+                                    PREVIEW ONLY · PROP INTERNAL PROTECTION · RUNTIME UNKNOWN
+                                </p>
+                            </div>
+                        </details>
+                    ))}
+                </div>
+            </section>
+
             <section className="mm-prop-section">
                 <h3>CONTRACT COMPLIANCE（READ-ONLY）</h3>
                 <dl className="mm-metric-list">

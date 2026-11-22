@@ -41,6 +41,8 @@ test("PROP workspace is read-only, not connected, and never renders MM save cont
         "CONTRACT RULES",
         "CONTRACT COMPLIANCE",
         "PROVIDER / CHALLENGE SUPPORT",
+        "INTERNAL ACCOUNT SURVIVAL MM",
+        "PREVIEW ONLY",
     ]) {
         assert.match(source, new RegExp(expected.replace(/[/]/g, "\\/")));
     }
@@ -95,4 +97,21 @@ test("analysis workspace keeps statistics, projection, history, and P/L analysis
     assert.match(source, /MoneyManagementRuntimeHistoryCard/);
     assert.match(source, /MoneyManagementAnalyticsSection/);
     assert.match(source, /Profit \/ Loss Analysis/);
+});
+
+
+test("design reconciliation exposes compact explanations, interactions, preview controls, and sliders", async () => {
+    const [current, card, workspace, risk] = await Promise.all([
+        readSource("MoneyManagementCurrentConfiguration.jsx"),
+        readSource("MoneyManagementConfigurationCard.jsx"),
+        readSource("MoneyManagementConfigurationWorkspace.jsx"),
+        readSource("MoneyManagementRiskVisualization.jsx"),
+    ]);
+    for (const label of ["EFFECTIVE MM VALUES", "MM EFFECT EXPLANATION", "RULE INTERACTION", "PREVIEW CHANGES", "CONFIGURATION PROVENANCE", "RUNTIME DETAILS"]) assert.match(current, new RegExp(label));
+    for (const action of ["Preview Changes", "Reset", "Discard", "Save Settings"]) assert.match(current, new RegExp(action));
+    assert.match(card, /type="range"/);
+    assert.match(card, /sliderValue/);
+    assert.match(workspace, /UNSAVED/);
+    assert.match(workspace, /details className="mm-survival-group"/);
+    assert.match(risk, /ALL RISK GAUGES/);
 });

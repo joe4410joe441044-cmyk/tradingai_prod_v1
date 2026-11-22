@@ -7,12 +7,19 @@ function readValue(source, key) {
     return value === null || value === undefined || value === "" ? null : value;
 }
 
-function AccordionCard({ children, meta = null, open = false, title }) {
+function AccordionCard({ children, meta = null, open = false, state = {}, title }) {
     return (
         <details className="mm-config-accordion" open={open}>
             <summary>
                 <span>{title}</span>
-                {meta && <span className="mm-disclosure__meta">{meta}</span>}
+                <span className="mm-accordion-meta">
+                    <span>{state.mode ?? "READ ONLY"}</span>
+                    <span>ZONE {state.zone ?? "UNKNOWN"}</span>
+                    <span>WARN {state.warningCount ?? 0}</span>
+                    <span>BLOCK {state.blocked ? "YES" : "NO"}</span>
+                    {state.dirty && <span>UNSAVED</span>}
+                    {meta && <span>{meta}</span>}
+                </span>
             </summary>
             <div className="mm-config-accordion__body">{children}</div>
         </details>
@@ -63,6 +70,13 @@ export default function MoneyManagementConfigurationWorkspace({
         ["Recommended Notional (Runtime)", readValue(status?.metrics, "recommendedPositionNotional"), "USDT"],
         ["Recommended Quantity (Runtime)", readValue(status?.metrics, "recommendedPositionQuantity"), null],
     ];
+    const headerState = {
+        mode: configuration?.enabled === true ? "ON" : configuration?.enabled === false ? "OFF" : "UNKNOWN",
+        zone: status?.riskState ?? "UNKNOWN",
+        warningCount: Array.isArray(status?.warningReasons) ? status.warningReasons.length : 0,
+        blocked: Array.isArray(status?.blockReasons) && status.blockReasons.length > 0,
+        dirty: interaction.configuration.dirty,
+    };
     const advancedRows = [
         ["Maximum Leverage", readValue(configuration, "maximumLeverage"), "x"],
         ["Maximum Position Notional", readValue(configuration, "maximumPositionNotional"), "USDT"],
@@ -82,9 +96,11 @@ export default function MoneyManagementConfigurationWorkspace({
             <AccordionCard
                 meta={`REV ${interaction.configuration.revision}`}
                 open
+                state={headerState}
                 title="BASIC MM"
             >
                 <MoneyManagementConfigurationCard
+                    authoritativeConfiguration={configuration}
                     draft={draft}
                     interaction={interaction}
                     onDraftChange={moneyManagement.updateConfigurationDraft}
@@ -99,9 +115,11 @@ export default function MoneyManagementConfigurationWorkspace({
                 meta={configuration?.smallAccountMinimumContractMode === true
                     ? "CONFIGURED ON / EFFECTIVE UNKNOWN"
                     : "CONFIGURED OFF"}
+                state={{ ...headerState, mode: configuration?.smallAccountMinimumContractMode === true ? "ON" : "OFF" }}
                 title="SMALL ACCOUNT MM"
             >
                 <MoneyManagementConfigurationCard
+                    authoritativeConfiguration={configuration}
                     draft={draft}
                     interaction={interaction}
                     onDraftChange={moneyManagement.updateConfigurationDraft}
@@ -157,9 +175,10 @@ export default function MoneyManagementConfigurationWorkspace({
                     表示しません。
                 </p>
                 <div className="mm-survival-grid">
-                    {survival.groups.map((group) => (
-                        <article className="mm-survival-group" key={group.id}>
-                            <h3>{group.label}</h3>
+                    {survival.groups.map((group, index) => (
+                        <details className="mm-survival-group" key={group.id} open={index === 0}>
+                            <summary><span>{group.label}</span><small>{group.runtimeApplied}</small></summary>
+                            <div className="mm-survival-group__body">
                             <dl>
                                 {group.rows.map((row) => (
                                     <div key={`${group.id}-${row.label}`}>
@@ -182,7 +201,8 @@ export default function MoneyManagementConfigurationWorkspace({
                                 RUNTIME {group.runtimeApplied} · SOURCE {group.rows[0]?.source}
                                 {" / "}{group.rows[0]?.freshness}
                             </p>
-                        </article>
+                            </div>
+                        </details>
                     ))}
                 </div>
             </AccordionCard>

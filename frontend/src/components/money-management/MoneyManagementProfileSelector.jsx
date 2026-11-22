@@ -8,7 +8,7 @@ const PROFILES = Object.freeze([
     MM_PROFILE.PROP_CHALLENGE,
 ]);
 
-export default function MoneyManagementProfileSelector({ profile, onChange }) {
+export default function MoneyManagementProfileSelector({ profile, onChange, effectiveProfile = "UNKNOWN", mode = "UNKNOWN", freshness = "UNKNOWN" }) {
     return (
         <section
             aria-label="Money Management profile"
@@ -46,6 +46,12 @@ export default function MoneyManagementProfileSelector({ profile, onChange }) {
                         </span>
                     </button>
                 ))}
+            </div>
+            <div className="mm-profile-context" aria-label="Profile authority context">
+                <div><span>VIEWING PROFILE</span><strong>{MM_PROFILE_LABEL[profile]}</strong></div>
+                <div><span>EFFECTIVE RUNTIME PROFILE</span><strong>{effectiveProfile}</strong></div>
+                <div><span>MODE</span><strong>{mode}</strong></div>
+                <div><span>DATA FRESHNESS</span><strong>{freshness}</strong></div>
             </div>
             <p className="mm-profile-selector__note">
                 VIEWING_PROFILE / EDITING_PROFILE / SAVED_PROFILE /

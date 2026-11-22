@@ -6,11 +6,44 @@ import {
     SMALL_ACCOUNT_CONFIGURATION_SECTION_LABEL,
 } from "../../features/money-management/view/moneyManagementInteractionViewModel";
 
+const SLIDER_CONFIG = Object.freeze({
+    dailyWarningPercent: { min: "0.1", max: "10", step: "0.1", unit: "%" },
+    dailyBlockPercent: { min: "0.2", max: "15", step: "0.1", unit: "%" },
+    weeklyWarningPercent: { min: "0.2", max: "20", step: "0.1", unit: "%" },
+    weeklyBlockPercent: { min: "0.3", max: "30", step: "0.1", unit: "%" },
+    monthlyWarningPercent: { min: "0.3", max: "30", step: "0.1", unit: "%" },
+    monthlyBlockPercent: { min: "0.4", max: "50", step: "0.1", unit: "%" },
+    maximumDrawdownPercent: { min: "0.5", max: "50", step: "0.1", unit: "%" },
+    totalExposurePercent: { min: "1", max: "500", step: "1", unit: "%" },
+    riskPerTradePercent: { min: "0.1", max: "5", step: "0.1", unit: "%" },
+    maximumPositionNotional: { min: "1", max: "10000", step: "1", unit: "USDT" },
+    singleSymbolExposurePercent: { min: "1", max: "500", step: "1", unit: "%" },
+    smallAccountMaxRiskPercent: { min: "0.1", max: "2", step: "0.1", unit: "%" },
+    smallAccountMaxAbsoluteRiskUsdt: { min: "0.001", max: "0.158", step: "0.001", unit: "USDT" },
+    smallAccountMaxLeverage: { min: "1", max: "3", step: "1", unit: "x" },
+});
+
+const FIELD_EXPLANATION = Object.freeze({
+    riskPerTradePercent: "Next-entry risk budget; above 1% is elevated futures configuration.",
+    maximumDrawdownPercent: "Configured drawdown budget used by MM governance.",
+    totalExposurePercent: "Aggregate gross notional exposure cap.",
+    maximumPositionNotional: "Absolute position notional ceiling.",
+    monthlyBlockPercent: "Monthly entry-block threshold; saving does not clear an active block.",
+});
+
+function sliderValue(value, slider) {
+    return typeof value === "string" && value.length > 0
+        ? value
+        : slider.min;
+}
+
 function ConfigurationField({
     disabled,
     error,
     field,
     onChange,
+    onResetField,
+    authoritativeValue,
     safetyFixed = false,
     value,
 }) {
@@ -50,27 +83,45 @@ function ConfigurationField({
                     )}
                 </div>
             ) : (
-                <div>
-                    <input
-                        aria-describedby={error ? errorId : undefined}
-                        aria-invalid={Boolean(error)}
-                        autoCapitalize={field.type === "symbol" ? "characters" : undefined}
-                        autoComplete="off"
-                        disabled={disabled}
-                        id={inputId}
-                        inputMode={inputMode}
-                        onChange={(event) => onChange({
-                            [field.key]: event.target.value,
-                        })}
-                        spellCheck="false"
-                        type="text"
-                        value={value ?? ""}
-                    />
-                    {error && (
-                        <p className="mm-field-error" id={errorId}>
-                            {error}
-                        </p>
+                <div className="mm-configuration-control">
+                    <div className="mm-number-input-row">
+                        <input
+                            aria-describedby={error ? errorId : undefined}
+                            aria-invalid={Boolean(error)}
+                            autoCapitalize={field.type === "symbol" ? "characters" : undefined}
+                            autoComplete="off"
+                            disabled={disabled}
+                            id={inputId}
+                            inputMode={inputMode}
+                            onChange={(event) => onChange({ [field.key]: event.target.value })}
+                            spellCheck="false"
+                            type="text"
+                            value={value ?? ""}
+                        />
+                        {SLIDER_CONFIG[field.key]?.unit && <span>{SLIDER_CONFIG[field.key].unit}</span>}
+                        <button
+                            disabled={disabled || authoritativeValue === value}
+                            onClick={() => onResetField(field.key, authoritativeValue)}
+                            type="button"
+                        >Reset</button>
+                    </div>
+                    {SLIDER_CONFIG[field.key] && (
+                        <div className="mm-slider-row">
+                            <input
+                                aria-label={`${field.label} slider`}
+                                disabled={disabled}
+                                max={SLIDER_CONFIG[field.key].max}
+                                min={SLIDER_CONFIG[field.key].min}
+                                onChange={(event) => onChange({ [field.key]: event.target.value })}
+                                step={SLIDER_CONFIG[field.key].step}
+                                type="range"
+                                value={sliderValue(value, SLIDER_CONFIG[field.key])}
+                            />
+                            <small>{SLIDER_CONFIG[field.key].min} – {SLIDER_CONFIG[field.key].max} {SLIDER_CONFIG[field.key].unit}</small>
+                        </div>
                     )}
+                    {FIELD_EXPLANATION[field.key] && <p className="mm-field-explanation">{FIELD_EXPLANATION[field.key]}</p>}
+                    {error && <p className="mm-field-error" id={errorId}>{error}</p>}
                 </div>
             )}
         </div>
@@ -104,6 +155,7 @@ function ConfigurationConflictNotice({ conflict }) {
 }
 
 export default function MoneyManagementConfigurationCard({
+    authoritativeConfiguration,
     draft,
     interaction,
     onDraftChange,
@@ -150,7 +202,9 @@ export default function MoneyManagementConfigurationCard({
             error={configuration.fieldErrors[field.key]}
             field={field}
             key={field.key}
+            authoritativeValue={authoritativeConfiguration?.[field.key]}
             onChange={change}
+            onResetField={(key, value) => change({ [key]: value })}
             safetyFixed={field.key.startsWith("smallAccountRequire")}
             value={draft?.[field.key]}
         />

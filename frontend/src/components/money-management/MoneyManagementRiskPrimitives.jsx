@@ -103,7 +103,7 @@ export function MoneyManagementRiskGauge({ gauge }) {
                     );
                 })}
             </dl>
-            <p className="mm-gauge__reason">{gauge.zoneReason}</p>
+            <p className="mm-gauge__reason"><strong>WHY THIS ZONE?</strong> {gauge.zoneReason}</p>
             <p className="mm-gauge__meta">
                 <span>SOURCE {gauge.source}</span>
                 <span>FRESHNESS {gauge.freshness}</span>

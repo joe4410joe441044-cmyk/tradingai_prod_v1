@@ -9,6 +9,7 @@ import MoneyManagementPropChallengeWorkspace from "../components/money-managemen
 import MoneyManagementRiskVisualization from "../components/money-management/MoneyManagementRiskVisualization";
 import MoneyManagementSimulationWorkspace from "../components/money-management/MoneyManagementSimulationWorkspace";
 import { initialViewAuthority, requireViewAuthority } from "../features/money-management/contracts/moneyManagementMonitoringContracts.js";
+import { createMoneyManagementDesignReconciliationViewModel } from "../features/money-management/view/moneyManagementDesignReconciliationViewModel.js";
 import { useMoneyManagementMonitoring } from "../features/money-management/hooks/useMoneyManagementMonitoring.js";
 import {
     createAccountSurvivalViewModel,
@@ -86,6 +87,13 @@ export default function MoneyManagementPage() {
         displayState: viewModel.state,
         profile,
     });
+    const reconciliation = createMoneyManagementDesignReconciliationViewModel({
+        current,
+        status: moneyManagement.status,
+        configuration: moneyManagement.configuration,
+        draft: moneyManagement.configurationDraft,
+        interaction,
+    });
     const isProp = profile === MM_PROFILE.PROP_CHALLENGE;
 
     return (
@@ -109,10 +117,19 @@ export default function MoneyManagementPage() {
             )}
 
             <MoneyManagementProfileSelector
+                effectiveProfile={isProp ? "NOT_CONNECTED" : current.decisionAuthority === "CURRENT_EVALUATION" ? "NORMAL TRADING" : "UNKNOWN"}
+                freshness={current.freshness}
+                mode={moneyManagement.status?.mode ?? "UNKNOWN"}
                 onChange={setProfile}
                 profile={profile}
             />
-            <MoneyManagementCurrentConfiguration model={current} />
+            <MoneyManagementCurrentConfiguration
+                model={current}
+                onOpenConfiguration={() => setTab("CONFIGURATION")}
+                onReset={moneyManagement.resetConfigurationDraft}
+                onSave={moneyManagement.saveConfiguration}
+                reconciliation={reconciliation}
+            />
             {!isProp && <MoneyManagementRiskVisualization model={gauges} />}
             {isProp && (
                 <div className="mm-prop-visualization-unavailable">
