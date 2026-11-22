@@ -15101,6 +15101,7 @@ class BotManager:
             capital_eligibility=observation.get("capitalEligibility"),
             production_integration=observation.get("productionIntegration"),
             executability_settings=observation.get("executabilitySettings"),
+            execution_selection=observation.get("executionSelection"),
             live_auto_runtime=self.live_auto_selection_runtime.get_status(),
         )
 

@@ -23,6 +23,35 @@ from .selection_audit import build_selection_audit_event
 from .selection_proposal import build_selection_proposal
 
 
+def _positive(value):
+    return isinstance(value, Decimal) and value.is_finite() and value > 0
+
+
+def compute_top_book_notional(metadata, ticker):
+    """Authoritative top-book notional for one contract, or None.
+
+    KuCoin Futures bid/ask sizes are contract counts. Notional is therefore
+    ``size * contract_multiplier * price``. Omitting the multiplier would
+    overstate liquidity by 1/multiplier and wrongly admit thin markets.
+    """
+    if metadata is None or ticker is None:
+        return None
+    price = (
+        ticker.last_price if _positive(ticker.last_price)
+        else metadata.last_price
+    )
+    if not (
+        _positive(ticker.bid_size) and _positive(ticker.ask_size)
+        and _positive(price) and _positive(metadata.contract_multiplier)
+    ):
+        return None
+    return (
+        min(ticker.bid_size, ticker.ask_size)
+        * metadata.contract_multiplier
+        * price
+    )
+
+
 @dataclass(frozen=True)
 class LiveReadOnlyObservation:
     timestamp: str
@@ -156,15 +185,7 @@ class LiveReadOnlyValidation:
         eligibility = {}
         for item in contracts:
             ticker = ticker_by_symbol.get(item.canonical_symbol)
-            top_book_notional = None
-            if (
-                ticker is not None
-                and ticker.bid_size is not None and ticker.ask_size is not None
-                and item.last_price is not None
-            ):
-                top_book_notional = (
-                    min(ticker.bid_size, ticker.ask_size) * item.last_price
-                )
+            top_book_notional = compute_top_book_notional(item, ticker)
             eligibility[item.canonical_symbol] = evaluate_market_capital_eligibility(
                 item, capital, stop_loss_percent=self.stop_loss_percent,
                 effective_cost_percent=self.effective_cost_percent,

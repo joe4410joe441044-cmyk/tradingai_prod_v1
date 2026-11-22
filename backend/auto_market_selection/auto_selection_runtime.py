@@ -232,21 +232,25 @@ class AutoMarketSelectionRuntime:
                 },
             }
             self._fresh_snapshot = None
+            clear_keys = []
             if scanner_result.status is ScannerStatus.CANDIDATES_AVAILABLE:
                 ranking = self._rank(
                     scanner_result, evaluated_at=evaluated,
                     excluded_symbols=self.active_temporary_skips(now=evaluated),
                 )
                 update["rankingResult"] = ranking.to_dict()
+                # Publish fresh audit evidence even when no symbol is
+                # executable, so the UI never mixes a new cycle with stale
+                # candidates from a previous observation.
+                audit = build_selection_audit_event(
+                    universe, capital, scanner_result, ranking,
+                )
+                update["auditEvent"] = audit.to_dict()
                 execution_selection = select_execution_candidate(
                     ranking, scanner_result, evaluated_at=evaluated,
                 )
                 update["executionSelection"] = execution_selection.to_dict()
                 if execution_selection.selected_symbol is not None:
-                    audit = build_selection_audit_event(
-                        universe, capital, scanner_result, ranking,
-                    )
-                    update["auditEvent"] = audit.to_dict()
                     update["selectionObservation"]["topCandidateSymbol"] = (
                         execution_selection.selected_symbol
                     )
@@ -256,7 +260,14 @@ class AutoMarketSelectionRuntime:
                         audit=audit,
                         top_candidate_symbol=execution_selection.selected_symbol,
                     )
-            self._publish_observation(update)
+                else:
+                    clear_keys.extend(("selectionProposal", "switchResult"))
+            else:
+                clear_keys.extend((
+                    "auditEvent", "rankingResult", "executionSelection",
+                    "selectionProposal", "switchResult",
+                ))
+            self._publish_observation(update, clear=clear_keys)
             top = update["selectionObservation"]["topCandidateSymbol"]
             return {"accepted": True, "reasonCodes": [],
                     "topCandidateSymbol": top, "evaluatedAt": _time(evaluated)}
@@ -304,10 +315,12 @@ class AutoMarketSelectionRuntime:
                 "reasonCodes": list(observation.get("reasonCodes") or []),
                 "skippedSymbol": skipped, "runtime": self.get_status(), "result": None}
 
-    def _publish_observation(self, update):
+    def _publish_observation(self, update, *, clear=()):
         observation = deepcopy(
             getattr(self.manager, "auto_market_selection_observation", None)
         ) or {}
+        for key in clear:
+            observation.pop(key, None)
         observation.update(update)
         publisher = getattr(self.manager, "set_auto_market_selection_observation", None)
         if callable(publisher):
@@ -365,12 +378,16 @@ class AutoMarketSelectionRuntime:
             per_market_eligibility=eligibility, evaluated_at=evaluated,
             started_at=started,
         ))
+        stale_cycle_keys = (
+            "auditEvent", "rankingResult", "executionSelection",
+            "selectionProposal", "switchResult",
+        )
         if scanner_result.status is ScannerStatus.AUTO_SELECTION_UNAVAILABLE:
             return self._finish(self._result(
                 cycle_id, started, AutoSelectionCycleStatus.FAILED,
                 tuple(reason.value for reason in scanner_result.global_rejection_reasons),
                 active=active, scanner=scanner_result,
-            ), scanner=scanner_result)
+            ), scanner=scanner_result, clear=stale_cycle_keys)
         if scanner_result.eligible_count == 0:
             reasons = tuple(reason.value for reason in scanner_result.global_rejection_reasons)
             if not reasons:
@@ -381,18 +398,20 @@ class AutoMarketSelectionRuntime:
             return self._finish(self._result(
                 cycle_id, started, AutoSelectionCycleStatus.NO_ELIGIBLE_MARKET,
                 reasons, active=active, scanner=scanner_result,
-            ), scanner=scanner_result)
+            ), scanner=scanner_result, clear=stale_cycle_keys)
 
         ranking = self._rank(
             scanner_result, evaluated_at=evaluated,
             excluded_symbols=self._merged_exclusions(excluded_symbols, evaluated),
         )
+        audit = build_selection_audit_event(universe, capital, scanner_result, ranking)
         if ranking.top_candidate is None:
             return self._finish(self._result(
                 cycle_id, started, AutoSelectionCycleStatus.NO_RANKABLE_MARKET,
                 tuple(reason.value for reason in ranking.reason_codes),
                 active=active, scanner=scanner_result, ranking=ranking,
-            ), scanner=scanner_result, ranking=ranking)
+            ), scanner=scanner_result, ranking=ranking, audit=audit,
+                clear=("selectionProposal", "switchResult"))
 
         execution_selection = select_execution_candidate(
             ranking, scanner_result, evaluated_at=evaluated,
@@ -402,10 +421,10 @@ class AutoMarketSelectionRuntime:
                 cycle_id, started, AutoSelectionCycleStatus.NO_EXECUTABLE_SYMBOL,
                 execution_selection.reason_codes,
                 active=active, scanner=scanner_result, ranking=ranking,
-            ), scanner=scanner_result, ranking=ranking,
-                execution=execution_selection)
+            ), scanner=scanner_result, ranking=ranking, audit=audit,
+                execution=execution_selection,
+                clear=("selectionProposal", "switchResult"))
 
-        audit = build_selection_audit_event(universe, capital, scanner_result, ranking)
         return self._propose_and_commit(
             cycle_id, started, active,
             capital=capital, scanner_result=scanner_result,
@@ -446,8 +465,9 @@ class AutoMarketSelectionRuntime:
                 cycle_id, started, AutoSelectionCycleStatus.NO_EXECUTABLE_SYMBOL,
                 execution_selection.reason_codes,
                 active=active, scanner=scanner_result, ranking=ranking,
-            ), scanner=scanner_result, ranking=ranking,
-                execution=execution_selection)
+            ), scanner=scanner_result, ranking=ranking, audit=audit,
+                execution=execution_selection,
+                clear=("selectionProposal", "switchResult"))
 
         def cycle_reasons(values):
             values = tuple(values)
@@ -597,13 +617,15 @@ class AutoMarketSelectionRuntime:
         value = getattr(self.manager, "activeSymbol", None)
         return str(value).strip().upper() if value else None
 
-    def _finish(self, result, **contracts):
+    def _finish(self, result, *, clear=(), **contracts):
         # Lock serialization makes this the newest completed cycle; rejected
         # concurrent callers never enter this publication path.
         self._last_result = result
         observation = deepcopy(
             getattr(self.manager, "auto_market_selection_observation", None)
         ) or {}
+        for key in clear:
+            observation.pop(key, None)
         observation["autoSelectionCycle"] = result.to_dict()
         names = {
             "scanner": "scannerResult", "ranking": "rankingResult",

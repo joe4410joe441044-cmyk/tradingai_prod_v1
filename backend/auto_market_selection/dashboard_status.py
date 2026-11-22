@@ -19,7 +19,7 @@ def build_auto_market_selection_status(
     audit_event=None, proposal=None, switch_result=None, cycle=None, lifecycle=None,
     live_observation=None, live_auto_runtime=None, live_account_authority=None,
     capital_eligibility=None, production_integration=None,
-    executability_settings=None,
+    executability_settings=None, execution_selection=None,
 ):
     audit = _mapping(audit_event.to_dict() if hasattr(audit_event, "to_dict") else audit_event)
     proposal_data = _mapping(proposal.to_dict() if hasattr(proposal, "to_dict") else proposal)
@@ -34,6 +34,7 @@ def build_auto_market_selection_status(
     account_data = _mapping(live_account_authority)
     integration_data = _mapping(production_integration)
     executability_data = _mapping(executability_settings)
+    execution_data = _mapping(execution_selection)
     scanner = _mapping(audit.get("scannerSummary"))
     ranking = _mapping(audit.get("rankingSummary"))
     capital = _mapping(audit.get("capitalSnapshot")) or _mapping(capital_eligibility)
@@ -99,22 +100,39 @@ def build_auto_market_selection_status(
     execution_rejected_count = count(
         lambda item: item.get("executionEligible") is False
     )
-    capital_eligible_count = count(
-        lambda item: item.get("executionEligible") is True
-        or item.get("capitalEligible") is True
-    )
-    capital_rejected_count = count(
-        lambda item: item.get("executionEligible") is False
-        and item.get("marketEligible") is not False
-    )
-    selected_symbol = proposal_data.get("proposedSymbol") or top.get("symbol")
+    def _capital_is_eligible(item):
+        value = item.get("capitalEligible")
+        if value is None:
+            return item.get("executionEligible") is True
+        return value is True
+
+    def _capital_is_rejected(item):
+        value = item.get("capitalEligible")
+        if value is None:
+            return (
+                item.get("executionEligible") is False
+                and item.get("marketEligible") is not False
+            )
+        return value is False
+
+    capital_eligible_count = count(_capital_is_eligible)
+    capital_rejected_count = count(_capital_is_rejected)
+    if execution_data:
+        # Authoritative execution selection (may be NO_EXECUTABLE_SYMBOL with
+        # no selected symbol). Never fall back to the ineligible market top.
+        selected_symbol = execution_data.get("selectedSymbol")
+    else:
+        selected_symbol = proposal_data.get("proposedSymbol") or top.get("symbol")
     selected_entry = next(
         (item for item in candidate_entries
          if item.get("symbol") == selected_symbol),
         {},
     )
     selected_evidence = _mapping(selected_entry.get("executionEligibility"))
-    market_top_symbol = top.get("symbol") or live_data.get("topCandidate")
+    market_top_symbol = (
+        execution_data.get("marketTopSymbol")
+        or top.get("symbol") or live_data.get("topCandidate")
+    )
     execution_candidates = []
     for item in candidate_entries:
         evidence = _mapping(item.get("executionEligibility"))
@@ -137,30 +155,39 @@ def build_auto_market_selection_status(
             ),
         })
     execution_evidence_reasons = tuple(dict.fromkeys(
-        str(item["rejectionReason"]) for item in execution_candidates
-        if item.get("rejectionReason")
+        [str(item["rejectionReason"]) for item in execution_candidates
+         if item.get("rejectionReason")]
+        + [str(item) for item in (execution_data.get("reasonCodes") or []) if item]
     ))
     if candidate_entries:
-        execution_status = (
+        derived_status = (
             "ELIGIBLE" if execution_eligible_count > 0
             else "INELIGIBLE"
         )
         market_status = "ELIGIBLE" if market_eligible_count > 0 else "INELIGIBLE"
         execution_availability = "AVAILABLE"
     else:
-        execution_status = "UNAVAILABLE"
+        derived_status = "UNAVAILABLE"
         market_status = "UNAVAILABLE"
         execution_availability = "UNAVAILABLE"
+    execution_status = execution_data.get("status") or derived_status
+    if execution_data:
+        execution_availability = "AVAILABLE"
+    if execution_data.get("fallbackApplied") is not None:
+        fallback_applied = bool(execution_data.get("fallbackApplied"))
+    else:
+        fallback_applied = bool(
+            market_top_symbol and selected_symbol
+            and market_top_symbol != selected_symbol
+        )
     execution_eligibility = {
         "availability": execution_availability,
         "status": execution_status,
+        "derivedStatus": derived_status,
         "marketStatus": market_status,
         "marketTopSymbol": market_top_symbol,
         "selectedSymbol": selected_symbol,
-        "fallbackApplied": bool(
-            market_top_symbol and selected_symbol
-            and market_top_symbol != selected_symbol
-        ),
+        "fallbackApplied": fallback_applied,
         "marketEligibleCount": market_eligible_count,
         "marketRejectedCount": market_rejected_count,
         "executionEligibleCount": execution_eligible_count,

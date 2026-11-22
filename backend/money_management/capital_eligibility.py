@@ -430,10 +430,19 @@ def evaluate_market_capital_eligibility(
         final_notional * resolved_slippage_percent / Decimal("100")
         if final_notional is not None and resolved_slippage_percent is not None else None
     )
-    estimated_loss = (
-        final_notional * loss_percent / Decimal("100")
-        if final_notional is not None and loss_percent is not None else None
-    )
+    if (
+        estimated_stop_loss is not None and estimated_fees is not None
+        and estimated_slippage is not None
+    ):
+        # Keep the displayed loss components exactly additive. If the
+        # authoritative fee exceeds the configured effective cost the sum is
+        # more conservative than the blended cost, never less.
+        estimated_loss = estimated_stop_loss + estimated_fees + estimated_slippage
+    else:
+        estimated_loss = (
+            final_notional * loss_percent / Decimal("100")
+            if final_notional is not None and loss_percent is not None else None
+        )
     required_margin = (
         final_notional / effective_leverage
         if final_notional is not None and _positive(effective_leverage) else None
@@ -476,9 +485,20 @@ def evaluate_market_capital_eligibility(
             liquidity_status = "UNKNOWN"
 
     estimated_minimum_equity = None
-    if _positive(minimum_order_notional) and loss_percent is not None and _positive(risk_percent):
+    component_loss_percent = loss_percent
+    if (
+        _positive(stop_loss_percent) and resolved_fee_percent is not None
+        and resolved_slippage_percent is not None
+    ):
+        component_loss_percent = (
+            stop_loss_percent + resolved_fee_percent + resolved_slippage_percent
+        )
+    if (
+        _positive(minimum_order_notional) and component_loss_percent is not None
+        and _positive(risk_percent)
+    ):
         min_equity_by_risk = (
-            minimum_order_notional * loss_percent / risk_percent
+            minimum_order_notional * component_loss_percent / risk_percent
         )
         min_available_by_margin = (
             minimum_order_notional

@@ -500,3 +500,175 @@ def test_dashboard_separates_market_eligibility_from_execution_eligibility():
     assert execution["selectedCandidate"]["requiredMargin"] is not None
     assert execution["orderAuthority"] is False
     assert status["capitalEligibility"]["status"] == "ELIGIBLE"
+
+
+# --- Pre-integration audit repairs: liquidity multiplier + stale UI hygiene ---
+
+from backend.auto_market_selection.live_read_only import (  # noqa: E402
+    compute_top_book_notional,
+)
+
+
+def test_top_book_notional_uses_contract_multiplier_not_raw_size():
+    market = metadata(last_price=D("60000"), contract_multiplier=D("0.001"))
+    top = ticker(bid_size=D("5"), ask_size=D("5"))
+    # 5 contracts * 0.001 base/contract * 60000 USDT = 300 USDT
+    assert compute_top_book_notional(market, top) == D("300")
+    # The unmultiplied value (300000) would overstate liquidity by 1000x and
+    # wrongly admit a market that cannot absorb the required order.
+    assert compute_top_book_notional(market, top) != D("300000")
+    assert compute_top_book_notional(market, ticker(bid_size=None)) is None
+    assert compute_top_book_notional(market, ticker(ask_size=D("0"))) is None
+    assert compute_top_book_notional(
+        replace(market, contract_multiplier=None), top,
+    ) is None
+
+
+def test_liquidity_uses_multiplier_aware_notional_and_fails_closed():
+    market = metadata(last_price=D("60000"), contract_multiplier=D("0.001"))
+    authority = capital(equity=D("2000"), risk_percent=D("0.5"))
+    authoritative = compute_top_book_notional(
+        market, ticker(bid_size=D("5"), ask_size=D("5")),
+    )
+    corrected = evaluate(market, authority, top_book_notional=authoritative)
+    naive = evaluate(
+        market, authority,
+        top_book_notional=D("5") * market.last_price,
+    )
+    assert authoritative == D("300")
+    assert corrected.liquidity_status == "INSUFFICIENT"
+    assert corrected.execution_eligible is False
+    assert "LIQUIDITY_INSUFFICIENT" in corrected.reason_codes
+    # Demonstrate the defect this repair closes: raw size*price would have
+    # been treated as sufficient.
+    assert naive.liquidity_status == "SUFFICIENT"
+    assert naive.execution_eligible is True
+
+
+def test_no_executable_cycle_replaces_stale_audit_and_clears_action_evidence():
+    scan = _scan_from_bundle()
+    degraded = replace(
+        scan,
+        candidates=tuple(
+            replace(item, execution_eligible=False) for item in scan.candidates
+        ),
+        rejections=(), eligible_count=2, rejected_count=0,
+    )
+    runtime, manager = _runtime_for(degraded, active_symbol="BTCUSDT")
+    manager.auto_market_selection_observation = {
+        "auditEvent": {"eventId": "stale-audit", "topCandidate": {"symbol": "STALE"}},
+        "rankingResult": {"rankingCycleId": "stale-ranking"},
+        "selectionProposal": {"proposedSymbol": "STALE"},
+        "switchResult": {"state": "FAILED", "committedSymbol": "STALE"},
+        "liveObservation": {"topCandidate": "STALE"},
+    }
+    result = runtime.run_cycle(started_at=NOW, reuse_snapshot=False)
+    assert result.status is AutoSelectionCycleStatus.NO_EXECUTABLE_SYMBOL
+    observation = manager.auto_market_selection_observation
+    assert observation["executionSelection"]["status"] == "NO_EXECUTABLE_SYMBOL"
+    # Fresh evidence is published; stale action evidence is removed.
+    assert observation["auditEvent"]["eventId"] != "stale-audit"
+    assert observation["rankingResult"]["rankingCycleId"] != "stale-ranking"
+    assert "selectionProposal" not in observation
+    assert "switchResult" not in observation
+    assert manager.activeSymbol == "BTCUSDT"
+
+
+def test_dashboard_prefers_authoritative_execution_selection_status():
+    universe, _, authority, _, _ = _UNIVERSE
+    scan = _scan_from_bundle()
+    degraded = replace(
+        scan,
+        candidates=tuple(
+            replace(item, execution_eligible=False) for item in scan.candidates
+        ),
+        rejections=(), eligible_count=2, rejected_count=0,
+    )
+    ranking = CandidateRankingEngine().rank(degraded)
+    audit = build_selection_audit_event(universe, authority, degraded, ranking)
+    selection = select_execution_candidate(ranking, degraded, evaluated_at=NOW)
+    assert selection.status is ExecutionSelectionStatus.NO_EXECUTABLE_SYMBOL
+    status = build_auto_market_selection_status(
+        active_symbol="BTCUSDT", selection_mode="AUTO",
+        audit_event=audit, execution_selection=selection.to_dict(),
+        executability_settings={"riskPercent": "0.5"},
+    )
+    execution = status["executionEligibility"]
+    assert execution["status"] == "NO_EXECUTABLE_SYMBOL"
+    assert execution["selectedSymbol"] is None
+    assert execution["marketTopSymbol"] is not None
+    assert execution["executionRejectedCount"] == 2
+    assert execution["executionEligibleCount"] == 0
+    # Capital and execution are distinct domains and must never contradict.
+    assert execution["capitalEligibleCount"] == 2
+    assert execution["capitalRejectedCount"] == 0
+    assert execution["orderAuthority"] is False
+
+
+def test_loss_components_are_additive_and_transparent():
+    result = evaluate(metadata(last_price=D("100")), capital(equity=D("500")))
+    assert result.estimated_stop_loss is not None
+    assert result.estimated_fees is not None
+    assert result.estimated_slippage is not None
+    assert result.estimated_loss == (
+        result.estimated_stop_loss
+        + result.estimated_fees
+        + result.estimated_slippage
+    )
+    payload = result.to_dict()
+    assert D(payload["estimatedLoss"]) == (
+        D(payload["estimatedStopLoss"])
+        + D(payload["estimatedFees"])
+        + D(payload["estimatedSlippage"])
+    )
+
+
+def test_observe_without_executable_symbol_clears_stale_action_evidence():
+    scan = _scan_from_bundle()
+    degraded = replace(
+        scan,
+        candidates=tuple(
+            replace(item, execution_eligible=False) for item in scan.candidates
+        ),
+        rejections=(), eligible_count=2, rejected_count=0,
+    )
+    runtime, manager = _runtime_for(degraded, active_symbol="BTCUSDT")
+    manager.auto_market_selection_observation = {
+        "auditEvent": {"eventId": "stale-audit"},
+        "rankingResult": {"rankingCycleId": "stale-ranking"},
+        "selectionProposal": {"proposedSymbol": "STALE"},
+        "switchResult": {"state": "FAILED"},
+    }
+    observation = runtime.observe_cycle(started_at=NOW)
+    assert observation["accepted"] is True
+    assert observation["topCandidateSymbol"] is None
+    stored = manager.auto_market_selection_observation
+    assert stored["executionSelection"]["status"] == "NO_EXECUTABLE_SYMBOL"
+    assert stored["auditEvent"]["eventId"] != "stale-audit"
+    assert "selectionProposal" not in stored
+    assert "switchResult" not in stored
+
+
+def test_live_observation_liquidity_uses_multiplier_aware_notional():
+    from tests.test_ams_0d_foundation import (
+        Response, Session, contract_payload,
+    )
+    from tests.test_ams_5b_live_read_only import service as live_service
+
+    # 0.5 contract per side * 0.001 * 60000 = 30 USDT top-book notional,
+    # below the 60 USDT exchange-minimum order for this contract.
+    thin = {
+        "symbol": "XBTUSDTM", "price": "60000",
+        "bestBidPrice": "59999", "bestAskPrice": "60001",
+        "bestBidSize": "0.5", "bestAskSize": "0.5", "ts": 1,
+    }
+    validation, _ = live_service(session=Session([
+        Response({"code": "200000", "data": [contract_payload()]}),
+        Response({"code": "200000", "data": [thin]}),
+    ]))
+    payload = validation.observe().to_dict()
+    assert payload["eligibleCount"] == 0
+    assert any(
+        item["reason"] == "LIQUIDITY_INSUFFICIENT"
+        for item in payload["topRejectionReasons"]
+    )

@@ -5,9 +5,9 @@ import { selectionModeDisplayLabel } from "./operation/operationPreparationModel
 
 const statusClass = (value) => {
     const status = String(value || "").toUpperCase();
-    if (["FAILED", "BLOCKED", "STALE"].includes(status)) return "status-danger";
-    if (["UNAVAILABLE", "UNKNOWN", "IN_PROGRESS", "NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET"].includes(status)) return "status-warning";
-    if (["READY", "ELIGIBLE", "COMPLETED", "IDLE", "FRESH", "RANKED_CANDIDATES_AVAILABLE"].includes(status)) return "status-safe";
+    if (["FAILED", "BLOCKED", "STALE", "INELIGIBLE"].includes(status)) return "status-danger";
+    if (["UNAVAILABLE", "UNKNOWN", "IN_PROGRESS", "NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET", "NO_EXECUTABLE_SYMBOL"].includes(status)) return "status-warning";
+    if (["READY", "ELIGIBLE", "COMPLETED", "IDLE", "FRESH", "RANKED_CANDIDATES_AVAILABLE", "EXECUTABLE_CANDIDATE_AVAILABLE"].includes(status)) return "status-safe";
     return "";
 };
 
@@ -173,7 +173,14 @@ export default function AutoMarketSelectionCard({
                     <Field label={bi("CAPITAL ELIGIBLE / REJECTED", "資金適格 / 除外")} value={`${displayAmsValue(execution.capitalEligibleCount)} / ${displayAmsValue(execution.capitalRejectedCount)}`} wrap />
                     <Field label={bi("EXECUTION ELIGIBLE / REJECTED", "実行適格 / 除外")} value={`${displayAmsValue(execution.executionEligibleCount)} / ${displayAmsValue(execution.executionRejectedCount)}`} wrap />
                     <Field label={bi("REJECTION REASON", "除外理由")} value={selectedExecution.rejectionReason} wrap />
-                    <Field label={bi("ORDER AUTHORITY", "注文権限")} value="NO — ELIGIBILITY ONLY" className="status-safe" wrap />
+                    <Field
+                        label={bi("ORDER AUTHORITY", "注文権限")}
+                        value={execution.orderAuthority === true
+                            ? "REVIEW REQUIRED — EXPLICIT AUTHORITY CLAIM"
+                            : "NO — ELIGIBILITY ONLY"}
+                        className={execution.orderAuthority === true ? "status-danger" : "status-safe"}
+                        wrap
+                    />
                 </div>
 
                 <div className="ams-section">

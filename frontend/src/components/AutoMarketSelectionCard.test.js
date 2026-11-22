@@ -193,3 +193,41 @@ test("AUTO card surfaces capital-aware execution eligibility without implying or
     assert.match(html, /FALLBACK APPLIED/);
     assert.match(html, /YES/);
 });
+
+test("NO_EXECUTABLE_SYMBOL is warning-styled and never rendered as safe", async () => {
+    const { default: Card } = await loadCard();
+    const html = renderToStaticMarkup(createElement(Card, {
+        status: {
+            ...status,
+            autoRuntime: { ...status.autoRuntime, status: "NO_EXECUTABLE_SYMBOL" },
+            executionEligibility: {
+                availability: "AVAILABLE", status: "NO_EXECUTABLE_SYMBOL",
+                marketStatus: "ELIGIBLE", marketTopSymbol: "BTCUSDT",
+                selectedSymbol: null, fallbackApplied: false,
+                executionEligibleCount: 0, executionRejectedCount: 2,
+                selectedCandidate: {}, candidates: [], orderAuthority: false,
+            },
+        },
+    }));
+    assert.match(html, /NO_EXECUTABLE_SYMBOL/);
+    assert.match(html, /status-warning/);
+    assert.doesNotMatch(html, /status-safe">NO_EXECUTABLE_SYMBOL/);
+});
+
+test("an unexpected order-authority claim is never rendered as safe", async () => {
+    const { default: Card } = await loadCard();
+    const html = renderToStaticMarkup(createElement(Card, {
+        status: {
+            ...status,
+            executionEligibility: {
+                availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
+                marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT",
+                fallbackApplied: false, selectedCandidate: {}, candidates: [],
+                orderAuthority: true,
+            },
+        },
+    }));
+    assert.match(html, /REVIEW REQUIRED — EXPLICIT AUTHORITY CLAIM/);
+    assert.doesNotMatch(html, /NO — ELIGIBILITY ONLY/);
+    assert.match(html, /status-danger/);
+});
