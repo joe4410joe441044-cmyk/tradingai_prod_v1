@@ -155,3 +155,45 @@ test("reselect blocker surfaces position, pending order, and emergency boundarie
     assert.deepEqual(deriveReselectBlocker({ position_active: false, pendingOrder: false }),
         { disabled: false, reason: null });
 });
+
+test("capital-aware execution eligibility is passed through with explicit defaults", () => {
+    const status = {
+        activeSymbol: "BTCUSDT",
+        capitalEligibility: { status: "ELIGIBLE", availableCapital: "500" },
+        executionEligibility: {
+            availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
+            marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT", fallbackApplied: true,
+            marketEligibleCount: 3, marketRejectedCount: 1,
+            executionEligibleCount: 2, executionRejectedCount: 2,
+            capitalEligibleCount: 2, capitalRejectedCount: 2,
+            equity: "500", riskPercent: "0.5", riskBudget: "2.5",
+            selectedCandidate: { symbol: "ETHUSDT", minimumQuantity: "1", estimatedLoss: "0.6", requiredMargin: "60" },
+            candidates: [{ symbol: "BTCUSDT", executionEligible: false }],
+            reasonCodes: ["CAPITAL_AUTHORITY_STALE"], orderAuthority: false,
+        },
+    };
+    const model = buildAutoMarketSelectionModel(status);
+    assert.equal(model.executionEligibility.status, "ELIGIBLE");
+    assert.equal(model.executionEligibility.marketStatus, "ELIGIBLE");
+    assert.equal(model.executionEligibility.selectedSymbol, "ETHUSDT");
+    assert.equal(model.executionEligibility.fallbackApplied, true);
+    assert.equal(model.executionEligibility.capitalEligibleCount, 2);
+    assert.equal(model.executionEligibility.selectedCandidate.minimumQuantity, "1");
+    assert.equal(model.executionEligibility.orderAuthority, false);
+
+    const unavailable = buildAutoMarketSelectionModel(null);
+    assert.equal(unavailable.executionEligibility.status, "UNAVAILABLE");
+    assert.equal(unavailable.executionEligibility.orderAuthority, false);
+    assert.deepEqual(unavailable.executionEligibility.candidates, []);
+});
+
+test("execution reason codes appear in current reasons, not historical", () => {
+    const model = buildAutoMarketSelectionModel({
+        autoRuntime: { reasonCodes: ["MM_STALE"] },
+        executionEligibility: { reasonCodes: ["CAPITAL_AUTHORITY_STALE"] },
+        switch: { reasonCodes: [] }, reasons: [],
+    });
+    const reasons = buildAutoMarketSelectionReasons(model);
+    assert.deepEqual(reasons.historical, ["MM_STALE"]);
+    assert.deepEqual(reasons.current, ["CAPITAL_AUTHORITY_STALE"]);
+});

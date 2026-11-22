@@ -18,6 +18,11 @@ from .candidate_ranking import (
     RankingReason,
     RankingStatus,
 )
+from .execution_selection import (
+    EXECUTION_SELECTION_CONTRACT_VERSION, ExecutionSelectionResult,
+    ExecutionSelectionStatus, execution_selection_identity,
+    select_execution_candidate,
+)
 from .selection_audit import (
     SELECTION_AUDIT_EVENT_TYPE, CandidateAuditEntry,
     RejectedCandidateAuditEntry, SelectionAuditEvent,
@@ -104,6 +109,11 @@ __all__ = [
     "RankingFeatures",
     "RankingReason",
     "RankingStatus",
+    "ExecutionSelectionResult",
+    "ExecutionSelectionStatus",
+    "EXECUTION_SELECTION_CONTRACT_VERSION",
+    "select_execution_candidate",
+    "execution_selection_identity",
     "SELECTION_AUDIT_EVENT_TYPE",
     "CandidateAuditEntry",
     "RejectedCandidateAuditEntry",

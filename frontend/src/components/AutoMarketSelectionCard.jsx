@@ -39,6 +39,8 @@ export default function AutoMarketSelectionCard({
     const model = buildAutoMarketSelectionModel(status, requestedSymbol);
     const top = model.topCandidate;
     const capital = model.capitalEligibility;
+    const execution = model.executionEligibility;
+    const selectedExecution = execution.selectedCandidate || {};
     const switching = model.switch;
     const autoRuntime = model.autoRuntime;
     const { historical: lastCycleReasons, current: currentReasons } = buildAutoMarketSelectionReasons(model);
@@ -93,9 +95,13 @@ export default function AutoMarketSelectionCard({
                 <div className="ams-capital-summary" data-testid="auto-market-selection-capital-summary">
                     <span className="ams-capital-title">{bi("CAPITAL", "資金")}</span>
                     <div className="ams-capital-grid">
-                        <Field label={bi("STATUS", "状態")} value={capital.status} className={statusClass(capital.status)} wrap />
-                        <Field label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={capital.availableCapital} wrap />
-                        <Field label={bi("RISK BUDGET", "リスク予算")} value={capital.riskBudget} wrap />
+                        <Field label={bi("CAPITAL STATUS", "資金状態")} value={capital.status} className={statusClass(capital.status)} wrap />
+                        <Field label={bi("MARKET ELIGIBLE", "市場適格")} value={execution.marketStatus} className={statusClass(execution.marketStatus)} wrap />
+                        <Field label={bi("EXECUTION ELIGIBLE", "実行適格")} value={execution.status} className={statusClass(execution.status)} wrap />
+                        <Field label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={execution.availableCapital ?? capital.availableCapital} wrap />
+                        <Field label={bi("EQUITY", "純資産")} value={execution.equity ?? capital.equity} wrap />
+                        <Field label={bi("RISK %", "リスク率")} value={execution.riskPercent} wrap />
+                        <Field label={bi("RISK BUDGET", "リスク予算")} value={execution.riskBudget ?? capital.riskBudget} wrap />
                     </div>
                 </div>
 
@@ -153,9 +159,21 @@ export default function AutoMarketSelectionCard({
 
                 <div className="ams-section">
                     <h3>{bi("CAPITAL DETAILS", "資金詳細")}</h3>
+                    <Field label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={execution.availableCapital ?? capital.availableCapital} />
                     <Field label={bi("REMAINING EXPOSURE", "残り許容エクスポージャー")} value={capital.remainingExposure} />
                     <Field label={bi("POSITION CAPACITY", "建玉余力")} value={capital.remainingPositionCapacity} />
                     <Field label={bi("MM REGIME", "MM運用状態")} value={capital.mmRegime} wrap />
+                    <Field label={bi("MARKET TOP", "市場最上位")} value={execution.marketTopSymbol ?? top.symbol} wrap />
+                    <Field label={bi("EXECUTION SELECTED", "実行選定銘柄")} value={execution.selectedSymbol} wrap />
+                    <Field label={bi("FALLBACK APPLIED", "次候補採用")} value={execution.fallbackApplied ? "YES" : "NO"} wrap />
+                    <Field label={bi("MIN VALID QUANTITY", "最小有効数量")} value={selectedExecution.minimumQuantity ?? null} />
+                    <Field label={bi("ESTIMATED LOSS", "想定損失")} value={selectedExecution.estimatedLoss ?? null} />
+                    <Field label={bi("REQUIRED MARGIN", "必要証拠金")} value={selectedExecution.requiredMargin ?? null} />
+                    <Field label={bi("EFFECTIVE LEVERAGE", "実効レバレッジ")} value={execution.effectiveLeverage} />
+                    <Field label={bi("CAPITAL ELIGIBLE / REJECTED", "資金適格 / 除外")} value={`${displayAmsValue(execution.capitalEligibleCount)} / ${displayAmsValue(execution.capitalRejectedCount)}`} wrap />
+                    <Field label={bi("EXECUTION ELIGIBLE / REJECTED", "実行適格 / 除外")} value={`${displayAmsValue(execution.executionEligibleCount)} / ${displayAmsValue(execution.executionRejectedCount)}`} wrap />
+                    <Field label={bi("REJECTION REASON", "除外理由")} value={selectedExecution.rejectionReason} wrap />
+                    <Field label={bi("ORDER AUTHORITY", "注文権限")} value="NO — ELIGIBILITY ONLY" className="status-safe" wrap />
                 </div>
 
                 <div className="ams-section">

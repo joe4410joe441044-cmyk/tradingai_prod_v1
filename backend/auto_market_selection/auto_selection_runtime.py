@@ -13,6 +13,9 @@ from .bot_manager_switch_runtime import (
     BotManagerSwitchRuntime, InitialBotManagerCommitRuntime,
 )
 from .candidate_ranking import CandidateRankingEngine
+from .execution_selection import (
+    ExecutionSelectionStatus, select_execution_candidate,
+)
 from .market_scanner import (
     DEFAULT_SNAPSHOT_MAX_AGE, MarketScanner, ScannerInput, ScannerStatus,
 )
@@ -32,6 +35,7 @@ class AutoSelectionCycleStatus(str, Enum):
     EVALUATING = "EVALUATING"
     NO_ELIGIBLE_MARKET = "NO_ELIGIBLE_MARKET"
     NO_RANKABLE_MARKET = "NO_RANKABLE_MARKET"
+    NO_EXECUTABLE_SYMBOL = "NO_EXECUTABLE_SYMBOL"
     NO_SWITCH_REQUIRED = "NO_SWITCH_REQUIRED"
     SWITCH_BLOCKED = "SWITCH_BLOCKED"
     SWITCHING = "SWITCHING"
@@ -234,19 +238,23 @@ class AutoMarketSelectionRuntime:
                     excluded_symbols=self.active_temporary_skips(now=evaluated),
                 )
                 update["rankingResult"] = ranking.to_dict()
-                if ranking.top_candidate is not None:
+                execution_selection = select_execution_candidate(
+                    ranking, scanner_result, evaluated_at=evaluated,
+                )
+                update["executionSelection"] = execution_selection.to_dict()
+                if execution_selection.selected_symbol is not None:
                     audit = build_selection_audit_event(
                         universe, capital, scanner_result, ranking,
                     )
                     update["auditEvent"] = audit.to_dict()
                     update["selectionObservation"]["topCandidateSymbol"] = (
-                        ranking.top_candidate.symbol
+                        execution_selection.selected_symbol
                     )
                     self._fresh_snapshot = FreshSelectionSnapshot(
                         evaluated_at=evaluated, capital=capital,
                         scanner_result=scanner_result, ranking=ranking,
                         audit=audit,
-                        top_candidate_symbol=ranking.top_candidate.symbol,
+                        top_candidate_symbol=execution_selection.selected_symbol,
                     )
             self._publish_observation(update)
             top = update["selectionObservation"]["topCandidateSymbol"]
@@ -386,11 +394,23 @@ class AutoMarketSelectionRuntime:
                 active=active, scanner=scanner_result, ranking=ranking,
             ), scanner=scanner_result, ranking=ranking)
 
+        execution_selection = select_execution_candidate(
+            ranking, scanner_result, evaluated_at=evaluated,
+        )
+        if execution_selection.status is ExecutionSelectionStatus.NO_EXECUTABLE_SYMBOL:
+            return self._finish(self._result(
+                cycle_id, started, AutoSelectionCycleStatus.NO_EXECUTABLE_SYMBOL,
+                execution_selection.reason_codes,
+                active=active, scanner=scanner_result, ranking=ranking,
+            ), scanner=scanner_result, ranking=ranking,
+                execution=execution_selection)
+
         audit = build_selection_audit_event(universe, capital, scanner_result, ranking)
         return self._propose_and_commit(
             cycle_id, started, active,
             capital=capital, scanner_result=scanner_result,
             ranking=ranking, audit=audit,
+            execution_selection=execution_selection,
         )
 
     def _valid_fresh_snapshot(self, now):
@@ -414,8 +434,30 @@ class AutoMarketSelectionRuntime:
         return snapshot
 
     def _propose_and_commit(self, cycle_id, started, active, *, capital,
-                            scanner_result, ranking, audit):
+                            scanner_result, ranking, audit,
+                            execution_selection=None):
         evaluated = _utc(self.clock())
+        if execution_selection is None:
+            execution_selection = select_execution_candidate(
+                ranking, scanner_result, evaluated_at=evaluated,
+            )
+        if execution_selection.status is ExecutionSelectionStatus.NO_EXECUTABLE_SYMBOL:
+            return self._finish(self._result(
+                cycle_id, started, AutoSelectionCycleStatus.NO_EXECUTABLE_SYMBOL,
+                execution_selection.reason_codes,
+                active=active, scanner=scanner_result, ranking=ranking,
+            ), scanner=scanner_result, ranking=ranking,
+                execution=execution_selection)
+
+        def cycle_reasons(values):
+            values = tuple(values)
+            if (
+                execution_selection.fallback_applied
+                and "EXECUTION_FALLBACK_APPLIED" not in values
+            ):
+                return values + ("EXECUTION_FALLBACK_APPLIED",)
+            return values
+
         position = self.position_provider()
         pending = self.pending_order_provider()
         emergency = self.emergency_provider()
@@ -426,19 +468,24 @@ class AutoMarketSelectionRuntime:
             mm_authority=capital, emergency_safe=emergency,
             proposed_at=evaluated,
             allow_initial_selection=active is None,
+            selected_candidate_symbol=execution_selection.selected_symbol,
         )
         common = dict(active=active, scanner=scanner_result, ranking=ranking,
                       audit=audit, proposal=proposal)
         if proposal.proposed_symbol == active:
             return self._finish(self._result(
                 cycle_id, started, AutoSelectionCycleStatus.NO_SWITCH_REQUIRED,
-                ("NO_SWITCH_REQUIRED",), **common,
-            ), scanner=scanner_result, ranking=ranking, audit=audit, proposal=proposal)
+                cycle_reasons(("NO_SWITCH_REQUIRED",)), **common,
+            ), scanner=scanner_result, ranking=ranking, audit=audit, proposal=proposal,
+                execution=execution_selection)
         if not proposal.switch_eligible:
             return self._finish(self._result(
                 cycle_id, started, AutoSelectionCycleStatus.SWITCH_BLOCKED,
-                tuple(reason.value for reason in proposal.reason_codes), **common,
-            ), scanner=scanner_result, ranking=ranking, audit=audit, proposal=proposal)
+                cycle_reasons(
+                    tuple(reason.value for reason in proposal.reason_codes)
+                ), **common,
+            ), scanner=scanner_result, ranking=ranking, audit=audit, proposal=proposal,
+                execution=execution_selection)
 
         switch = (self.initial_commit_factory() if active is None
                   else self.safe_switch_factory())
@@ -464,12 +511,13 @@ class AutoMarketSelectionRuntime:
         if switch_result.success and not synchronized:
             reasons = ("MARKET_INTELLIGENCE_SYNCHRONIZATION_UNCONFIRMED",)
         result = self._result(
-            cycle_id, started, status, reasons, final_active=final_active,
-            switch=switch_result, **common,
+            cycle_id, started, status, cycle_reasons(reasons),
+            final_active=final_active, switch=switch_result, **common,
         )
         return self._finish(
             result, scanner=scanner_result, ranking=ranking, audit=audit,
             proposal=proposal, switch=switch_result,
+            execution=execution_selection,
         )
 
     def _rank(self, scanner_result, *, evaluated_at, excluded_symbols=None):
@@ -560,7 +608,7 @@ class AutoMarketSelectionRuntime:
         names = {
             "scanner": "scannerResult", "ranking": "rankingResult",
             "audit": "auditEvent", "proposal": "selectionProposal",
-            "switch": "switchResult",
+            "switch": "switchResult", "execution": "executionSelection",
         }
         for key, value in contracts.items():
             if value is not None:

@@ -156,3 +156,40 @@ test("reselect disabled style stays visible and never collapses to zero opacity 
     assert.doesNotMatch(disabledBlock[0], /visibility:\s*hidden/);
     assert.doesNotMatch(disabledBlock[0], /display:\s*none/);
 });
+
+test("AUTO card surfaces capital-aware execution eligibility without implying order authority", async () => {
+    const { default: Card } = await loadCard();
+    const executionStatus = {
+        ...status,
+        capitalEligibility: {
+            status: "ELIGIBLE", availableCapital: "500", riskBudget: "2.5",
+            remainingExposure: "500", remainingPositionCapacity: 1, mmRegime: "NORMAL",
+        },
+        executionEligibility: {
+            availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
+            marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT", fallbackApplied: true,
+            marketEligibleCount: 3, marketRejectedCount: 1,
+            executionEligibleCount: 2, executionRejectedCount: 2,
+            capitalEligibleCount: 2, capitalRejectedCount: 2,
+            equity: "500", availableCapital: "500", riskPercent: "0.5",
+            riskBudget: "2.5", effectiveLeverage: "1",
+            selectedCandidate: {
+                symbol: "ETHUSDT", minimumQuantity: "1", estimatedLoss: "0.6",
+                requiredMargin: "60", rejectionReason: null,
+            },
+            candidates: [], reasonCodes: [], orderAuthority: false,
+        },
+    };
+    const html = renderToStaticMarkup(createElement(Card, { status: executionStatus }));
+    assert.match(html, /MARKET ELIGIBLE/);
+    assert.match(html, /EXECUTION ELIGIBLE/);
+    assert.match(html, /MIN VALID QUANTITY/);
+    assert.match(html, /ESTIMATED LOSS/);
+    assert.match(html, /REQUIRED MARGIN/);
+    assert.match(html, /CAPITAL ELIGIBLE \/ REJECTED/);
+    assert.match(html, /EXECUTION ELIGIBLE \/ REJECTED/);
+    assert.match(html, /ORDER AUTHORITY/);
+    assert.match(html, /NO — ELIGIBILITY ONLY/);
+    assert.match(html, /FALLBACK APPLIED/);
+    assert.match(html, /YES/);
+});

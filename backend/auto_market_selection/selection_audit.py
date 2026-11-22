@@ -54,6 +54,9 @@ class CandidateAuditEntry:
     activity_metric: Optional[Decimal]
     effective_weights: Optional[Mapping[str, object]]
     ranking_features: Optional[Mapping[str, object]]
+    market_eligible: bool = False
+    execution_eligible: bool = False
+    execution_eligibility: Optional[Mapping[str, object]] = None
 
     def to_dict(self):
         return {
@@ -69,6 +72,9 @@ class CandidateAuditEntry:
             "activityMetric": _encoded(self.activity_metric),
             "effectiveWeights": _encoded(self.effective_weights),
             "rankingFeatures": _encoded(self.ranking_features),
+            "marketEligible": self.market_eligible,
+            "executionEligible": self.execution_eligible,
+            "executionEligibility": _encoded(self.execution_eligibility),
         }
 
 
@@ -137,6 +143,9 @@ def _candidate_entry(scanner: ScannerCandidate, ranking: Optional[RankingCandida
         features.raw_activity_metric if features else scanner.activity_metric,
         features.effective_weights.to_dict() if features and features.effective_weights else None,
         features.to_dict() if features else None,
+        market_eligible=bool(scanner.market_eligible),
+        execution_eligible=bool(scanner.execution_eligible),
+        execution_eligibility=scanner.execution_eligibility,
     )
 
 

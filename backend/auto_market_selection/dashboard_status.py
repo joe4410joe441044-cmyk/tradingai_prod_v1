@@ -83,6 +83,128 @@ def build_auto_market_selection_status(
             reasons.extend(str(item) for item in source if item)
     reasons = list(dict.fromkeys(reasons))
 
+    # --- Work FF: MARKET_ELIGIBLE vs EXECUTION_ELIGIBLE (distinct domains) ---
+    candidate_entries = [
+        item for item in candidates if isinstance(item, Mapping)
+    ]
+
+    def count(predicate):
+        return sum(1 for item in candidate_entries if predicate(item))
+
+    market_eligible_count = count(lambda item: item.get("marketEligible") is True)
+    market_rejected_count = count(lambda item: item.get("marketEligible") is False)
+    execution_eligible_count = count(
+        lambda item: item.get("executionEligible") is True
+    )
+    execution_rejected_count = count(
+        lambda item: item.get("executionEligible") is False
+    )
+    capital_eligible_count = count(
+        lambda item: item.get("executionEligible") is True
+        or item.get("capitalEligible") is True
+    )
+    capital_rejected_count = count(
+        lambda item: item.get("executionEligible") is False
+        and item.get("marketEligible") is not False
+    )
+    selected_symbol = proposal_data.get("proposedSymbol") or top.get("symbol")
+    selected_entry = next(
+        (item for item in candidate_entries
+         if item.get("symbol") == selected_symbol),
+        {},
+    )
+    selected_evidence = _mapping(selected_entry.get("executionEligibility"))
+    market_top_symbol = top.get("symbol") or live_data.get("topCandidate")
+    execution_candidates = []
+    for item in candidate_entries:
+        evidence = _mapping(item.get("executionEligibility"))
+        execution_candidates.append({
+            "symbol": item.get("symbol"),
+            "rank": item.get("rank"),
+            "marketEligible": item.get("marketEligible"),
+            "executionEligible": item.get("executionEligible"),
+            "eligibility": evidence.get("eligibility"),
+            "minimumQuantity": evidence.get("minimumQuantity"),
+            "minimumOrderNotional": evidence.get("minimumOrderNotional"),
+            "estimatedLoss": evidence.get("estimatedLoss"),
+            "requiredMargin": evidence.get("requiredMargin"),
+            "marginSufficient": evidence.get("marginSufficient"),
+            "riskBudgetSufficient": evidence.get("riskBudgetSufficient"),
+            "liquidityStatus": evidence.get("liquidityStatus"),
+            "rejectionReason": (
+                evidence.get("rejectionReason")
+                or (item.get("capitalReasonCodes") or [None])[0]
+            ),
+        })
+    execution_evidence_reasons = tuple(dict.fromkeys(
+        str(item["rejectionReason"]) for item in execution_candidates
+        if item.get("rejectionReason")
+    ))
+    if candidate_entries:
+        execution_status = (
+            "ELIGIBLE" if execution_eligible_count > 0
+            else "INELIGIBLE"
+        )
+        market_status = "ELIGIBLE" if market_eligible_count > 0 else "INELIGIBLE"
+        execution_availability = "AVAILABLE"
+    else:
+        execution_status = "UNAVAILABLE"
+        market_status = "UNAVAILABLE"
+        execution_availability = "UNAVAILABLE"
+    execution_eligibility = {
+        "availability": execution_availability,
+        "status": execution_status,
+        "marketStatus": market_status,
+        "marketTopSymbol": market_top_symbol,
+        "selectedSymbol": selected_symbol,
+        "fallbackApplied": bool(
+            market_top_symbol and selected_symbol
+            and market_top_symbol != selected_symbol
+        ),
+        "marketEligibleCount": market_eligible_count,
+        "marketRejectedCount": market_rejected_count,
+        "executionEligibleCount": execution_eligible_count,
+        "executionRejectedCount": execution_rejected_count,
+        "capitalEligibleCount": capital_eligible_count,
+        "capitalRejectedCount": capital_rejected_count,
+        "equity": selected_evidence.get("equity") or capital.get("equity"),
+        "availableCapital": (
+            selected_evidence.get("availableCapital")
+            or capital.get("availableCapital")
+        ),
+        "riskPercent": executability_data.get("riskPercent"),
+        "stopLossPercent": executability_data.get("stopLossPercent"),
+        "effectiveLeverage": executability_data.get("effectiveLeverage"),
+        "riskBudget": (
+            selected_evidence.get("riskBudget") or capital.get("riskBudget")
+        ),
+        "configuration": deepcopy(executability_data),
+        "selectedCandidate": {
+            "symbol": selected_symbol,
+            "marketEligible": selected_entry.get("marketEligible"),
+            "executionEligible": selected_entry.get("executionEligible"),
+            "eligibility": selected_evidence.get("eligibility"),
+            "minimumQuantity": selected_evidence.get("minimumQuantity"),
+            "minimumOrderNotional": selected_evidence.get("minimumOrderNotional"),
+            "estimatedStopLoss": selected_evidence.get("estimatedStopLoss"),
+            "estimatedFees": selected_evidence.get("estimatedFees"),
+            "estimatedSlippage": selected_evidence.get("estimatedSlippage"),
+            "estimatedLoss": selected_evidence.get("estimatedLoss"),
+            "requiredMargin": selected_evidence.get("requiredMargin"),
+            "availableMargin": selected_evidence.get("availableMargin"),
+            "marginSufficient": selected_evidence.get("marginSufficient"),
+            "riskBudgetSufficient": selected_evidence.get("riskBudgetSufficient"),
+            "liquidityStatus": selected_evidence.get("liquidityStatus"),
+            "estimatedMinimumEquity": selected_evidence.get("estimatedMinimumEquity"),
+            "rejectionReason": selected_evidence.get("rejectionReason"),
+            "provenance": deepcopy(selected_evidence.get("provenance")),
+        },
+        "candidates": execution_candidates,
+        "reasonCodes": list(execution_evidence_reasons)[:10],
+        "orderAuthority": False,
+        "readOnly": True,
+    }
+
     return {
         "selectionMode": str(selection_mode or "MANUAL").upper(),
         "activeSymbol": str(active_symbol).upper() if active_symbol else None,
@@ -129,6 +251,7 @@ def build_auto_market_selection_status(
             "liquidityScore": features.get("liquidityScore"),
             "activityScore": features.get("activityScore"),
         },
+        "executionEligibility": execution_eligibility,
         "capitalEligibility": {
             "status": capital_eligible,
             "availableCapital": capital.get("availableCapital"),

@@ -7,6 +7,18 @@ const EMPTY_AUTO_RUNTIME = {
     reasonCodes: [], lastCycleStatus: null, lastCycleId: null,
 };
 
+const EMPTY_EXECUTION_ELIGIBILITY = {
+    availability: "UNAVAILABLE", status: "UNAVAILABLE",
+    marketStatus: "UNAVAILABLE", marketTopSymbol: null, selectedSymbol: null,
+    fallbackApplied: false, marketEligibleCount: null, marketRejectedCount: null,
+    executionEligibleCount: null, executionRejectedCount: null,
+    capitalEligibleCount: null, capitalRejectedCount: null,
+    equity: null, availableCapital: null, riskPercent: null,
+    stopLossPercent: null, effectiveLeverage: null, riskBudget: null,
+    selectedCandidate: {}, candidates: [], reasonCodes: [],
+    orderAuthority: false, readOnly: true,
+};
+
 const uniqueReasons = (values) => values.filter((value, index, list) => value && list.indexOf(value) === index);
 
 export function buildAutoMarketSelectionReasons(model) {
@@ -14,6 +26,7 @@ export function buildAutoMarketSelectionReasons(model) {
         historical: uniqueReasons([...(model?.autoRuntime?.reasonCodes || [])]).slice(0, 3),
         current: uniqueReasons([
             ...(model?.switch?.reasonCodes || []),
+            ...(model?.executionEligibility?.reasonCodes || []),
             ...(model?.reasons || []),
         ]).slice(0, 3),
     };
@@ -63,6 +76,7 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
             autoRuntime: { ...EMPTY_AUTO_RUNTIME },
             scanner: { status: "UNAVAILABLE" }, ranking: { status: "UNAVAILABLE" },
             topCandidate: {}, capitalEligibility: { status: "UNAVAILABLE" },
+            executionEligibility: { ...EMPTY_EXECUTION_ELIGIBILITY },
             switch: { state: "UNAVAILABLE", reasonCodes: [] }, reasons: [],
             freshness: { universe: "UNKNOWN", scanner: "UNKNOWN", ranking: "UNKNOWN", mm: "UNKNOWN" },
         };
@@ -78,6 +92,15 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
         ranking: status.ranking || { status: "UNAVAILABLE" },
         topCandidate: status.topCandidate || {},
         capitalEligibility: status.capitalEligibility || { status: "UNAVAILABLE" },
+        executionEligibility: {
+            ...EMPTY_EXECUTION_ELIGIBILITY,
+            ...(status.executionEligibility || {}),
+            selectedCandidate: {
+                ...(status.executionEligibility?.selectedCandidate || {}),
+            },
+            candidates: Array.isArray(status.executionEligibility?.candidates)
+                ? status.executionEligibility.candidates : [],
+        },
         switch: status.switch || { state: "UNAVAILABLE", reasonCodes: [] },
         reasons: Array.isArray(status.reasons) ? status.reasons : [],
         freshness: status.freshness || {},
