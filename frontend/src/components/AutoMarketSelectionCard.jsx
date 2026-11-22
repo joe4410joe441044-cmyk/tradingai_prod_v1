@@ -5,9 +5,9 @@ import { selectionModeDisplayLabel } from "./operation/operationPreparationModel
 
 const statusClass = (value) => {
     const status = String(value || "").toUpperCase();
-    if (["FAILED", "BLOCKED", "STALE", "INELIGIBLE"].includes(status)) return "status-danger";
-    if (["UNAVAILABLE", "UNKNOWN", "IN_PROGRESS", "NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET", "NO_EXECUTABLE_SYMBOL"].includes(status)) return "status-warning";
-    if (["READY", "ELIGIBLE", "COMPLETED", "IDLE", "FRESH", "RANKED_CANDIDATES_AVAILABLE", "EXECUTABLE_CANDIDATE_AVAILABLE"].includes(status)) return "status-safe";
+    if (["FAILED", "BLOCKED", "STALE", "INELIGIBLE", "INSUFFICIENT"].includes(status)) return "status-danger";
+    if (["UNAVAILABLE", "UNKNOWN", "IN_PROGRESS", "NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET", "NO_EXECUTABLE_SYMBOL", "NOT_EVALUATED"].includes(status)) return "status-warning";
+    if (["READY", "ELIGIBLE", "COMPLETED", "IDLE", "FRESH", "RANKED_CANDIDATES_AVAILABLE", "EXECUTABLE_CANDIDATE_AVAILABLE", "SUFFICIENT"].includes(status)) return "status-safe";
     return "";
 };
 
@@ -95,7 +95,7 @@ export default function AutoMarketSelectionCard({
                 <div className="ams-capital-summary" data-testid="auto-market-selection-capital-summary">
                     <span className="ams-capital-title">{bi("CAPITAL", "資金")}</span>
                     <div className="ams-capital-grid">
-                        <Field label={bi("CAPITAL STATUS", "資金状態")} value={capital.status} className={statusClass(capital.status)} wrap />
+                        <Field label={bi("GLOBAL MM STATUS", "グローバルMM状態")} value={capital.status} className={statusClass(capital.status)} wrap />
                         <Field label={bi("MARKET ELIGIBLE", "市場適格")} value={execution.marketStatus} className={statusClass(execution.marketStatus)} wrap />
                         <Field label={bi("EXECUTION ELIGIBLE", "実行適格")} value={execution.status} className={statusClass(execution.status)} wrap />
                         <Field label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={execution.availableCapital ?? capital.availableCapital} wrap />
@@ -167,8 +167,10 @@ export default function AutoMarketSelectionCard({
                     <Field label={bi("EXECUTION SELECTED", "実行選定銘柄")} value={execution.selectedSymbol} wrap />
                     <Field label={bi("FALLBACK APPLIED", "次候補採用")} value={execution.fallbackApplied ? "YES" : "NO"} wrap />
                     <Field label={bi("MIN VALID QUANTITY", "最小有効数量")} value={selectedExecution.minimumQuantity ?? null} />
+                    <Field label={bi("MINIMUM NOTIONAL", "最小取引額")} value={selectedExecution.minimumOrderNotional ?? null} />
                     <Field label={bi("ESTIMATED LOSS", "想定損失")} value={selectedExecution.estimatedLoss ?? null} />
                     <Field label={bi("REQUIRED MARGIN", "必要証拠金")} value={selectedExecution.requiredMargin ?? null} />
+                    <Field label={bi("LIQUIDITY STATUS", "流動性状態")} value={selectedExecution.liquidityStatus} className={statusClass(selectedExecution.liquidityStatus)} wrap />
                     <Field label={bi("EFFECTIVE LEVERAGE", "実効レバレッジ")} value={execution.effectiveLeverage} />
                     <Field label={bi("CAPITAL ELIGIBLE / REJECTED", "資金適格 / 除外")} value={`${displayAmsValue(execution.capitalEligibleCount)} / ${displayAmsValue(execution.capitalRejectedCount)}`} wrap />
                     <Field label={bi("EXECUTION ELIGIBLE / REJECTED", "実行適格 / 除外")} value={`${displayAmsValue(execution.executionEligibleCount)} / ${displayAmsValue(execution.executionRejectedCount)}`} wrap />

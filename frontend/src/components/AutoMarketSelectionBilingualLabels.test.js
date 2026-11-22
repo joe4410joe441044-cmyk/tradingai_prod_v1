@@ -66,7 +66,8 @@ test("G6 AUTO MARKET SELECTION essential labels are bilingual", async () => {
         "ACTIVE SYMBOL / 現在銘柄", "TOP CANDIDATE / 最有力候補 · PREVIEW",
         "STATUS / 状態", "LAST EVALUATED / 最終評価",
         "SKIP / RESELECT", "スキップ / 再選定",
-        "CAPITAL / 資金", "AVAILABLE CAPITAL / 利用可能資金", "RISK BUDGET / リスク予算",
+        "CAPITAL / 資金", "GLOBAL MM STATUS / グローバルMM状態",
+        "AVAILABLE CAPITAL / 利用可能資金", "RISK BUDGET / リスク予算",
         "CURRENT REASONS / 現在の理由", "DETAILS / DIAGNOSTICS / 詳細・診断",
         "市場スキャン / ランキング / 選定",
     ]) assert.ok(html.includes(label), `missing ${label}`);
@@ -85,6 +86,7 @@ test("G6 DETAILS / DIAGNOSTICS groups are bilingual", async () => {
         "SPREAD SCORE / スプレッド評価", "LIQUIDITY SCORE / 流動性評価", "ACTIVITY SCORE / 活動度評価",
         "CAPITAL DETAILS / 資金詳細", "REMAINING EXPOSURE / 残り許容エクスポージャー",
         "POSITION CAPACITY / 建玉余力", "MM REGIME / MM運用状態",
+        "MINIMUM NOTIONAL / 最小取引額", "LIQUIDITY STATUS / 流動性状態",
         "SYMBOL SWITCH / 銘柄切替", "STATE / 状態", "PREVIOUS / 前回", "PROPOSED / 候補",
         "COMMITTED / 確定", "TRANSACTION / トランザクション", "NEW ENTRIES PAUSED / 新規エントリー停止",
         "UNIVERSE / 対象市場: FRESH", "SCANNER / スキャナー: FRESH",

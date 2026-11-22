@@ -174,24 +174,69 @@ test("AUTO card surfaces capital-aware execution eligibility without implying or
             equity: "500", availableCapital: "500", riskPercent: "0.5",
             riskBudget: "2.5", effectiveLeverage: "1",
             selectedCandidate: {
-                symbol: "ETHUSDT", minimumQuantity: "1", estimatedLoss: "0.6",
-                requiredMargin: "60", rejectionReason: null,
+                symbol: "ETHUSDT", minimumQuantity: "1", minimumOrderNotional: "60",
+                estimatedLoss: "0.6", requiredMargin: "60",
+                liquidityStatus: "SUFFICIENT", rejectionReason: null,
             },
             candidates: [], reasonCodes: [], orderAuthority: false,
         },
     };
     const html = renderToStaticMarkup(createElement(Card, { status: executionStatus }));
+    assert.match(html, /GLOBAL MM STATUS/);
     assert.match(html, /MARKET ELIGIBLE/);
     assert.match(html, /EXECUTION ELIGIBLE/);
     assert.match(html, /MIN VALID QUANTITY/);
+    assert.match(html, /MINIMUM NOTIONAL/);
+    assert.match(html, />60</);
     assert.match(html, /ESTIMATED LOSS/);
     assert.match(html, /REQUIRED MARGIN/);
+    assert.match(html, /LIQUIDITY STATUS/);
+    assert.match(html, /SUFFICIENT/);
     assert.match(html, /CAPITAL ELIGIBLE \/ REJECTED/);
     assert.match(html, /EXECUTION ELIGIBLE \/ REJECTED/);
     assert.match(html, /ORDER AUTHORITY/);
     assert.match(html, /NO — ELIGIBILITY ONLY/);
     assert.match(html, /FALLBACK APPLIED/);
     assert.match(html, /YES/);
+});
+
+test("liquidity evidence remains explicit: NOT_EVALUATED is warning, never sufficient", async () => {
+    const { default: Card } = await loadCard();
+    const html = renderToStaticMarkup(createElement(Card, {
+        status: {
+            ...status,
+            executionEligibility: {
+                availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
+                marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT",
+                fallbackApplied: false, selectedCandidate: {
+                    symbol: "ETHUSDT", liquidityStatus: "NOT_EVALUATED",
+                }, candidates: [], orderAuthority: false,
+            },
+        },
+    }));
+    assert.match(html, /LIQUIDITY STATUS/);
+    assert.match(html, /NOT_EVALUATED/);
+    assert.match(html, /status-warning">NOT_EVALUATED/);
+    assert.doesNotMatch(html, /status-safe">NOT_EVALUATED/);
+});
+
+test("insufficient liquidity is never rendered as safe", async () => {
+    const { default: Card } = await loadCard();
+    const html = renderToStaticMarkup(createElement(Card, {
+        status: {
+            ...status,
+            executionEligibility: {
+                availability: "AVAILABLE", status: "INELIGIBLE", marketStatus: "ELIGIBLE",
+                marketTopSymbol: "BTCUSDT", selectedSymbol: null,
+                fallbackApplied: false, selectedCandidate: {
+                    liquidityStatus: "INSUFFICIENT",
+                    rejectionReason: "LIQUIDITY_INSUFFICIENT",
+                }, candidates: [], orderAuthority: false,
+            },
+        },
+    }));
+    assert.match(html, /LIQUIDITY_INSUFFICIENT/);
+    assert.match(html, /status-danger">INSUFFICIENT/);
 });
 
 test("NO_EXECUTABLE_SYMBOL is warning-styled and never rendered as safe", async () => {

@@ -672,3 +672,43 @@ def test_live_observation_liquidity_uses_multiplier_aware_notional():
         item["reason"] == "LIQUIDITY_INSUFFICIENT"
         for item in payload["topRejectionReasons"]
     )
+
+
+def test_missing_liquidity_is_explicit_advisory_and_never_confirmed():
+    # The MM eligibility contract treats liquidity as advisory: a missing
+    # top-book snapshot is explicitly NOT_EVALUATED (never "sufficient") and
+    # must never be upgraded to confirmed liquidity evidence.
+    result = evaluate(metadata(last_price=D("60000")), capital(equity=D("500")))
+    assert result.liquidity_status == "NOT_EVALUATED"
+    assert result.liquidity_sufficient is None
+    assert result.top_book_notional is None
+    assert result.execution_eligible is True
+    assert result.liquidity_sufficient is not True
+    payload = result.to_dict()
+    assert payload["liquidityStatus"] == "NOT_EVALUATED"
+    assert payload["liquiditySufficient"] is None
+    assert payload["orderAuthority"] is False
+
+
+def test_stale_liquidity_evidence_never_yields_execution_eligibility():
+    # A stale ticker snapshot is stale liquidity evidence: the scanner must
+    # reject it even when the capital snapshot itself is fresh and deep.
+    market = metadata(last_price=D("60000"))
+    authority = capital(equity=D("500"))
+    eligibility = {
+        market.canonical_symbol: evaluate(
+            market, authority, top_book_notional=D("100000"),
+        )
+    }
+    stale_ticker_at = NOW - timedelta(minutes=20)
+    scanned = MarketScanner().scan(ScannerInput(
+        MarketUniverseSnapshot((market,), NOW, "FRESH"),
+        TickerSnapshot((ticker(),), stale_ticker_at, "FRESH"),
+        authority, eligibility, NOW, NOW,
+    ))
+    assert scanned.eligible_count == 0
+    assert all(item.execution_eligible is False for item in scanned.rejections)
+    assert any(
+        reason.value == "TICKER_STALE"
+        for item in scanned.rejections for reason in item.rejection_reasons
+    )
