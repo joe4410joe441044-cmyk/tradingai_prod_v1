@@ -1,0 +1,199 @@
+import { MONEY_MANAGEMENT_CONFIGURATION_SECTION } from "../../features/money-management/view/moneyManagementInteractionViewModel.js";
+import MoneyManagementConfigurationCard from "./MoneyManagementConfigurationCard";
+import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
+
+function readValue(source, key) {
+    const value = source?.[key];
+    return value === null || value === undefined || value === "" ? null : value;
+}
+
+function AccordionCard({ children, meta = null, open = false, title }) {
+    return (
+        <details className="mm-config-accordion" open={open}>
+            <summary>
+                <span>{title}</span>
+                {meta && <span className="mm-disclosure__meta">{meta}</span>}
+            </summary>
+            <div className="mm-config-accordion__body">{children}</div>
+        </details>
+    );
+}
+
+function MetricList({ rows }) {
+    return (
+        <dl className="mm-metric-list">
+            {rows.map(([label, value, unit]) => (
+                <div className="mm-metric-row" key={label}>
+                    <dt>{label}</dt>
+                    <dd className={value === null ? "mm-value--unavailable" : ""}>
+                        {value === null ? "UNKNOWN" : String(value)}
+                        {value !== null && unit && <small>{unit}</small>}
+                    </dd>
+                </div>
+            ))}
+        </dl>
+    );
+}
+
+function UnavailableFeature({ description, id }) {
+    return (
+        <div className="mm-unavailable-feature" data-feature={id}>
+            <MoneyManagementZoneBadge label="NOT AVAILABLE" zone="UNKNOWN" />
+            <p>{description}</p>
+            <p className="mm-current-field__note">
+                未実装のBackend制御を実装済みとして表示しません。
+            </p>
+        </div>
+    );
+}
+
+export default function MoneyManagementConfigurationWorkspace({
+    configuration,
+    draft,
+    interaction,
+    moneyManagement,
+    status,
+    survival,
+}) {
+    const positionRows = [
+        ["Maximum Position Notional", readValue(configuration, "maximumPositionNotional"), "USDT"],
+        ["Maximum Leverage", readValue(configuration, "maximumLeverage"), "x"],
+        ["Total Exposure Limit", readValue(configuration, "totalExposurePercent"), "%"],
+        ["Single Symbol Exposure", readValue(configuration, "singleSymbolExposurePercent"), "%"],
+        ["Recommended Notional (Runtime)", readValue(status?.metrics, "recommendedPositionNotional"), "USDT"],
+        ["Recommended Quantity (Runtime)", readValue(status?.metrics, "recommendedPositionQuantity"), null],
+    ];
+    const advancedRows = [
+        ["Maximum Leverage", readValue(configuration, "maximumLeverage"), "x"],
+        ["Maximum Position Notional", readValue(configuration, "maximumPositionNotional"), "USDT"],
+        ["Compounding", configuration?.compoundingEnabled === true
+            ? "ON"
+            : configuration?.compoundingEnabled === false ? "OFF" : null, null],
+        ["Slippage Reserve", null, "%"],
+        ["Multi Bot", null, null],
+        ["Profile", readValue(configuration, "source"), null],
+    ];
+
+    return (
+        <section
+            aria-label="NORMAL TRADING Money Management configuration"
+            className="mm-config-workspace"
+        >
+            <AccordionCard
+                meta={`REV ${interaction.configuration.revision}`}
+                open
+                title="BASIC MM"
+            >
+                <MoneyManagementConfigurationCard
+                    draft={draft}
+                    interaction={interaction}
+                    onDraftChange={moneyManagement.updateConfigurationDraft}
+                    onReset={moneyManagement.resetConfigurationDraft}
+                    onSave={moneyManagement.saveConfiguration}
+                    sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.CORE]}
+                    title="BASIC MM"
+                />
+            </AccordionCard>
+
+            <AccordionCard
+                meta={configuration?.smallAccountMinimumContractMode === true
+                    ? "CONFIGURED ON / EFFECTIVE UNKNOWN"
+                    : "CONFIGURED OFF"}
+                title="SMALL ACCOUNT MM"
+            >
+                <MoneyManagementConfigurationCard
+                    draft={draft}
+                    interaction={interaction}
+                    onDraftChange={moneyManagement.updateConfigurationDraft}
+                    onReset={moneyManagement.resetConfigurationDraft}
+                    onSave={moneyManagement.saveConfiguration}
+                    sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT]}
+                    title="SMALL ACCOUNT MM"
+                />
+                <div className="mm-operation-notice">
+                    <strong>CONFIGURED ≠ EFFECTIVE</strong>
+                    <p>
+                        実装上の適用条件は LIVE + MANUAL + loop OFF +
+                        minimum contract fallback です。BOT向けの設定ではありません。
+                        専用Runtime契約が未実装のため EFFECTIVE は UNKNOWN です。
+                    </p>
+                </div>
+            </AccordionCard>
+
+            <AccordionCard
+                meta="CALCULATOR IN SIMULATION TAB"
+                title="POSITION SIZING"
+            >
+                <MetricList rows={positionRows} />
+                <p className="mm-current-field__note">
+                    Position Size CalculatorはSIMULATIONタブへ移設しました。
+                    ここでは設定上限とRuntimeの推奨値をREAD-ONLYで表示します。
+                </p>
+            </AccordionCard>
+
+            <AccordionCard meta="NOT IMPLEMENTED" title="KELLY CRITERION">
+                <UnavailableFeature
+                    description="Kelly allocation is not exposed or applied by the current MM backend. No Kelly fraction is calculated or shown."
+                    id="kelly"
+                />
+            </AccordionCard>
+
+            <AccordionCard meta="NOT IMPLEMENTED" title="BALSARA RISK OF RUIN">
+                <UnavailableFeature
+                    description="Balsara risk of ruin is not implemented/calibrated. A probability is not displayed."
+                    id="balsara"
+                />
+            </AccordionCard>
+
+            <AccordionCard
+                meta={`${survival.groups.length} GROUPS`}
+                title="ACCOUNT SURVIVAL MM"
+            >
+                <p className="mm-current-field__note">
+                    NORMALでは任意の予防的MM。PROPでは主要な内部防御機能として
+                    位置づけますが、PROP Authorityは未接続です。
+                    SURVIVAL BUDGET / DEFENSIVE の閾値はBASIC MMカードで編集できます。
+                    未公開項目はREAD-ONLY/UNKNOWNとして表示し、Runtime適用済みとは
+                    表示しません。
+                </p>
+                <div className="mm-survival-grid">
+                    {survival.groups.map((group) => (
+                        <article className="mm-survival-group" key={group.id}>
+                            <h3>{group.label}</h3>
+                            <dl>
+                                {group.rows.map((row) => (
+                                    <div key={`${group.id}-${row.label}`}>
+                                        <dt>{row.label}</dt>
+                                        <dd className={row.value === "UNKNOWN"
+                                            ? "mm-value--unavailable"
+                                            : ""}>
+                                            {row.value}
+                                            {row.value !== "UNKNOWN" && row.unit && (
+                                                <small>{row.unit}</small>
+                                            )}
+                                        </dd>
+                                    </div>
+                                ))}
+                            </dl>
+                            <p className="mm-current-field__meta">
+                                EDITABLE {group.editable} · SAVE {group.saveTarget}
+                            </p>
+                            <p className="mm-current-field__meta">
+                                RUNTIME {group.runtimeApplied} · SOURCE {group.rows[0]?.source}
+                                {" / "}{group.rows[0]?.freshness}
+                            </p>
+                        </article>
+                    ))}
+                </div>
+            </AccordionCard>
+
+            <AccordionCard meta="READ-ONLY" title="ADVANCED MM">
+                <MetricList rows={advancedRows} />
+                <p className="mm-current-field__note">
+                    Backend config responseに存在しない高度設定はUNKNOWNです。
+                    保存契約を変更せずに新しい制御を有効化しません。
+                </p>
+            </AccordionCard>
+        </section>
+    );
+}

@@ -2566,7 +2566,7 @@ test("SAVE SETTINGS: Trade Settings exposes a SAVE SETTINGS button and a SAVED s
     });
     const button = findTestId(renderer.root, "save-settings-button");
     assert.ok(button, "SAVE SETTINGS button present");
-    assert.equal(normalizedText(button).includes("SAVE SETTINGS"), true, "button labels the primary save action");
+    assert.equal(normalizedText(button).includes("SAVE TRADE SETTINGS"), true, "button labels the primary save action");
     assert.equal(normalizedText(button).includes("設定を保存"), true, "button keeps its bilingual label");
     assert.equal(button.props.disabled, false);
     assert.equal(normalizedText(findTestId(renderer.root, "save-settings-state")), "SAVED");
@@ -2714,7 +2714,7 @@ test("SAVE SETTINGS UI polish: SAVE and CLOSE are bilingual with icons", async (
     });
     const saveButton = findTestId(renderer.root, "save-settings-button");
     const saveText = normalizedText(saveButton);
-    assert.equal(saveText.includes("SAVE SETTINGS"), true, "SAVE keeps its English label");
+    assert.equal(saveText.includes("SAVE TRADE SETTINGS"), true, "SAVE keeps its English label");
     assert.equal(saveText.includes("設定を保存"), true, "SAVE keeps its Japanese label");
     assert.ok(
         descendants(saveButton).some((node) => node?.type === "svg"),
@@ -2747,12 +2747,12 @@ test("SAVE SETTINGS UI polish: old auto-save wording removed, new SAVE instructi
     assert.equal(content.includes("auto-persists"), false, "old auto-persists wording removed");
     assert.equal(content.includes("自動保存"), false, "old auto-save Japanese wording removed");
     assert.equal(
-        content.includes("Changes require SAVE SETTINGS before START"),
+        content.includes("Changes require SAVE TRADE SETTINGS before START"),
         true,
         "new SAVE instruction present (English)",
     );
     assert.equal(
-        content.includes("変更後は SAVE SETTINGS を押して確定してください"),
+        content.includes("変更後は SAVE TRADE SETTINGS を押して確定してください"),
         true,
         "new SAVE instruction present (Japanese)",
     );

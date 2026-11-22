@@ -55,6 +55,27 @@ test("valid status preserves Decimal strings, reason order, and revisions", () =
   assert.equal(typeof status.metrics.dailyPnl, "string");
 });
 
+test("known backend safe reasons remain diagnostic reasons, not UNKNOWN", () => {
+  const status = normalizeMoneyManagementStatus(validStatus({
+    diagnosticReasons: [
+      "AUTHORITATIVE_EVALUATION_NOT_ESTABLISHED",
+      "AUTHORITATIVE_EVALUATION_FAILED",
+      "RUNTIME_MODE_AUTHORITY_UNAVAILABLE",
+      "CASH_FLOW_AUTHORITY_UNAVAILABLE",
+      "LIVE_MM_EQUITY_NOT_RECONCILED",
+    ],
+  }));
+  assert.deepEqual(status.diagnosticReasons, [
+    "AUTHORITATIVE_EVALUATION_NOT_ESTABLISHED",
+    "AUTHORITATIVE_EVALUATION_FAILED",
+    "RUNTIME_MODE_AUTHORITY_UNAVAILABLE",
+    "CASH_FLOW_AUTHORITY_UNAVAILABLE",
+    "LIVE_MM_EQUITY_NOT_RECONCILED",
+  ]);
+  assert.ok(!status.diagnosticReasons.includes("UNKNOWN"));
+  assert.ok(!status.diagnosticReasons.includes("UNKNOWN_DIAGNOSTICREASONS"));
+});
+
 test("unknown enum is retained as UNKNOWN with diagnostics and fail closed", () => {
   const raw = normalizeMoneyManagementStatus(
     validStatus({ riskState: "FUTURE_RISK_STATE" }),

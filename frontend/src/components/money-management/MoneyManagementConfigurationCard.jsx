@@ -11,6 +11,7 @@ function ConfigurationField({
     error,
     field,
     onChange,
+    safetyFixed = false,
     value,
 }) {
     const inputId = `mm-configuration-${field.key}`;
@@ -22,12 +23,17 @@ function ConfigurationField({
             : "decimal";
     return (
         <div className="mm-configuration-field">
-            <label htmlFor={inputId}>{field.label}</label>
+            <label htmlFor={inputId}>
+                {field.label}
+                {safetyFixed && (
+                    <span className="mm-safety-fixed-badge">SAFETY FIXED</span>
+                )}
+            </label>
             {field.type === "boolean" ? (
                 <div className="mm-configuration-boolean">
                     <input
                         checked={value === true}
-                        disabled={disabled}
+                        disabled={disabled || safetyFixed}
                         id={inputId}
                         onChange={(event) => onChange({
                             [field.key]: event.target.checked,
@@ -38,6 +44,9 @@ function ConfigurationField({
                         <span data-testid="small-account-mode-toggle-state">
                             {value === true ? "ON" : value === false ? "OFF" : "UNKNOWN"}
                         </span>
+                    )}
+                    {safetyFixed && (
+                        <span className="mm-safety-fixed-note">ENFORCED</span>
                     )}
                 </div>
             ) : (
@@ -100,6 +109,8 @@ export default function MoneyManagementConfigurationCard({
     onDraftChange,
     onReset,
     onSave,
+    sections = null,
+    title = "Configuration",
 }) {
     const [feedback, setFeedback] = useState(null);
     const configuration = interaction.configuration;
@@ -107,6 +118,10 @@ export default function MoneyManagementConfigurationCard({
         configuration.draftStatus === "SAVING CONFIGURATION";
     const showDisabledReason = configuration.saveDisabledReason &&
         !configuration.saveDisabledReason.includes("no unsaved changes");
+    const showCore = !sections || sections.includes(MONEY_MANAGEMENT_CONFIGURATION_SECTION.CORE);
+    const showSmallAccount =
+        !sections ||
+        sections.includes(MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT);
     const coreFields = configuration.fields.filter(
         (field) =>
             field.section !== MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT,
@@ -136,6 +151,7 @@ export default function MoneyManagementConfigurationCard({
             field={field}
             key={field.key}
             onChange={change}
+            safetyFixed={field.key.startsWith("smallAccountRequire")}
             value={draft?.[field.key]}
         />
     );
@@ -143,7 +159,7 @@ export default function MoneyManagementConfigurationCard({
     return (
         <MoneyManagementCardShell
             className="mm-card--configuration"
-            title="Configuration"
+            title={title}
         >
             <p>Standard risk ≤1%; above 1% up to 5% is elevated leveraged-futures configuration. Exposure above 100% up to 500% is gross notional / equity and requires explicit operator configuration.</p>
             <dl className="mm-configuration-meta">
@@ -172,25 +188,31 @@ export default function MoneyManagementConfigurationCard({
                     {configuration.errorMessage}
                 </p>
             )}
-            <div className="mm-configuration-fields">
-                {coreFields.map(renderField)}
-            </div>
-            <section
-                aria-label={SMALL_ACCOUNT_CONFIGURATION_SECTION_LABEL}
-                className="mm-configuration-section mm-configuration-section--small-account"
-            >
-                <h4 className="mm-configuration-section__title">
-                    {SMALL_ACCOUNT_CONFIGURATION_SECTION_LABEL}
-                </h4>
-                <p className="mm-configuration-section__note">
-                    Approved profile: XRPUSDTM · 1 contract · ≤2.0% · ≤0.158 USDT ·
-                    ≤3x isolated. All requirements must remain enabled while the
-                    mode is on. Turning the mode off preserves the stored profile.
-                </p>
+            {showCore && (
                 <div className="mm-configuration-fields">
-                    {smallAccountFields.map(renderField)}
+                    {coreFields.map(renderField)}
                 </div>
-            </section>
+            )}
+            {showSmallAccount && (
+                <section
+                    aria-label={SMALL_ACCOUNT_CONFIGURATION_SECTION_LABEL}
+                    className="mm-configuration-section mm-configuration-section--small-account"
+                >
+                    <h4 className="mm-configuration-section__title">
+                        {SMALL_ACCOUNT_CONFIGURATION_SECTION_LABEL}
+                    </h4>
+                    <p className="mm-configuration-section__note">
+                        Approved profile: XRPUSDTM · 1 contract · ≤2.0% · ≤0.158 USDT ·
+                        ≤3x isolated. All requirements are SAFETY FIXED and remain
+                        enforced while the mode is on. Turning the mode off preserves
+                        the stored profile. CONFIGURED ON does not imply EFFECTIVE ON;
+                        the runtime effective state is not exposed.
+                    </p>
+                    <div className="mm-configuration-fields">
+                        {smallAccountFields.map(renderField)}
+                    </div>
+                </section>
+            )}
             <div className="mm-action-row">
                 <button
                     disabled={Boolean(configuration.resetDisabledReason)}

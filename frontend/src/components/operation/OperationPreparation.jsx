@@ -882,7 +882,7 @@ return (
                         <DerivedRow hideSource label={riskBudgetLabel} source={riskBudgetSource} value={riskBudget !== undefined && riskBudget !== null ? String(riskBudget) : "UNAVAILABLE"} />
                         <div className="operation-prep-mm-save" data-testid="mm-save-controls">
                             <span className="operation-prep-mm-state" data-testid="mm-save-state">{mmDraftState}</span>
-                            <small className="operation-prep-mm-save__hint">Changes require SAVE SETTINGS before START.（変更後は SAVE SETTINGS を押して確定してください）</small>
+                            <small className="operation-prep-mm-save__hint">Changes require SAVE TRADE SETTINGS before START.（変更後は SAVE TRADE SETTINGS を押して確定してください）</small>
                             <button disabled={mmSaveDisabled} onClick={onMmReset} type="button">Reset MM</button>
                         </div>
                         {mmUpdateError && <p className="operation-prep-error" role="alert">{mmUpdateError.message ?? "Money Management update failed."}</p>}
@@ -948,7 +948,7 @@ return (
                         )}
                         {settingsDirty && !savingSettings && (
                             <small className="operation-prep-save-settings__hint" data-testid="unsaved-changes-hint">
-                                Unsaved changes — SAVE SETTINGS to apply.（変更あり — SAVE SETTINGSで反映）
+                                Unsaved changes — SAVE TRADE SETTINGS to apply.（変更あり — SAVE TRADE SETTINGSで反映）
                             </small>
                         )}
                         {settingsSaveError && (
@@ -990,8 +990,8 @@ return (
                                 </svg>
                             </span>
                             <span className="operation-prep-save-settings__label">
-                                <span className="operation-prep-save-settings__label-en">{savingSettings ? "SAVING..." : "SAVE SETTINGS"}</span>
-                                <span className="operation-prep-save-settings__label-ja">（設定を保存）</span>
+                                <span className="operation-prep-save-settings__label-en">{savingSettings ? "SAVING..." : "SAVE TRADE SETTINGS"}</span>
+                                <span className="operation-prep-save-settings__label-ja">（取引設定を保存 / MM設定はMONEY MANAGEMENTで保存）</span>
                             </span>
                         </button>
                     </div>
