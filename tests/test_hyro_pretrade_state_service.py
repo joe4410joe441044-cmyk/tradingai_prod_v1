@@ -273,6 +273,8 @@ def test_pre_order_validity_is_projected_with_safe_fields(tmp_path):
             "stageConfirmed": True,
             "riskConfirmed": False,
             "instrumentConfirmed": True,
+            "positionsComplete": True,
+            "ordersComplete": False,
             "expiryStatus": "UNCONFIRMED",
             "hardReasons": [],
             "unknownReasons": ["HYRO_RISK_UNCONFIRMED"],
@@ -283,6 +285,8 @@ def test_pre_order_validity_is_projected_with_safe_fields(tmp_path):
     write_state(tmp_path, value)
     result = HyroPretradeStateService(directory=tmp_path, clock=lambda: NOW).latest()
     assert result["preOrderValidity"]["status"] == "BLOCKED"
+    assert result["preOrderValidity"]["positionsComplete"] is True
+    assert result["preOrderValidity"]["ordersComplete"] is False
     assert result["preOrderValidity"]["unknownReasons"] == ["HYRO_RISK_UNCONFIRMED"]
     assert result["order"]["notionalBasis"] == "LOCAL_ESTIMATE"
     assert "must-not-survive" not in json.dumps(result)

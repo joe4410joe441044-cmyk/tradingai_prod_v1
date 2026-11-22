@@ -123,6 +123,10 @@ def _validity_blockers(validity):
             individual.setdefault("risk", code)
         elif code == "HYRO_INSTRUMENT_UNCONFIRMED":
             individual.setdefault("instrument", code)
+        elif code == "HYRO_POSITIONS_UNCONFIRMED":
+            individual.setdefault("positions", code)
+        elif code == "HYRO_OPEN_ORDERS_UNCONFIRMED":
+            individual.setdefault("openOrders", code)
         elif code == "HYRO_TRIAL_EXPIRED":
             individual.setdefault("expiry", code)
         elif code.startswith("HYRO_TRIAL_") or code.startswith("HYRO_CHALLENGE_"):

@@ -112,7 +112,8 @@ def _safe_read_diagnostics(value: object) -> dict[str, Any] | None:
 
 _VALIDITY_BOOLEANS = (
     "targetMatches", "challengeActive", "stageConfirmed",
-    "riskConfirmed", "instrumentConfirmed",
+    "riskConfirmed", "instrumentConfirmed", "positionsComplete",
+    "ordersComplete",
 )
 
 

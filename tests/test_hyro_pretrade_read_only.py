@@ -262,6 +262,16 @@ def test_main_collects_only_two_hidden_inputs_without_expiry(monkeypatch):
     assert written and written[0]["target"]["key"] == "0123456789abcdef0123456789abcdef"
 
 
+def test_validity_blockers_map_completeness_codes_to_precise_sections():
+    data = snapshot().data
+    data.pop("completeness", None)
+    state = safe_state(snapshot(data=data))
+    assert state["individualBlockers"]["positions"] == "HYRO_POSITIONS_UNCONFIRMED"
+    assert state["individualBlockers"]["openOrders"] == "HYRO_OPEN_ORDERS_UNCONFIRMED"
+    assert "validity" not in state["individualBlockers"]
+    assert state["preOrderValidity"]["status"] == "BLOCKED"
+
+
 def test_read_diagnostics_surface_safe_error_classification():
     data = dict.fromkeys(
         ("challenge", "stage", "metrics", "positions", "openOrders", "instrument", "preview"),
