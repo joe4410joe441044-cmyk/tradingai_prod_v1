@@ -73,6 +73,16 @@ export function isHyroPretradeReadyState(state) {
     return HYRO_PRETRADE_READY_STATES.includes(state);
 }
 
+export function hasHyroPretradeProjection(value) {
+    return Boolean(
+        value
+        && typeof value === "object"
+        && value.target
+        && value.order
+        && value.containment
+    );
+}
+
 export function hyroPretradeFreshness(value, now = Date.now()) {
     const observedAt = Date.parse(value?.observedAt);
     if (!Number.isFinite(observedAt)) return Object.freeze({ fresh: false, ageSeconds: null });

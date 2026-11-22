@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
     HYRO_PRETRADE_MAX_AGE_MS,
+    hasHyroPretradeProjection,
     hyroPretradeFreshness,
     isHyroPretradeReadyState,
     validateHyroPretrade,
@@ -207,4 +208,13 @@ test("read diagnostics expose only safe failure classification fields", () => {
     });
     assert.equal(JSON.stringify(result).includes("must-not-survive"), false);
     assert.equal(result.orderAuthority, "BLOCKED");
+});
+
+test("blocked or stale result without a projection is not treated as renderable detail", () => {
+    assert.equal(hasHyroPretradeProjection(projection()), true);
+    assert.equal(hasHyroPretradeProjection(validateHyroPretrade(projection())), true);
+    const blocked = { state: "BLOCKED", blockers: ["HYRO_PRETRADE_UNAVAILABLE"] };
+    assert.equal(hasHyroPretradeProjection(blocked), false);
+    assert.equal(hasHyroPretradeProjection({ ...blocked, target: {} }), false);
+    assert.equal(hasHyroPretradeProjection(null), false);
 });

@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { useHyroTrialOperator } from "../../state/hyro-trial/HyroTrialOperatorContext.jsx";
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
+import { hasHyroPretradeProjection } from "../../features/prop-accounts/hyroTrialPretradeApi.js";
 import { HYRO_DASHBOARD_URL } from "../../features/prop-accounts/hyroTrialReadModel.js";
 import "./prop-accounts.css";
 
@@ -203,7 +204,10 @@ function PretradeConfirmation({ operator }) {
     const expiryLabel = EXPIRY_LABEL[expiryStatus] || "未確認";
     const confirmed = readStatus === "SUCCESS" && expiryStatus === "CONFIRMED" && result?.state === "READY";
     const settings = operator.selectedSavedSettings;
-    const missing = result ? [] : ["事前照会結果が未取得です"];
+    const hasProjection = hasHyroPretradeProjection(result);
+    const missing = result
+        ? hasProjection ? [] : ["事前照会結果の詳細が不完全です。再取得してください"]
+        : ["事前照会結果が未取得です"];
     const read = result?.read || {};
     const readBlockers = result?.individualBlockers && typeof result.individualBlockers === "object"
         ? Object.entries(result.individualBlockers)
@@ -231,7 +235,7 @@ function PretradeConfirmation({ operator }) {
             </dl>
             {operator.pretrade.error && <p className="hyro-trial-error" role="alert">阻害理由: {operator.pretrade.error}</p>}
             {missing.map((reason) => <p className="hyro-trial-error" key={reason} role="status">{reason}</p>)}
-            {result && <>
+            {hasProjection && <>
                 <dl className="hyro-trial-definition-grid" data-testid="hyro-pretrade-details">
                     <div><dt>対象Trial</dt><dd>{shown(result.target.account)}</dd></div><div><dt>Stage</dt><dd>{shown(result.target.stage)}</dd></div>
                     <div><dt>期限</dt><dd>{shown(result.target.expiry)}（{expiryLabel} / 取得元: {shown(result.target.expirySource)}）</dd></div><div><dt>取得時刻</dt><dd>{result.observedAt}</dd></div>
