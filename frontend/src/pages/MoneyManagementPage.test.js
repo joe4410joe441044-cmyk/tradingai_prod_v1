@@ -4,29 +4,15 @@ import test from "node:test";
 
 import { MONEY_MANAGEMENT_CARD_TITLES } from "../components/money-management/moneyManagementLayout.js";
 
-const readSource = async (path) =>
-    readFile(new URL(path, import.meta.url), "utf8");
+const readSource = async (path) => readFile(new URL(path, import.meta.url), "utf8");
 
 test("Money Management shell defines the complete R1 card layout", () => {
     assert.equal(MONEY_MANAGEMENT_CARD_TITLES.length, 17);
     assert.deepEqual(MONEY_MANAGEMENT_CARD_TITLES, [
-        "Equity / Peak Equity",
-        "Realized PnL",
-        "Drawdown",
-        "Risk / Exposure",
-        "Capital",
-        "Risk",
-        "Exposure",
-        "Performance",
-        "Runtime",
-        "Risk State",
-        "Configuration",
-        "Recovery",
-        "Statistics",
-        "Projection",
-        "Timeline",
-        "History",
-        "Future Chart",
+        "Equity / Peak Equity", "Realized PnL", "Drawdown", "Risk / Exposure",
+        "Capital", "Risk", "Exposure", "Performance", "Runtime", "Risk State",
+        "Configuration", "Recovery", "Statistics", "Projection", "Timeline",
+        "History", "Future Chart",
     ]);
     assert.equal(new Set(MONEY_MANAGEMENT_CARD_TITLES).size, 17);
 });
@@ -34,28 +20,14 @@ test("Money Management shell defines the complete R1 card layout", () => {
 test("page composes overview-first five-tab Money Management workspaces", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     for (const expected of [
-        "MoneyManagementHeader",
-        "MoneyManagementProfileSelector",
-        "MoneyManagementOverviewWorkspace",
-        "MoneyManagementConfigurationWorkspace",
-        "MoneyManagementPropChallengeWorkspace",
-        "MoneyManagementMonitoringWorkspace",
-        "MoneyManagementSimulationWorkspace",
-        "MoneyManagementAnalysisWorkspace",
-        "createCurrentConfigurationViewModel",
-        "createRiskGaugeViewModel",
-        "createAccountSurvivalViewModel",
-        "MM_PROFILE",
-        "useMoneyManagement",
-        "viewModel.banner",
-        "OVERVIEW",
-        "CONFIGURATION",
-        "MONITORING",
-        "SIMULATION",
-        "ANALYSIS",
-    ]) {
-        assert.match(source, new RegExp(expected));
-    }
+        "MoneyManagementHeader", "MoneyManagementProfileSelector", "MoneyManagementOverviewWorkspace",
+        "MoneyManagementConfigurationWorkspace", "MoneyManagementPropChallengeWorkspace",
+        "MoneyManagementMonitoringWorkspace", "MoneyManagementSimulationWorkspace",
+        "MoneyManagementAnalysisWorkspace", "createCurrentConfigurationViewModel",
+        "createRiskGaugeViewModel", "createAccountSurvivalViewModel", "MM_PROFILE",
+        "useMoneyManagement", "viewModel.banner", "OVERVIEW", "CONFIGURATION",
+        "MONITORING", "SIMULATION", "ANALYSIS",
+    ]) assert.match(source, new RegExp(expected));
     assert.match(source, /useState\("OVERVIEW"\)/);
     assert.equal((source.match(/Object\.freeze\(\{ id:/g) ?? []).length, 5);
     assert.doesNotMatch(source, /console\.|canvas|<svg|<table|<form/iu);
@@ -66,56 +38,37 @@ test("page renders five tabs above profile and overview before editing workspace
     const markers = [
         "<MoneyManagementHeader",
         "<nav aria-label=\"Money Management sections\" className=\"mm-tabs\" role=\"tablist\">",
-        "<MoneyManagementProfileSelector",
-        "<section",
-        "<MoneyManagementOverviewWorkspace",
-        "<MoneyManagementConfigurationWorkspace",
-        "<MoneyManagementPropChallengeWorkspace",
-        "<MoneyManagementMonitoringWorkspace",
-        "<MoneyManagementSimulationWorkspace",
+        "<MoneyManagementProfileSelector", "<section", "<MoneyManagementOverviewWorkspace",
+        "<MoneyManagementConfigurationWorkspace", "<MoneyManagementPropChallengeWorkspace",
+        "<MoneyManagementMonitoringWorkspace", "<MoneyManagementSimulationWorkspace",
         "<MoneyManagementAnalysisWorkspace",
     ];
     const positions = markers.map((marker) => source.indexOf(marker));
     assert.ok(positions.every((position) => position >= 0), "all markers present");
     for (let index = 1; index < positions.length; index += 1) {
-        assert.ok(
-            positions[index - 1] < positions[index],
-            `${markers[index - 1]} must precede ${markers[index]}`,
-        );
+        assert.ok(positions[index - 1] < positions[index], `${markers[index - 1]} must precede ${markers[index]}`);
     }
 });
 
 test("five-tab navigation preserves ARIA selection and keyboard operation", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
-    for (const expected of [
-        'role="tablist"',
-        'role="tab"',
-        'role="tabpanel"',
-        "aria-selected",
-        "aria-controls",
-        "ArrowLeft",
-        "ArrowRight",
-        "Home",
-        "End",
-        "tabIndex",
-    ]) {
-        assert.match(source, new RegExp(expected));
-    }
+    for (const expected of ["role=\"tablist\"", "role=\"tab\"", "role=\"tabpanel\"", "aria-selected", "aria-controls", "ArrowLeft", "ArrowRight", "Home", "End", "tabIndex"]) assert.match(source, new RegExp(expected));
 });
 
-test("PROP profile does not reuse NORMAL MM gauges in overview", async () => {
-    const overview = await readSource(
-        "../components/money-management/MoneyManagementOverviewWorkspace.jsx",
-    );
-    assert.match(overview, /!isProp && <MoneyManagementRiskVisualization/);
-    assert.match(overview, /isProp && \(/);
-    assert.match(overview, /PROP Contract AuthorityはMM\/Executionへ未接続/);
+test("PROP profile uses a dedicated Overview and never receives NORMAL MM gauges", async () => {
+    const [overview, prop] = await Promise.all([
+        readSource("../components/money-management/MoneyManagementOverviewWorkspace.jsx"),
+        readSource("../components/money-management/MoneyManagementPropOverview.jsx"),
+    ]);
+    assert.match(overview, /const riskDashboard = !isProp && <MoneyManagementRiskVisualization/);
+    assert.match(overview, /isProp && <MoneyManagementPropOverview/);
+    assert.match(prop, /PROP NOT CONNECTED/);
+    assert.match(prop, /NORMAL MM values are not reused as PROP contract facts/);
+    assert.doesNotMatch(prop, /MoneyManagementRiskVisualization/);
 });
 
 test("CardShell supports one header, loading, content, and placeholder states", async () => {
-    const source = await readSource(
-        "../components/money-management/MoneyManagementCardShell.jsx",
-    );
+    const source = await readSource("../components/money-management/MoneyManagementCardShell.jsx");
     assert.match(source, /mi-panel mm-card/);
     assert.match(source, /mi-panel__title/);
     assert.match(source, /mi-panel__content/);
@@ -127,34 +80,15 @@ test("CardShell supports one header, loading, content, and placeholder states", 
 
 test("compact status bar and responsive layout retain console primitives", async () => {
     const [header, styles] = await Promise.all([
-        readSource(
-            "../components/money-management/MoneyManagementHeader.jsx",
-        ),
+        readSource("../components/money-management/MoneyManagementHeader.jsx"),
         readSource("../styles/money-management.css"),
     ]);
     assert.match(header, /mm-status-bar/);
     assert.doesNotMatch(header, /Capital Protection/);
     assert.doesNotMatch(header, /mi-header__title|mi-header__subtitle/);
-    for (const expected of [
-        "MoneyManagementStatusBadge",
-        "header.mode",
-        "header.connection",
-        "MoneyManagementManualRefreshControl",
-        "header.updated",
-        "refresh.disabledReason",
-    ]) {
-        assert.match(header, new RegExp(expected));
-    }
-    for (const reused of [
-        "mi-page",
-        "mi-panel",
-        "mi-panel__title",
-        "mi-panel__content",
-    ]) {
-        assert.match(
-            `${await readSource("./MoneyManagementPage.jsx")} ${header} ${await readSource("../components/money-management/MoneyManagementCardShell.jsx")}`,
-            new RegExp(reused),
-        );
+    for (const expected of ["MoneyManagementStatusBadge", "header.mode", "header.connection", "MoneyManagementManualRefreshControl", "header.updated", "refresh.disabledReason"]) assert.match(header, new RegExp(expected));
+    for (const reused of ["mi-page", "mi-panel", "mi-panel__title", "mi-panel__content"]) {
+        assert.match(`${await readSource("./MoneyManagementPage.jsx")} ${header} ${await readSource("../components/money-management/MoneyManagementCardShell.jsx")}`, new RegExp(reused));
     }
     assert.match(styles, /repeat\(5, minmax\(0, 1fr\)\)/);
     assert.match(styles, /repeat\(2, minmax\(0, 1fr\)\)/);
@@ -165,23 +99,11 @@ test("compact status bar and responsive layout retain console primitives", async
 test("redesign adds the dark console gauge, zone, and tab surfaces", async () => {
     const styles = await readSource("../styles/money-management.css");
     for (const expected of [
-        ".mm-profile-selector",
-        ".mm-current-config",
-        ".mm-revision-grid",
-        ".mm-gauge",
-        ".mm-gauge__meter",
-        ".mm-zone-badge--safe",
-        ".mm-zone-badge--caution",
-        ".mm-zone-badge--danger",
-        ".mm-zone-badge--too-strict",
-        ".mm-zone-badge--unknown",
-        ".mm-tabs",
-        ".mm-overview-workspace",
-        ".mm-survival-grid",
-        ".mm-prop-table",
-    ]) {
-        assert.match(styles, new RegExp(expected.replace(/[.[\]]/g, "\\$&")));
-    }
+        ".mm-profile-selector", ".mm-current-config", ".mm-revision-grid", ".mm-gauge",
+        ".mm-gauge__meter", ".mm-zone-badge--safe", ".mm-zone-badge--caution",
+        ".mm-zone-badge--danger", ".mm-zone-badge--too-strict", ".mm-zone-badge--unknown",
+        ".mm-tabs", ".mm-overview-workspace", ".mm-survival-grid", ".mm-prop-table",
+    ]) assert.match(styles, new RegExp(expected.replace(/[.[\]]/g, "\\$&")));
     assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
     assert.doesNotMatch(styles, /#[0-9a-f]{3,8}/iu);
 });

@@ -41,19 +41,19 @@ test("overview owns the shared card and the page places five tabs before profile
 
 test("configuration workspace renders seven compact numbered card summaries", async () => {
     const source = await readSource("MoneyManagementConfigurationWorkspace.jsx");
-    for (const icon of ["01", "02", "03", "04", "05", "06", "07"]) {
-        assert.match(source, new RegExp(`icon="${icon}"`));
-    }
+    for (const icon of ["01", "02", "03", "04", "05", "06", "07"]) assert.match(source, new RegExp(`icon="${icon}"`));
     assert.match(source, /mm-config-card-heading/);
 });
 
-test("risk primitive renders a semicircle meter with a needle", async () => {
+test("risk primitive renders an explicitly labelled compact utilization bar with disclosure", async () => {
     const [source, styles] = await Promise.all([
         readSource("MoneyManagementRiskPrimitives.jsx"),
-        readFile(new URL("../../styles/money-management.css", import.meta.url), "utf8"),
+        readFile(new URL("../../styles/money-management-overview.css", import.meta.url), "utf8"),
     ]);
-    assert.match(source, /--mm-gauge-angle/);
-    assert.match(source, /mm-gauge__needle/);
-    assert.match(styles, /conic-gradient/);
-    assert.match(styles, /border-radius: 136px 136px 0 0/);
+    assert.match(source, /LIMIT UTILIZATION（上限使用率）/);
+    assert.match(source, /CURRENT VALUE（現在値）/);
+    assert.match(source, /VIEW RISK DETAILS（リスク詳細を表示）/);
+    assert.match(source, /percent === null \? "UNKNOWN"/);
+    assert.match(styles, /mm-gauge__meter-track/);
+    assert.doesNotMatch(source, /percent === null \? "0/);
 });
