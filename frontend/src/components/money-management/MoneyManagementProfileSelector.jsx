@@ -15,7 +15,7 @@ export default function MoneyManagementProfileSelector({ profile, onChange, effe
             className="mm-profile-selector"
         >
             <div className="mm-profile-selector__heading">
-                <h2>MONEY MANAGEMENT</h2>
+                <h2>MONEY MANAGEMENT（資金管理）</h2>
                 <p>
                     表示プロファイルを選択します。切替はRuntime・SavedMode・注文権限を
                     変更しません。
@@ -48,10 +48,10 @@ export default function MoneyManagementProfileSelector({ profile, onChange, effe
                 ))}
             </div>
             <div className="mm-profile-context" aria-label="Profile authority context">
-                <div><span>VIEWING PROFILE</span><strong>{MM_PROFILE_LABEL[profile]}</strong></div>
-                <div><span>EFFECTIVE RUNTIME PROFILE</span><strong>{effectiveProfile}</strong></div>
-                <div><span>MODE</span><strong>{mode}</strong></div>
-                <div><span>DATA FRESHNESS</span><strong>{freshness}</strong></div>
+                <div><span>VIEWING PROFILE（選択プロファイル）</span><strong>{MM_PROFILE_LABEL[profile]}</strong></div>
+                <div><span>EFFECTIVE RUNTIME PROFILE（実行時プロファイル）</span><strong>{effectiveProfile}</strong></div>
+                <div><span>MODE（モード）</span><strong>{mode}</strong></div>
+                <div><span>DATA FRESHNESS（データ鮮度）</span><strong>{freshness}</strong></div>
             </div>
             <p className="mm-profile-selector__note">
                 VIEWING_PROFILE / EDITING_PROFILE / SAVED_PROFILE /

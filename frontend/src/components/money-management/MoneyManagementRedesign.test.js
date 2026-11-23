@@ -108,7 +108,7 @@ test("design reconciliation exposes compact explanations, interactions, preview 
         readSource("MoneyManagementRiskVisualization.jsx"),
     ]);
     for (const label of ["EFFECTIVE MM VALUES", "MM EFFECT EXPLANATION", "RULE INTERACTION", "PREVIEW CHANGES", "CONFIGURATION PROVENANCE", "RUNTIME DETAILS"]) assert.match(current, new RegExp(label));
-    for (const action of ["Preview Changes", "Reset", "Discard", "Save Settings"]) assert.match(current, new RegExp(action));
+    for (const action of ["PREVIEW CHANGES", "RESET", "DISCARD CHANGES", "SAVE CONFIGURATION"]) assert.match(current, new RegExp(action));
     assert.match(card, /type="range"/);
     assert.match(card, /sliderValue/);
     assert.match(workspace, /UNSAVED/);

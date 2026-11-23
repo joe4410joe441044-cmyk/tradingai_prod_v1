@@ -7,12 +7,23 @@ function valueCell(value, unit) {
     return <>{String(value)}{unit && <small>{unit}</small>}</>;
 }
 
+const SUMMARY_LABEL_JA = Object.freeze({
+    "Viewing Profile": "選択プロファイル",
+    "Saved Profile": "保存プロファイル",
+    "MM Status": "MM状態",
+    "Applied Status": "適用状態",
+    "Configuration Revision": "設定リビジョン",
+    "Active Rules": "有効ルール",
+    "Inactive Rules": "無効ルール",
+    "Warnings": "警告",
+});
+
 function Summary({ rows }) {
     return (
         <div className="mm-current-summary-grid" aria-label="Compact current MM summary">
             {rows.map((row) => (
                 <article className="mm-current-summary" data-tone={row.tone} key={row.label}>
-                    <span>{row.label}</span>
+                    <span>{row.label}{SUMMARY_LABEL_JA[row.label] ? "（" + SUMMARY_LABEL_JA[row.label] + "）" : ""}</span>
                     <strong>{row.value}</strong>
                 </article>
             ))}
@@ -49,13 +60,14 @@ export default function MoneyManagementCurrentConfiguration({
     onOpenConfiguration,
     onReset,
     onSave,
+    overviewOnly = false,
 }) {
     const preview = reconciliation.preview;
     return (
         <section aria-label="Current Money Management configuration" className="mm-current-config">
             <header className="mm-current-config__header">
                 <div>
-                    <h2>CURRENT MM CONFIGURATION</h2>
+                    <h2>CURRENT MM CONFIGURATION（現在のMM設定）</h2>
                     <p>Compact authority summary / 詳細はアコーディオンで確認</p>
                 </div>
                 <div className="mm-current-config__badges">
@@ -70,12 +82,12 @@ export default function MoneyManagementCurrentConfiguration({
 
             <div className="mm-current-detail-stack">
                 <details className="mm-current-detail" data-panel="effective-values">
-                    <summary>EFFECTIVE MM VALUES <span>Configured / Effective / Current</span></summary>
+                    <summary>EFFECTIVE MM VALUES（有効なMM値） <span>Configured / Effective / Current</span></summary>
                     <div className="mm-current-detail__body"><EffectiveValues fields={model.fields} /></div>
                 </details>
 
                 <details className="mm-current-detail" data-panel="effect-explanation">
-                    <summary>MM EFFECT EXPLANATION <span>決定論的な設定効果</span></summary>
+                    <summary>MM EFFECT EXPLANATION（MM効果説明） <span>決定論的な設定効果</span></summary>
                     <div className="mm-current-detail__body mm-effect-grid">
                         {reconciliation.effects.map((effect) => (
                             <article className="mm-effect-card" key={effect.id}>
@@ -92,7 +104,7 @@ export default function MoneyManagementCurrentConfiguration({
                 </details>
 
                 <details className="mm-current-detail" data-panel="rule-interaction">
-                    <summary>RULE INTERACTION <span>Backend Authority優先</span></summary>
+                    <summary>RULE INTERACTION（ルール間の関係） <span>Backend Authority優先</span></summary>
                     <div className="mm-current-detail__body">
                         <dl className="mm-rule-interaction-grid">
                             {reconciliation.ruleInteraction.map((row) => (
@@ -104,7 +116,7 @@ export default function MoneyManagementCurrentConfiguration({
                 </details>
 
                 <details className="mm-current-detail" data-panel="preview-changes" open={preview.active}>
-                    <summary>PREVIEW CHANGES <span>{preview.active ? "UNSAVED CHANGES" : preview.status}</span></summary>
+                    <summary>PREVIEW CHANGES（変更プレビュー） <span>{preview.active ? "UNSAVED CHANGES" : preview.status}</span></summary>
                     <div className="mm-current-detail__body">
                         {preview.rows.length ? (
                             <div className="mm-preview-comparison">
@@ -118,18 +130,24 @@ export default function MoneyManagementCurrentConfiguration({
                                 ))}
                             </div>
                         ) : <p className="mm-value--unavailable">NO UNSAVED CHANGES</p>}
-                        <div className="mm-action-row mm-preview-actions">
-                            <button onClick={onOpenConfiguration} type="button">Preview Changes</button>
-                            <button disabled={!preview.active} onClick={onReset} type="button">Reset</button>
-                            <button disabled={!preview.active} onClick={onReset} type="button">Discard</button>
-                            <button disabled={!preview.active || Boolean(preview.saveDisabledReason)} onClick={() => void onSave?.()} type="button">Save Settings</button>
-                        </div>
+                        {overviewOnly ? (
+                            <div className="mm-action-row mm-preview-actions">
+                                <button onClick={onOpenConfiguration} type="button">OPEN CONFIGURATION（設定を開く）</button>
+                            </div>
+                        ) : (
+                            <div className="mm-action-row mm-preview-actions">
+                                <button onClick={onOpenConfiguration} type="button">PREVIEW CHANGES（変更をプレビュー）</button>
+                                <button disabled={!preview.active} onClick={onReset} type="button">RESET（保存値へ戻す）</button>
+                                <button disabled={!preview.active} onClick={onReset} type="button">DISCARD CHANGES（変更を破棄）</button>
+                                <button disabled={!preview.active || Boolean(preview.saveDisabledReason)} onClick={() => void onSave?.()} type="button">SAVE CONFIGURATION（設定を保存）</button>
+                            </div>
+                        )}
                         {preview.saveDisabledReason && preview.active && <p className="mm-disabled-reason">{preview.saveDisabledReason}</p>}
                     </div>
                 </details>
 
                 <details className="mm-current-detail" data-panel="provenance">
-                    <summary>CONFIGURATION PROVENANCE <span>Revision / Source</span></summary>
+                    <summary>CONFIGURATION PROVENANCE（設定値の出所） <span>Revision / Source</span></summary>
                     <div className="mm-current-detail__body">
                         <div className="mm-revision-grid">
                             {model.revisions.map((revision) => (
@@ -143,7 +161,7 @@ export default function MoneyManagementCurrentConfiguration({
                 </details>
 
                 <details className="mm-current-detail" data-panel="runtime-details">
-                    <summary>RUNTIME DETAILS <span>Block / Warning / Permission</span></summary>
+                    <summary>RUNTIME DETAILS（実行時詳細） <span>Block / Warning / Permission</span></summary>
                     <div className="mm-current-detail__body mm-runtime-detail-grid">
                         <section className="mm-current-side-block"><h3>ROOT BLOCKER</h3><p className={model.rootBlocker === "NONE" ? "mm-value--unavailable" : "mm-value--danger"}>{model.rootBlocker}</p></section>
                         <section className="mm-current-side-block"><h3>ENTRY PERMISSION</h3><MoneyManagementZoneBadge label={model.entryPermission} zone={model.entryPermission === "ALLOW" ? "SAFE_ZONE" : model.entryPermission === "BLOCK" ? "DANGER_ZONE" : "UNKNOWN"} /></section>

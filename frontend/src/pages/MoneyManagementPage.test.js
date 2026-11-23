@@ -31,13 +31,12 @@ test("Money Management shell defines the complete R1 card layout", () => {
     assert.equal(new Set(MONEY_MANAGEMENT_CARD_TITLES).size, 17);
 });
 
-test("page composes profile selector, current config, gauges, and four tabs", async () => {
+test("page composes overview-first five-tab Money Management workspaces", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     for (const expected of [
         "MoneyManagementHeader",
         "MoneyManagementProfileSelector",
-        "MoneyManagementCurrentConfiguration",
-        "MoneyManagementRiskVisualization",
+        "MoneyManagementOverviewWorkspace",
         "MoneyManagementConfigurationWorkspace",
         "MoneyManagementPropChallengeWorkspace",
         "MoneyManagementMonitoringWorkspace",
@@ -49,6 +48,7 @@ test("page composes profile selector, current config, gauges, and four tabs", as
         "MM_PROFILE",
         "useMoneyManagement",
         "viewModel.banner",
+        "OVERVIEW",
         "CONFIGURATION",
         "MONITORING",
         "SIMULATION",
@@ -56,18 +56,19 @@ test("page composes profile selector, current config, gauges, and four tabs", as
     ]) {
         assert.match(source, new RegExp(expected));
     }
+    assert.match(source, /useState\("OVERVIEW"\)/);
+    assert.equal((source.match(/Object\.freeze\(\{ id:/g) ?? []).length, 5);
     assert.doesNotMatch(source, /console\.|canvas|<svg|<table|<form/iu);
 });
 
-test("page renders profile > current config > gauges > tabs in order", async () => {
+test("page renders five tabs above profile and overview before editing workspaces", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     const markers = [
         "<MoneyManagementHeader",
+        "<nav aria-label=\"Money Management sections\" className=\"mm-tabs\" role=\"tablist\">",
         "<MoneyManagementProfileSelector",
-        "<MoneyManagementCurrentConfiguration",
-        "<MoneyManagementRiskVisualization",
-        "<nav aria-label=\"Money Management sections\" className=\"mm-tabs\">",
-        "<section className=\"mm-tab-panel\"",
+        "<section",
+        "<MoneyManagementOverviewWorkspace",
         "<MoneyManagementConfigurationWorkspace",
         "<MoneyManagementPropChallengeWorkspace",
         "<MoneyManagementMonitoringWorkspace",
@@ -84,11 +85,31 @@ test("page renders profile > current config > gauges > tabs in order", async () 
     }
 });
 
-test("PROP profile does not reuse NORMAL MM gauges in the page", async () => {
+test("five-tab navigation preserves ARIA selection and keyboard operation", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
-    assert.match(source, /!isProp && <MoneyManagementRiskVisualization/);
-    assert.match(source, /isProp && \(/);
-    assert.match(source, /PROP Contract AuthorityはMM\/Executionへ未接続/);
+    for (const expected of [
+        'role="tablist"',
+        'role="tab"',
+        'role="tabpanel"',
+        "aria-selected",
+        "aria-controls",
+        "ArrowLeft",
+        "ArrowRight",
+        "Home",
+        "End",
+        "tabIndex",
+    ]) {
+        assert.match(source, new RegExp(expected));
+    }
+});
+
+test("PROP profile does not reuse NORMAL MM gauges in overview", async () => {
+    const overview = await readSource(
+        "../components/money-management/MoneyManagementOverviewWorkspace.jsx",
+    );
+    assert.match(overview, /!isProp && <MoneyManagementRiskVisualization/);
+    assert.match(overview, /isProp && \(/);
+    assert.match(overview, /PROP Contract AuthorityはMM\/Executionへ未接続/);
 });
 
 test("CardShell supports one header, loading, content, and placeholder states", async () => {
@@ -135,7 +156,7 @@ test("compact status bar and responsive layout retain console primitives", async
             new RegExp(reused),
         );
     }
-    assert.match(styles, /repeat\(4, minmax\(0, 1fr\)\)/);
+    assert.match(styles, /repeat\(5, minmax\(0, 1fr\)\)/);
     assert.match(styles, /repeat\(2, minmax\(0, 1fr\)\)/);
     assert.match(styles, /@media \(max-width: 1100px\)/);
     assert.doesNotMatch(styles, /#[0-9a-f]{3,8}/iu);
@@ -155,6 +176,7 @@ test("redesign adds the dark console gauge, zone, and tab surfaces", async () =>
         ".mm-zone-badge--too-strict",
         ".mm-zone-badge--unknown",
         ".mm-tabs",
+        ".mm-overview-workspace",
         ".mm-survival-grid",
         ".mm-prop-table",
     ]) {

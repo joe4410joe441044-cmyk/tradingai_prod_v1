@@ -6,6 +6,32 @@ import {
     SMALL_ACCOUNT_CONFIGURATION_SECTION_LABEL,
 } from "../../features/money-management/view/moneyManagementInteractionViewModel";
 
+const FIELD_LABEL_JA = Object.freeze({
+    enabled: "資金管理を有効化",
+    compoundingEnabled: "複利運用",
+    dailyWarningPercent: "日次警告",
+    dailyBlockPercent: "日次ブロック",
+    weeklyWarningPercent: "週次警告",
+    weeklyBlockPercent: "週次ブロック",
+    monthlyWarningPercent: "月次警告",
+    monthlyBlockPercent: "月次ブロック",
+    maximumDrawdownPercent: "最大ドローダウン",
+    totalExposurePercent: "総エクスポージャー上限",
+    riskPerTradePercent: "1取引リスク",
+    maximumPositionNotional: "最大ポジション想定元本",
+    singleSymbolExposurePercent: "単一銘柄エクスポージャー",
+    smallAccountMinimumContractMode: "少額口座モード",
+    smallAccountAllowedSymbol: "許可銘柄",
+    smallAccountMaxContracts: "最大契約数",
+    smallAccountMaxRiskPercent: "最大リスク率",
+    smallAccountMaxAbsoluteRiskUsdt: "最大絶対リスク",
+    smallAccountMaxLeverage: "最大レバレッジ",
+    smallAccountRequireIsolated: "分離マージン必須",
+    smallAccountRequireFlatBeforeEntry: "新規前フラット必須",
+    smallAccountRequireNoPending: "保留注文なし必須",
+    smallAccountRequireManualSelection: "手動選択必須",
+});
+
 const SLIDER_CONFIG = Object.freeze({
     dailyWarningPercent: { min: "0.1", max: "10", step: "0.01", unit: "%" },
     dailyBlockPercent: { min: "0.2", max: "15", step: "0.01", unit: "%" },
@@ -54,10 +80,11 @@ function ConfigurationField({
         : field.type === "symbol"
             ? "text"
             : "decimal";
+    const toggleState = value === true ? "ON" : value === false ? "OFF" : "UNKNOWN";
     return (
         <div className="mm-configuration-field">
             <label htmlFor={inputId}>
-                {field.label}
+                {field.label}{FIELD_LABEL_JA[field.key] ? "（" + FIELD_LABEL_JA[field.key] + "）" : ""}
                 {safetyFixed && (
                     <span className="mm-safety-fixed-badge">SAFETY FIXED</span>
                 )}
@@ -75,7 +102,7 @@ function ConfigurationField({
                     />
                     {field.key === "smallAccountMinimumContractMode" && (
                         <span data-testid="small-account-mode-toggle-state">
-                            {value === true ? "ON" : value === false ? "OFF" : "UNKNOWN"}
+                            {toggleState}{toggleState === "ON" ? "（有効）" : toggleState === "OFF" ? "（無効）" : "（不明）"}
                         </span>
                     )}
                     {safetyFixed && (
@@ -162,6 +189,7 @@ export default function MoneyManagementConfigurationCard({
     onReset,
     onSave,
     sections = null,
+    showActions = true,
     title = "Configuration",
 }) {
     const [feedback, setFeedback] = useState(null);
@@ -218,15 +246,15 @@ export default function MoneyManagementConfigurationCard({
             <p>Standard risk ≤1%; above 1% up to 5% is elevated leveraged-futures configuration. Exposure above 100% up to 500% is gross notional / equity and requires explicit operator configuration.</p>
             <dl className="mm-configuration-meta">
                 <div>
-                    <dt>Backend Revision</dt>
+                    <dt>Backend Revision（設定リビジョン）</dt>
                     <dd>{configuration.revision}</dd>
                 </div>
                 <div>
-                    <dt>Backend Source</dt>
+                    <dt>Backend Source（設定元）</dt>
                     <dd>{configuration.source}</dd>
                 </div>
                 <div>
-                    <dt>Draft Status</dt>
+                    <dt>Draft Status（編集状態）</dt>
                     <dd
                         data-status={configuration.draftStatus}
                     >
@@ -267,7 +295,8 @@ export default function MoneyManagementConfigurationCard({
                     </div>
                 </section>
             )}
-            <div className="mm-action-row">
+            {showActions && (
+                <div className="mm-action-row">
                 <button
                     disabled={Boolean(configuration.resetDisabledReason)}
                     onClick={reset}
@@ -284,7 +313,8 @@ export default function MoneyManagementConfigurationCard({
                 >
                     Save Configuration
                 </button>
-            </div>
+                </div>
+            )}
             {showDisabledReason && (
                 <p className="mm-disabled-reason">
                     {configuration.saveDisabledReason}

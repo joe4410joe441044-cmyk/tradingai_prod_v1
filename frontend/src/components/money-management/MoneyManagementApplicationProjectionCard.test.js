@@ -24,13 +24,19 @@ test("shared application projection card exposes status, comparison, projection,
     assert.doesNotMatch(source, /botStart|placeOrder|createOrder|setLeverage/);
 });
 
-test("page places the shared card after four tabs and before selected content", async () => {
-    const source = await readFile(new URL("../../pages/MoneyManagementPage.jsx", import.meta.url), "utf8");
-    const tabs = source.indexOf('<nav aria-label="Money Management sections" className="mm-tabs">');
-    const shared = source.indexOf("<MoneyManagementApplicationProjectionCard");
-    const panel = source.indexOf('<section className="mm-tab-panel"');
-    assert.ok(tabs >= 0 && shared > tabs && panel > shared);
-    assert.match(source, /createMoneyManagementApplicationProjectionViewModel/);
+test("overview owns the shared card and the page places five tabs before profile and content", async () => {
+    const [page, overview] = await Promise.all([
+        readFile(new URL("../../pages/MoneyManagementPage.jsx", import.meta.url), "utf8"),
+        readSource("MoneyManagementOverviewWorkspace.jsx"),
+    ]);
+    const tabs = page.indexOf(`<nav aria-label="Money Management sections" className="mm-tabs" role="tablist">`);
+    const profile = page.indexOf("<MoneyManagementProfileSelector");
+    const panel = page.indexOf("className=\"mm-tab-panel\"");
+    assert.ok(tabs >= 0 && profile > tabs && panel > profile);
+    assert.match(page, /MoneyManagementOverviewWorkspace/);
+    assert.match(page, /createMoneyManagementApplicationProjectionViewModel/);
+    assert.match(overview, /<MoneyManagementApplicationProjectionCard/);
+    assert.match(overview, /overviewOnly/);
 });
 
 test("configuration workspace renders seven compact numbered card summaries", async () => {

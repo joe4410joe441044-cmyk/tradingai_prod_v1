@@ -56,11 +56,11 @@ export function MoneyManagementRiskGauge({ gauge }) {
     const percent = meterPercent(gauge);
     const tone = MM_ZONE_TONE[gauge.zone] ?? "unknown";
     const rows = [
-        ["Configured", gauge.configured, gauge.unit, "CONFIGURED"],
-        ["Effective", gauge.effective, gauge.unit, "EFFECTIVE"],
-        ["Current", gauge.current, gauge.unit, "CURRENT"],
-        ["Limit", gauge.limit, gauge.unit, "LIMIT"],
-        ["Buffer", gauge.buffer, gauge.unit, "BUFFER"],
+        ["Configured（設定値）", gauge.configured, gauge.unit, "CONFIGURED"],
+        ["Effective（有効値）", gauge.effective, gauge.unit, "EFFECTIVE"],
+        ["Current（現在値）", gauge.current, gauge.unit, "CURRENT"],
+        ["Limit（上限）", gauge.limit, gauge.unit, "LIMIT"],
+        ["Buffer（残余余力）", gauge.buffer, gauge.unit, "BUFFER"],
     ];
     return (
         <article
@@ -72,7 +72,7 @@ export function MoneyManagementRiskGauge({ gauge }) {
                     <h3 className="mm-gauge__title">{gauge.label}</h3>
                     <p className="mm-gauge__subtitle">{gauge.labelJa}</p>
                 </div>
-                <MoneyManagementZoneBadge zone={gauge.zone} />
+                <MoneyManagementZoneBadge showJapanese zone={gauge.zone} />
             </header>
             <div
                 aria-label={`${gauge.label} utilization ${percent === null ? "unknown" : `${percent.toFixed(0)} percent`}`}
@@ -108,7 +108,7 @@ export function MoneyManagementRiskGauge({ gauge }) {
                     );
                 })}
             </dl>
-            <p className="mm-gauge__reason"><strong>WHY THIS ZONE?</strong> {gauge.zoneReason}</p>
+            <p className="mm-gauge__reason"><strong>WHY THIS ZONE?（この判定の理由）</strong> {gauge.zoneReason}</p>
             <p className="mm-gauge__meta">
                 <span>SOURCE {gauge.source}</span>
                 <span>FRESHNESS {gauge.freshness}</span>

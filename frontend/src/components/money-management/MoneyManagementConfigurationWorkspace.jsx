@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { MONEY_MANAGEMENT_CONFIGURATION_SECTION } from "../../features/money-management/view/moneyManagementInteractionViewModel.js";
 import MoneyManagementConfigurationCard from "./MoneyManagementConfigurationCard";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
@@ -7,16 +9,16 @@ function readValue(source, key) {
     return value === null || value === undefined || value === "" ? null : value;
 }
 
-function AccordionCard({ children, icon = "MM", meta = null, open = false, state = {}, summary = null, title }) {
+function AccordionCard({ children, icon = "MM", meta = null, open = false, state = {}, summary = null, title, titleJa }) {
     return (
         <details className="mm-config-accordion" open={open}>
             <summary>
                 <span className="mm-config-card-heading">
                     <span aria-hidden="true" className="mm-config-card-icon">{icon}</span>
-                    <span><strong>{title}</strong>{summary && <small>{summary}</small>}</span>
+                    <span><strong>{title}</strong>{titleJa && <small>（{titleJa}）</small>}{summary && <small>{summary}</small>}</span>
                 </span>
                 <span className="mm-accordion-meta">
-                    <span>{state.mode ?? "READ ONLY"}</span>
+                    <span data-state={String(state.mode ?? "READ ONLY").replaceAll(" ", "_")}>{state.mode ?? "READ ONLY"}</span>
                     <span>ZONE {state.zone ?? "UNKNOWN"}</span>
                     <span>WARN {state.warningCount ?? 0}</span>
                     <span>BLOCK {state.blocked ? "YES" : "NO"}</span>
@@ -65,6 +67,7 @@ export default function MoneyManagementConfigurationWorkspace({
     status,
     survival,
 }) {
+    const [footerFeedback, setFooterFeedback] = useState(null);
     const positionRows = [
         ["Maximum Position Notional", readValue(configuration, "maximumPositionNotional"), "USDT"],
         ["Maximum Leverage", readValue(configuration, "maximumLeverage"), "x"],
@@ -80,6 +83,23 @@ export default function MoneyManagementConfigurationWorkspace({
         blocked: Array.isArray(status?.blockReasons) && status.blockReasons.length > 0,
         dirty: interaction.configuration.dirty,
     };
+    const dirty = interaction.configuration.dirty;
+    const fieldErrorCount = Object.keys(interaction.configuration.fieldErrors ?? {}).length;
+    const previewChanges = () => setFooterFeedback(dirty
+        ? "UNSAVED CHANGES（未保存の変更）— 編集内容はOverviewの効果予測にも反映されます。"
+        : "NO UNSAVED CHANGES（未保存の変更なし）");
+    const validate = () => setFooterFeedback(fieldErrorCount === 0
+        ? "VALIDATION PASS（検証成功）— 保存とRuntime適用は別状態です。"
+        : "VALIDATION BLOCKED（検証不可）— " + fieldErrorCount + " field error(s)");
+    const save = async () => {
+        const result = await moneyManagement.saveConfiguration();
+        setFooterFeedback(result?.ok
+            ? "SAVED（保存済み）— Runtime APPLIEDは別途確認が必要です。"
+            : result?.readOnlyPreview
+                ? "READ ONLY PREVIEW（閲覧専用Preview）— 保存リクエストは送信されません。"
+                : "SAVE NOT COMPLETED（保存未完了）");
+    };
+
     const advancedRows = [
         ["Maximum Leverage", readValue(configuration, "maximumLeverage"), "x"],
         ["Maximum Position Notional", readValue(configuration, "maximumPositionNotional"), "USDT"],
@@ -101,7 +121,7 @@ export default function MoneyManagementConfigurationWorkspace({
                 meta={`REV ${interaction.configuration.revision}`}
                 state={headerState}
                 summary={`Risk ${readValue(configuration, "riskPerTradePercent") ?? "UNKNOWN"}% / Daily ${readValue(configuration, "dailyBlockPercent") ?? "UNKNOWN"}% / DD ${readValue(configuration, "maximumDrawdownPercent") ?? "UNKNOWN"}%`}
-                title="BASIC MM"
+                title="BASIC MM" titleJa="基本資金管理"
             >
                 <MoneyManagementConfigurationCard
                     authoritativeConfiguration={configuration}
@@ -111,7 +131,8 @@ export default function MoneyManagementConfigurationWorkspace({
                     onReset={moneyManagement.resetConfigurationDraft}
                     onSave={moneyManagement.saveConfiguration}
                     sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.CORE]}
-                    title="BASIC MM"
+                    showActions={false}
+                    title="BASIC MM" titleJa="基本資金管理"
                 />
             </AccordionCard>
 
@@ -122,7 +143,7 @@ export default function MoneyManagementConfigurationWorkspace({
                     ? "CONFIGURED ON / EFFECTIVE UNKNOWN"
                     : "CONFIGURED OFF"}
                 state={{ ...headerState, mode: configuration?.smallAccountMinimumContractMode === true ? "ON" : "OFF" }}
-                title="SMALL ACCOUNT MM"
+                title="SMALL ACCOUNT MM" titleJa="少額口座MM"
             >
                 <MoneyManagementConfigurationCard
                     authoritativeConfiguration={configuration}
@@ -132,7 +153,8 @@ export default function MoneyManagementConfigurationWorkspace({
                     onReset={moneyManagement.resetConfigurationDraft}
                     onSave={moneyManagement.saveConfiguration}
                     sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT]}
-                    title="SMALL ACCOUNT MM"
+                    showActions={false}
+                    title="SMALL ACCOUNT MM" titleJa="少額口座MM"
                 />
                 <div className="mm-operation-notice">
                     <strong>CONFIGURED ≠ EFFECTIVE</strong>
@@ -148,7 +170,7 @@ export default function MoneyManagementConfigurationWorkspace({
                 icon="03"
                 meta="CALCULATOR IN SIMULATION TAB"
                 summary={`Notional ${readValue(configuration, "maximumPositionNotional") ?? "UNKNOWN"} USDT / Leverage ${readValue(configuration, "maximumLeverage") ?? "UNKNOWN"}x`}
-                title="POSITION SIZING"
+                title="POSITION SIZING" titleJa="ポジションサイズ"
             >
                 <MetricList rows={positionRows} />
                 <p className="mm-current-field__note">
@@ -157,14 +179,14 @@ export default function MoneyManagementConfigurationWorkspace({
                 </p>
             </AccordionCard>
 
-            <AccordionCard icon="04" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="KELLY CRITERION">
+            <AccordionCard icon="04" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="KELLY CRITERION" titleJa="ケリー基準">
                 <UnavailableFeature
                     description="Kelly allocation is not exposed or applied by the current MM backend. No Kelly fraction is calculated or shown."
                     id="kelly"
                 />
             </AccordionCard>
 
-            <AccordionCard icon="05" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="BALSARA RISK OF RUIN">
+            <AccordionCard icon="05" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="BALSARA RISK OF RUIN" titleJa="バルサラ破産確率">
                 <UnavailableFeature
                     description="Balsara risk of ruin is not implemented/calibrated. A probability is not displayed."
                     id="balsara"
@@ -175,7 +197,7 @@ export default function MoneyManagementConfigurationWorkspace({
                 icon="06"
                 meta={`${survival.groups.length} GROUPS`}
                 summary={`Remaining budget ${readValue(status?.metrics, "riskBudgetRemaining") ?? "UNKNOWN"} USDT / ${status?.riskState ?? "UNKNOWN"}`}
-                title="ACCOUNT SURVIVAL MM"
+                title="ACCOUNT SURVIVAL MM" titleJa="口座存続MM"
             >
                 <p className="mm-current-field__note">
                     NORMALでは任意の予防的MM。PROPでは主要な内部防御機能として
@@ -217,13 +239,28 @@ export default function MoneyManagementConfigurationWorkspace({
                 </div>
             </AccordionCard>
 
-            <AccordionCard icon="07" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM">
+            <AccordionCard icon="07" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM" titleJa="高度資金管理">
                 <MetricList rows={advancedRows} />
                 <p className="mm-current-field__note">
                     Backend config responseに存在しない高度設定はUNKNOWNです。
                     保存契約を変更せずに新しい制御を有効化しません。
                 </p>
             </AccordionCard>
+
+            <footer className="mm-configuration-footer" aria-label="Configuration actions">
+                <div>
+                    <strong>EDITING SUMMARY（編集中の変更）</strong>
+                    <span>{dirty ? "UNSAVED（未保存）" : "SAVED（保存済み）"} · ERRORS {fieldErrorCount}</span>
+                </div>
+                <div className="mm-action-row">
+                    <button disabled={!dirty} onClick={moneyManagement.resetConfigurationDraft} type="button">RESET（保存値へ戻す）</button>
+                    <button disabled={!dirty} onClick={moneyManagement.resetConfigurationDraft} type="button">DISCARD CHANGES（変更を破棄）</button>
+                    <button onClick={previewChanges} type="button">PREVIEW CHANGES（変更をプレビュー）</button>
+                    <button onClick={validate} type="button">VALIDATE（設定を検証）</button>
+                    <button disabled={moneyManagement.isReadOnlyPreview || Boolean(interaction.configuration.saveDisabledReason)} onClick={() => void save()} type="button">{moneyManagement.isReadOnlyPreview ? "SAVE DISABLED IN PREVIEW" : "SAVE CONFIGURATION（設定を保存）"}</button>
+                </div>
+                {footerFeedback && <p aria-live="polite">{footerFeedback}</p>}
+            </footer>
         </section>
     );
 }

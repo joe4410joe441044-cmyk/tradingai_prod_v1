@@ -8,7 +8,7 @@ export default function MoneyManagementRiskVisualization({ model }) {
         >
             <header className="mm-section-header">
                 <div>
-                    <h2>MM RISK VISUALIZATION</h2>
+                    <h2>MM RISK VISUALIZATION（MMリスク可視化）</h2>
                     <p>
                         SETTING_SAFETY / LIMIT_UTILIZATION / SURVIVAL_BUFFER。
                         UNKNOWNはSAFEへ変換しません。
@@ -27,7 +27,7 @@ export default function MoneyManagementRiskVisualization({ model }) {
 
             <details className="mm-disclosure mm-expanded-gauges">
                 <summary>
-                    ALL RISK GAUGES（詳細メトリクス）
+                    ALL RISK GAUGES（全リスクゲージ詳細）
                 </summary>
                 <div className="mm-disclosure__content">
                     <div className="mm-gauge-grid mm-gauge-grid--compact">
