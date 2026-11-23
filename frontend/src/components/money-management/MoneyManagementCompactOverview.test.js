@@ -88,7 +88,7 @@ test("PROP Overview is dedicated, read-only, and never receives NORMAL visual co
     const [overview, prop] = await Promise.all([readSource("MoneyManagementOverviewWorkspace.jsx"), readSource("MoneyManagementPropOverview.jsx")]);
     assert.match(overview, /!isProp && <MoneyManagementNormalVisualOverview/);
     assert.match(overview, /isProp && <MoneyManagementPropOverview/);
-    for (const label of ["PROP CHALLENGE STATUS", "CHALLENGE PROGRESS", "PROP RISK LIMITS", "CONTRACT RULES", "CHALLENGE PROJECTION", "PROP CONNECTION &amp; AUTHORITY"]) assert.match(prop, new RegExp(label));
+    for (const label of ["PROP CONFIGURATION", "PROP PROGRESS &amp; RISK", "PROP EFFECT VISUALIZATION", "VIEW CONTRACT DETAILS", "CHALLENGE PROJECTION", "PROP CONNECTION &amp; AUTHORITY"]) assert.match(prop, new RegExp(label));
     assert.doesNotMatch(prop, /MoneyManagementNormalVisualOverview|MoneyManagementCompactRiskVisualization|placeOrder|createOrder|saveConfiguration|fetch\(/);
 });
 
@@ -128,4 +128,32 @@ test("Phase 4 internal tabs use five restrained responsive gradients", async () 
     assert.match(styles, /font-size:clamp\(16px,1\.05vw,20px\)/);
     assert.match(styles, /overflow-x:auto/);
     assert.doesNotMatch(styles, /#[0-9a-f]{3,8}/iu);
+});
+
+test("PROP unified overview preserves fail-closed cards and authority", async () => {
+    const [prop, styles] = await Promise.all([
+        readSource("MoneyManagementPropOverview.jsx"),
+        readFile(new URL("../../styles/money-management-prop-visual.css", import.meta.url), "utf8"),
+    ]);
+    assert.equal((prop.match(/<PropConfigurationCard /g) ?? []).length, 4);
+    assert.equal((prop.match(/<PropRiskCard /g) ?? []).length, 6);
+    for (const value of ["NOT SELECTED", "NOT CONFIGURED", "NOT CONNECTED", "INSUFFICIENT DATA", "UNKNOWN"]) assert.match(prop, new RegExp(value));
+    assert.match(prop, /UNKNOWN is not converted to 0% or SAFE/);
+    assert.match(prop, /NORMAL MM values are not reused as PROP contract facts/);
+    assert.doesNotMatch(prop, /current\.fields|riskPerTrade|saveConfiguration|fetch\(|placeOrder|createOrder/);
+    assert.match(styles, /repeat\(4,minmax\(0,1fr\)\)/);
+    assert.match(styles, /repeat\(3,minmax\(0,1fr\)\)/);
+    assert.doesNotMatch(styles, /#[0-9a-f]{3,8}/iu);
+});
+
+test("PROP visualization is compact, single-select, resettable, and example-isolated", async () => {
+    const prop = await readSource("MoneyManagementPropOverview.jsx");
+    assert.match(prop, /const \[activeVisualization, setActiveVisualization\] = useState\(null\)/);
+    assert.match(prop, /active === id \? null : id/);
+    assert.match(prop, /setActiveVisualization\(null\)/);
+    assert.match(prop, /aria-expanded=\{activeVisualization === choice\.id\}/);
+    assert.match(prop, /key=\{`\$\{activeVisualization\}-\$\{visualMode\}`\}/);
+    assert.match(prop, /EXAMPLE · DEMO/);
+    assert.match(prop, /Runtime・Saved・Contract・Execution Authorityへ書き込みません/);
+    for (const label of ["CHALLENGE PROGRESS", "LOSS LIMIT FLOW", "CHALLENGE PROJECTION"]) assert.match(prop, new RegExp(label));
 });
