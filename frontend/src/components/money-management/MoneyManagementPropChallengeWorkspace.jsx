@@ -1,9 +1,42 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import {
     createPropChallengeViewModel,
 } from "../../features/money-management/view/moneyManagementAuthorityViewModel.js";
+import {
+    createPropRiskImpactPreview,
+    discardPropDraft,
+    isPropConfigurationDirty,
+    loadPropConfiguration,
+    loadPropDraft,
+    PROP_CONTRACT_FIELDS,
+    PROP_PROFILE_OPTIONS,
+    PROP_SURVIVAL_GROUPS,
+    savePropConfiguration,
+    savePropDraft,
+    validatePropConfiguration,
+} from "../../features/money-management/view/propConfigurationModel.js";
+import MoneyManagementPropConfigurationField from "./MoneyManagementPropConfigurationField.jsx";
+import MoneyManagementPropSurvivalEditor from "./MoneyManagementPropSurvivalEditor.jsx";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
+
+function getPropStorage() {
+    try {
+        if (typeof window === "undefined") return null;
+        const storage = window.localStorage;
+        const probe = "tradingai.moneyManagement.propStorageProbe";
+        storage.setItem(probe, "1");
+        storage.removeItem(probe);
+        return storage;
+    } catch {
+        return null;
+    }
+}
+
+function initialDraft(profile) {
+    const storage = getPropStorage();
+    return loadPropDraft(storage, profile) ?? loadPropConfiguration(storage, profile);
+}
 
 function PropSection({ children, className = "", number, status = null, title, titleJa }) {
     return (
@@ -43,16 +76,6 @@ function AuthorityCard({ label, labelJa, source = null, value }) {
     );
 }
 
-function RuleCard({ row }) {
-    return (
-        <article className="mm-prop-rule-card">
-            <strong>{row.label}</strong>
-            <span className="mm-value--unavailable">{row.value}</span>
-            <MoneyManagementZoneBadge label={row.source} zone="UNKNOWN" />
-        </article>
-    );
-}
-
 function SupportDetails({ entry, labelKey }) {
     const label = entry[labelKey];
     return (
@@ -66,74 +89,169 @@ function SupportDetails({ entry, labelKey }) {
     );
 }
 
-export default function MoneyManagementPropChallengeWorkspace({
-    survival,
-}) {
-    const [provider, setProvider] = useState("HyroTrader");
-    const [challenge, setChallenge] = useState("CORE");
-    const [phase, setPhase] = useState("EVALUATION");
+function PropProfileConfiguration({ challenge, phase, provider, survival }) {
+    const profile = { provider, challenge, phase };
+    const [saved, setSaved] = useState(() => loadPropConfiguration(getPropStorage(), profile));
+    const [draft, setDraft] = useState(() => initialDraft(profile));
+    const [fieldErrors, setFieldErrors] = useState(() => validatePropConfiguration(initialDraft(profile)).errors);
+    const [feedback, setFeedback] = useState(null);
+    const [storageAvailable] = useState(() => Boolean(getPropStorage()));
+
     const model = createPropChallengeViewModel({ provider, challenge, phase });
-    const primaryRules = model.ruleRows.slice(0, 4);
-    const additionalRules = model.ruleRows.slice(4);
+    const preview = useMemo(
+        () => createPropRiskImpactPreview(saved, draft),
+        [saved, draft],
+    );
+    const dirty = isPropConfigurationDirty(saved, draft);
+
+    const applyDraft = (nextDraft) => {
+        const validation = validatePropConfiguration(nextDraft);
+        setDraft(nextDraft);
+        setFieldErrors(validation.errors);
+        setFeedback(null);
+        const storage = getPropStorage();
+        if (storage) savePropDraft(storage, nextDraft);
+    };
+
+    const changeSetting = (key, value) => {
+        applyDraft({
+            ...draft,
+            settings: { ...draft.settings, [key]: value },
+        });
+    };
+
+    const changeContractRule = (key, value) => {
+        applyDraft({
+            ...draft,
+            contractRuleSource: "USER_ENTERED_UNVERIFIED",
+            contractRules: { ...draft.contractRules, [key]: value },
+        });
+    };
+
+    const resetDraft = () => {
+        const storage = getPropStorage();
+        if (storage) discardPropDraft(storage, draft.profile);
+        setDraft(saved);
+        setFieldErrors({});
+        setFeedback("RESET TO SAVED（保存値へ戻しました）。Runtime適用値ではありません。");
+    };
+
+    const save = () => {
+        const storage = getPropStorage();
+        if (!storage) {
+            setFeedback("LOCAL STORAGE UNAVAILABLE（保存できません）。この画面を離れると変更は失われます。");
+            return;
+        }
+        const validation = validatePropConfiguration(draft);
+        if (!validation.valid) {
+            setFieldErrors(validation.errors);
+            setFeedback("VALIDATION BLOCKED（検証不可）。入力値を修正してください。");
+            return;
+        }
+        try {
+            const result = savePropConfiguration(storage, draft, saved.revision);
+            setSaved(result);
+            setDraft(result);
+            setFieldErrors({});
+            discardPropDraft(storage, draft.profile);
+            setFeedback(`LOCAL SAVED（ブラウザ内保存）/ REV ${result.revision} · PREVIEW ONLY · NOT RUNTIME APPLIED`);
+        } catch (error) {
+            if (error?.code === "PROP_CONFIGURATION_REVISION_CONFLICT") {
+                const reloaded = loadPropConfiguration(storage, draft.profile);
+                setSaved(reloaded);
+                setDraft(reloaded);
+                setFieldErrors({});
+                setFeedback("REVISION CONFLICT（別タブで保存済み）。最新の保存値を再読込しました。再編集してください。");
+                return;
+            }
+            setFeedback(`SAVE NOT COMPLETED（保存未完了）: ${error?.code ?? "UNKNOWN_ERROR"}`);
+        }
+    };
+
+    const statusText = storageAvailable
+        ? saved.savedAt
+            ? `LOCAL SAVED · REV ${saved.revision} · ${saved.savedAt}`
+            : "SYNTHETIC PREVIEW DEFAULT · NOT YET SAVED"
+        : "LOCAL STORAGE UNAVAILABLE · CHANGES NOT PERSISTED";
 
     return (
-        <section
-            aria-label="PROP CHALLENGE Money Management"
-            className="mm-prop-workspace mm-dual-config-workspace"
-        >
+        <>
             <PropSection
-                number="01"
-                status="READ ONLY"
-                title="PROP PROFILE SELECTION"
-                titleJa="プロップ契約プロフィール選択"
+                number="02"
+                status="PREVIEW ONLY"
+                title="ACCOUNT SURVIVAL MM"
+                titleJa="口座存続マネーマネジメント（主要設定）"
             >
-                <div className="mm-prop-controls">
-                    <label className="mm-configuration-field">
-                        <span>Provider（プロバイダー）</span>
-                        <select
-                            aria-label="PROP Provider"
-                            onChange={(event) => setProvider(event.target.value)}
-                            value={provider}
-                        >
-                            {model.providers.map((value) => (
-                                <option key={value} value={value}>{value}</option>
-                            ))}
-                        </select>
-                    </label>
-                    <label className="mm-configuration-field">
-                        <span>Challenge（チャレンジ）</span>
-                        <select
-                            aria-label="PROP Challenge"
-                            onChange={(event) => setChallenge(event.target.value)}
-                            value={challenge}
-                        >
-                            {model.challenges.map((value) => (
-                                <option key={value} value={value}>{value}</option>
-                            ))}
-                        </select>
-                    </label>
-                    <label className="mm-configuration-field">
-                        <span>Phase（フェーズ）</span>
-                        <select
-                            aria-label="PROP Phase"
-                            onChange={(event) => setPhase(event.target.value)}
-                            value={phase}
-                        >
-                            {model.phases.map((value) => (
-                                <option key={value} value={value}>{value}</option>
-                            ))}
-                        </select>
-                    </label>
+                <div className="mm-prop-status-banner" role="status">
+                    <div>
+                        <strong>{statusText}</strong>
+                        <span>PREVIEW ONLY · NOT RUNTIME APPLIED</span>
+                    </div>
+                    <div className="mm-prop-status-banner__badges">
+                        <MoneyManagementZoneBadge label={dirty ? "UNSAVED CHANGES" : "NO UNSAVED CHANGES"} zone={dirty ? "DANGER_ZONE" : "UNKNOWN"} />
+                        <MoneyManagementZoneBadge label={`ERRORS ${Object.keys(fieldErrors).length}`} zone={Object.keys(fieldErrors).length > 0 ? "DANGER_ZONE" : "UNKNOWN"} />
+                    </div>
                 </div>
+                <div className="mm-operation-notice mm-operation-notice--danger">
+                    <strong>BROWSER-LOCAL SAVE / NOT SERVER PERSISTED</strong>
+                    <p>
+                        ブラウザ内保存はサーバー永続化と同等ではありません。端末・ブラウザ・プロファイル間の同期は保証されず、
+                        ブラウザデータ消去で設定が失われる可能性があります。保存済み設定とRuntime適用済み設定を混同しません。
+                    </p>
+                </div>
+
+                <MoneyManagementPropSurvivalEditor
+                    draft={draft}
+                    fieldErrors={fieldErrors}
+                    groups={PROP_SURVIVAL_GROUPS}
+                    onChange={changeSetting}
+                    preview={preview}
+                />
+
+                <footer className="mm-prop-actions" aria-label="PROP configuration actions">
+                    <span>
+                        {dirty ? "UNSAVED CHANGES（未保存）" : "SAVED（保存済み）"}
+                        {" · "}REV {saved.revision}
+                    </span>
+                    <div className="mm-action-row">
+                        <button disabled={!dirty} onClick={resetDraft} type="button">RESET TO SAVED</button>
+                        <button disabled={!dirty} onClick={resetDraft} type="button">DISCARD CHANGES</button>
+                        <button disabled={!storageAvailable} onClick={save} type="button">SAVE LOCAL PREVIEW</button>
+                    </div>
+                    {feedback && <p aria-live="polite">{feedback}</p>}
+                </footer>
+            </PropSection>
+
+            <PropSection
+                number="03"
+                status="USER_ENTERED_UNVERIFIED"
+                title="PROP CONTRACT RULES"
+                titleJa="プロップ契約条件（手動入力・プレビュー保存）"
+            >
                 <p className="mm-current-field__note">
-                    {model.provider} / {model.challenge} / {model.phase} を表示確認中です。
-                    この選択はRuntime、Saved Mode、MMまたはExecution Authorityへ接続しません。
+                    契約条件はユーザー入力であり、公式検証済みではありません（USER_ENTERED_UNVERIFIED）。
+                    内部MM防御設定とは別データとしてProvider・Challenge・Phase別に保存します。
+                </p>
+                <div className="mm-prop-contract-grid">
+                    {PROP_CONTRACT_FIELDS.map((field) => (
+                        <MoneyManagementPropConfigurationField
+                            error={fieldErrors?.[field.key] ?? null}
+                            field={field}
+                            key={field.key}
+                            onChange={(value) => changeContractRule(field.key, value)}
+                            sourceLabel="USER_ENTERED_UNVERIFIED"
+                            value={draft.contractRules[field.key]}
+                        />
+                    ))}
+                </div>
+                <p className="mm-current-field__meta">
+                    CONTRACT RULE SOURCE {draft.contractRuleSource ?? "UNKNOWN"} · RUNTIME NOT_CONNECTED
                 </p>
             </PropSection>
 
             <PropSection
                 className="mm-dual-config-section--authority"
-                number="02"
+                number="04"
                 status={model.authority.availability}
                 title="PROP CONTRACT AUTHORITY"
                 titleJa="契約ルール権限"
@@ -166,79 +284,11 @@ export default function MoneyManagementPropChallengeWorkspace({
                     <div className="mm-operation-notice mm-operation-notice--danger">
                         <strong>NOT CONNECTED / NOT A TRADING AUTHORITY</strong>
                         <p>
-                            PROP画面の完成はPROP Runtime Authorityの完成を意味しません。
+                            この画面で入力・保存した値はブラウザ内のプレビュー設定であり、PROP Runtime Authorityではありません。
                             未確認の契約値を推測・採用せず、取引権限を変更しません。
                         </p>
                     </div>
                 </details>
-            </PropSection>
-
-            <PropSection
-                number="03"
-                status="UNVERIFIED"
-                title="CONTRACT RULES"
-                titleJa="契約ルール"
-            >
-                <div className="mm-prop-primary-rules">
-                    {primaryRules.map((row) => <RuleCard key={row.label} row={row} />)}
-                </div>
-                <details className="mm-prop-detail-disclosure" data-contract-rules="additional">
-                    <summary>VIEW ALL CONTRACT RULES（全契約ルールを表示）</summary>
-                    <div className="mm-prop-additional-rules">
-                        {additionalRules.map((row) => <RuleCard key={row.label} row={row} />)}
-                    </div>
-                </details>
-                <div className="mm-rule-source-legend" aria-label="Rule Source statuses">
-                    {model.ruleSourceLegend.map((entry) => (
-                        <MoneyManagementZoneBadge
-                            key={entry.value}
-                            label={`${entry.value}${entry.active ? " · ACTIVE" : ""}`}
-                            zone={entry.active ? "DANGER_ZONE" : "UNKNOWN"}
-                        />
-                    ))}
-                </div>
-                <details className="mm-prop-detail-disclosure">
-                    <summary>RULE SOURCE DETAILS（ソース分類の説明）</summary>
-                    <p className="mm-current-field__note">
-                        VERIFIED_OFFICIAL以外は取引Authorityとして扱いません。
-                        SYNTHETIC / UNVERIFIED / UNKNOWN / OUTDATED の値を自動適用しません。
-                    </p>
-                </details>
-            </PropSection>
-
-            <PropSection
-                number="04"
-                status="PREVIEW ONLY"
-                title="INTERNAL ACCOUNT SURVIVAL MM"
-                titleJa="内部口座存続MM"
-            >
-                <p className="mm-current-field__note">
-                    PROP契約ルールとは別の内部保護プレビューです。NORMAL設定値を流用せず、
-                    保存・Runtime・Execution Authorityへ接続しません。
-                </p>
-                <div className="mm-survival-grid mm-prop-survival-grid">
-                    {survival.groups.map((group) => (
-                        <details className="mm-survival-group" key={group.id}>
-                            <summary>
-                                <span>{group.label}</span>
-                                <small>NOT CONNECTED · UNKNOWN</small>
-                            </summary>
-                            <div className="mm-survival-group__body">
-                                <dl>
-                                    {group.rows.map((row) => (
-                                        <div key={`${group.id}-${row.label}`}>
-                                            <dt>{row.label}</dt>
-                                            <dd className="mm-value--unavailable">UNKNOWN</dd>
-                                        </div>
-                                    ))}
-                                </dl>
-                                <p className="mm-current-field__meta">
-                                    PREVIEW ONLY · PROP INTERNAL PROTECTION · RUNTIME UNKNOWN
-                                </p>
-                            </div>
-                        </details>
-                    ))}
-                </div>
             </PropSection>
 
             <PropSection
@@ -278,9 +328,85 @@ export default function MoneyManagementPropChallengeWorkspace({
                     <summary>VIEW DETAILS（注意事項・監査説明）</summary>
                     <ul className="mm-prop-notes">
                         {model.notes.map((note) => <li key={note}>{note}</li>)}
+                        <li>ブラウザ内保存はサーバー保存ではなく、Runtime適用済みでもありません。</li>
+                        <li>UNKNOWNの実測値は0へ変換せず、算出不能な値はNOT CALCULABLEとして表示します。</li>
                     </ul>
                 </details>
             </PropSection>
+        </>
+    );
+}
+
+export default function MoneyManagementPropChallengeWorkspace({
+    survival,
+}) {
+    const [provider, setProvider] = useState(PROP_PROFILE_OPTIONS.providers[0]);
+    const [challenge, setChallenge] = useState(PROP_PROFILE_OPTIONS.challenges[0]);
+    const [phase, setPhase] = useState(PROP_PROFILE_OPTIONS.phases[0]);
+
+    return (
+        <section
+            aria-label="PROP CHALLENGE Money Management"
+            className="mm-prop-workspace mm-dual-config-workspace"
+            data-runtime-application="NOT_CONNECTED"
+        >
+            <PropSection
+                number="01"
+                status="LOCAL PREVIEW"
+                title="PROP PROFILE SELECTION"
+                titleJa="プロップ契約プロフィール選択"
+            >
+                <div className="mm-prop-controls">
+                    <label className="mm-configuration-field">
+                        <span>Provider（プロバイダー）</span>
+                        <select
+                            aria-label="PROP Provider"
+                            onChange={(event) => setProvider(event.target.value)}
+                            value={provider}
+                        >
+                            {PROP_PROFILE_OPTIONS.providers.map((value) => (
+                                <option key={value} value={value}>{value}</option>
+                            ))}
+                        </select>
+                    </label>
+                    <label className="mm-configuration-field">
+                        <span>Challenge（チャレンジ）</span>
+                        <select
+                            aria-label="PROP Challenge"
+                            onChange={(event) => setChallenge(event.target.value)}
+                            value={challenge}
+                        >
+                            {PROP_PROFILE_OPTIONS.challenges.map((value) => (
+                                <option key={value} value={value}>{value}</option>
+                            ))}
+                        </select>
+                    </label>
+                    <label className="mm-configuration-field">
+                        <span>Phase（フェーズ）</span>
+                        <select
+                            aria-label="PROP Phase"
+                            onChange={(event) => setPhase(event.target.value)}
+                            value={phase}
+                        >
+                            {PROP_PROFILE_OPTIONS.phases.map((value) => (
+                                <option key={value} value={value}>{value}</option>
+                            ))}
+                        </select>
+                    </label>
+                </div>
+                <p className="mm-current-field__note">
+                    {provider} / {challenge} / {phase} の設定はProvider・Challenge・Phase別に分離して保存します。
+                    NORMAL TRADING設定の読込・上書き・流用は行いません。この画面からRuntime・Execution・注文へは接続しません。
+                </p>
+            </PropSection>
+
+            <PropProfileConfiguration
+                challenge={challenge}
+                key={`${provider}::${challenge}::${phase}`}
+                phase={phase}
+                provider={provider}
+                survival={survival}
+            />
         </section>
     );
 }

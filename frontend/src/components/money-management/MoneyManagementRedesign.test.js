@@ -30,24 +30,29 @@ test("SMALL ACCOUNT card marks requirement fields as safety fixed", async () => 
     assert.match(source, /CONFIGURED ON does not imply EFFECTIVE ON/);
 });
 
-test("PROP workspace is read-only, not connected, and never renders MM save controls", async () => {
+test("PROP workspace is an interactive local-preview configuration with no execution controls", async () => {
     const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
     for (const expected of [
         "createPropChallengeViewModel",
-        "model.providers",
-        "model.challenges",
-        "model.phases",
-        "NOT CONNECTED",
-        "CONTRACT RULES",
-        "CONTRACT COMPLIANCE",
-        "PROVIDER / CHALLENGE SUPPORT",
-        "INTERNAL ACCOUNT SURVIVAL MM",
-        "PREVIEW ONLY",
+        "PROP_PROFILE_OPTIONS",
+        "PROP_SURVIVAL_GROUPS",
+        "PROP_CONTRACT_FIELDS",
+        "loadPropConfiguration",
+        "savePropConfiguration",
+        "savePropDraft",
+        "createPropRiskImpactPreview",
+        "MoneyManagementPropSurvivalEditor",
+        "ACCOUNT SURVIVAL MM",
+        "BROWSER-LOCAL SAVE / NOT SERVER PERSISTED",
+        "USER_ENTERED_UNVERIFIED",
+        "LOCAL SAVED",
+        "NOT RUNTIME APPLIED",
+        "SAVE LOCAL PREVIEW",
     ]) {
         assert.match(source, new RegExp(expected.replace(/[/]/g, "\\/")));
     }
-    assert.doesNotMatch(source, /Save Configuration|updateMoneyManagementConfiguration|onSave/);
-    assert.doesNotMatch(source, /placeOrder|createOrder|submitOrder/);
+    assert.doesNotMatch(source, /updateMoneyManagementConfiguration|moneyManagement\.saveConfiguration/);
+    assert.doesNotMatch(source, /placeOrder|createOrder|submitOrder|fetch\(/);
 });
 
 test("simulation workspace moves position sizing and compares existing scenarios", async () => {
@@ -127,25 +132,55 @@ test("configuration dual-profile refinement keeps seven independent NORMAL cards
     }
 });
 
-test("PROP challenge is an independent five-section read-only contract screen", async () => {
+test("PROP challenge is an independent five-section interactive configuration", async () => {
     const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
     assert.equal([...source.matchAll(/<PropSection\s/g)].length, 5);
     for (const section of [
         "PROP PROFILE SELECTION",
+        "ACCOUNT SURVIVAL MM",
+        "PROP CONTRACT RULES",
         "PROP CONTRACT AUTHORITY",
-        "CONTRACT RULES",
-        "INTERNAL ACCOUNT SURVIVAL MM",
         "CONTRACT COMPLIANCE & DETAILS",
     ]) {
         assert.match(source, new RegExp(section.replace("&", "&")));
     }
-    assert.match(source, /model\.ruleRows\.slice\(0, 4\)/);
-    assert.match(source, /model\.ruleRows\.slice\(4\)/);
-    assert.match(source, /VIEW ALL CONTRACT RULES/);
+    for (const number of ["01", "02", "03", "04", "05"]) {
+        assert.match(source, new RegExp(`number="${number}"`));
+    }
+    assert.match(source, /<PropProfileConfiguration/);
+    assert.match(source, /key=\{`\$\{provider\}::\$\{challenge\}::\$\{phase\}`\}/);
     assert.match(source, /model\.providerMatrix/);
     assert.match(source, /model\.challengeMatrix/);
     assert.match(source, /survival\.propCompliance\.rows/);
-    assert.doesNotMatch(source, /saveConfiguration|onSave|placeOrder|createOrder|submitOrder/);
+    assert.doesNotMatch(source, /placeOrder|createOrder|submitOrder/);
+});
+
+test("PROP survival editor renders numeric inputs, sliders, before/after, and collapsible explanations", async () => {
+    const [editor, field] = await Promise.all([
+        readSource("MoneyManagementPropSurvivalEditor.jsx"),
+        readSource("MoneyManagementPropConfigurationField.jsx"),
+    ]);
+    for (const expected of [
+        "RISK IMPACT PREVIEW",
+        "BEFORE / Risk Per Trade",
+        "AFTER / Risk Per Trade",
+        "Budget Utilization",
+        "Internal Protection Buffer",
+        "DYNAMIC RISK SCALING",
+        "PROFIT PRESERVATION",
+        "RECOVERY CONTROL",
+        "NOT CALCULABLE",
+        "UNKNOWN",
+    ]) {
+        assert.match(editor, new RegExp(expected.replace(/[/]/g, "\\/")));
+    }
+    assert.match(editor, /PROP_SURVIVAL_GROUPS|groups\.map/);
+    assert.match(field, /type="range"/);
+    assert.match(field, /<details className="mm-prop-field__explain"/);
+    for (const label of ["値を上げた場合", "値を下げた場合", "計算方法", "PROP契約との関係", "Runtime適用状態"]) {
+        assert.match(field, new RegExp(label));
+    }
+    assert.doesNotMatch(field, /placeOrder|createOrder|submitOrder/);
 });
 
 test("configuration refinement CSS defines desktop, tablet, and mobile layouts", async () => {
