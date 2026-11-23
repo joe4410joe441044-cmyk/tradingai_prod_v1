@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -5,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.prop_trading.hyro_bounded_trial_runner import BoundedTrialCoordinator, BoundedTrialError, OwnerRunLock
+from backend.prop_trading.hyro_bounded_trial_runner import AttemptJournal, BoundedTrialCoordinator, BoundedTrialError, CloseAttemptJournal, OwnerRunLock, target_binding_key
 from backend.execution.hyro_mcp_http_transport import HyroMcpErrorClassification, HyroMcpHttpError
 from scripts import cc_hyro_bounded_trial_runner as runner_script
 from scripts.cc_hyro_bounded_trial_runner import NormalBotManagerDriver
@@ -16,11 +17,14 @@ TRIAL, STAGE = "trial-fixture", "stage-fixture"
 
 
 class Transport:
-    def __init__(self, *, open_after=False, position_after=False, ambiguous=False, loss="0", loss_after=None, monitor_fails=False):
+    def __init__(self, *, open_after=False, position_after=False, ambiguous=False, loss="0", loss_after=None, monitor_fails=False, position_quantity="0.001", close_effect="flat", positions_fail_after=False):
         self.calls, self.open_after, self.position_after = [], open_after, position_after
         self.ambiguous, self.loss, self.loss_after, self.cancelled, self.closed = ambiguous, loss, loss_after, False, False
         self.last_order_link_id = None
         self.monitor_fails = monitor_fails
+        self.position_quantity = position_quantity
+        self.close_effect = close_effect
+        self.positions_fail_after = positions_fail_after
 
     def initialize_and_list_tools(self):
         read = {"get_challenge": ["challengePublicId"], "get_stage_metrics": ["stagePublicId"]}
@@ -43,28 +47,38 @@ class Transport:
             self.last_order_link_id = arguments["orderLinkId"]
             return {"orderId": "order-fixture", "orderLinkId": self.last_order_link_id}, "X"
         if name == "list_open_orders":
-            rows = [{"orderId": "order-fixture", "orderLinkId": self.last_order_link_id or "client-fixture"}] if submitted and self.open_after and not self.cancelled else []
+            observed_client_id = self.last_order_link_id or "client-fixture"
+            for call_name, call_args in reversed(self.calls):
+                if call_name == "driver-submit" and call_args.get("clientOrderId"):
+                    observed_client_id = call_args["clientOrderId"]
+                    break
+            rows = [{"orderId": "order-fixture", "orderLinkId": observed_client_id}] if submitted and self.open_after and not self.cancelled else []
             return {"data": rows, "nextPageCursor": ""}, "X"
         if name == "list_positions":
+            if self.positions_fail_after and submitted:
+                raise TimeoutError("position read timed out")
             exposed = submitted and self.position_after and not self.closed
-            if arguments.get("symbol"): return {"data": [{"symbol": "BTCUSDT", "size": "0.001" if exposed else "0", "positionIdx": 0, "leverage": "1"}]}, "X"
-            return {"data": [{"symbol": "BTCUSDT", "size": "0.001", "positionIdx": 0, "leverage": "1"}]} if exposed else {"data": []}, "X"
+            size = self.position_quantity if exposed else "0"
+            if arguments.get("symbol"): return {"data": [{"symbol": "BTCUSDT", "side": "Buy", "size": size, "positionIdx": 0, "leverage": "1"}]}, "X"
+            return {"data": [{"symbol": "BTCUSDT", "side": "Buy", "size": self.position_quantity, "positionIdx": 0, "leverage": "1"}]} if exposed else {"data": []}, "X"
         if name == "cancel_order":
             self.cancelled = True
             if self.ambiguous: raise TimeoutError
             return {"accepted": True}, "X"
         if name == "close_position":
-            self.closed = True
-            if self.ambiguous: raise TimeoutError
+            if self.close_effect == "flat":
+                self.closed = True
+            if self.ambiguous or self.close_effect == "unknown":
+                raise TimeoutError
             return {"accepted": True}, "X"
         raise AssertionError(name)
 
 
 class Driver:
     def __init__(self, transport, *, unknown=False, stop_fails=False): self.transport, self.unknown, self.stop_fails = transport, unknown, stop_fails
-    def submit_one_buy_market(self, *, quantity, reference_price):
-        self.transport.calls.append(("driver-submit", {"quantity": str(quantity), "price": str(reference_price)}))
-        return {"orderAttempted": True, "orderAccepted": not self.unknown, "clientOrderId": "client-fixture"}
+    def submit_one_buy_market(self, *, quantity, reference_price, client_order_id=None):
+        self.transport.calls.append(("driver-submit", {"quantity": str(quantity), "price": str(reference_price), "clientOrderId": client_order_id}))
+        return {"orderAttempted": True, "orderAccepted": not self.unknown, "clientOrderId": client_order_id or "client-fixture"}
     def stop_new_entries(self):
         if self.stop_fails: raise RuntimeError("stop")
         return {"stopped": True}
@@ -398,7 +412,15 @@ def test_real_runner_driver_uses_normal_manager_path_once():
     )
     result = coordinator.run()
     assert result["mutationCounts"] == {"place": 1, "cancel": 1, "close": 0}
-    assert len([call for call in transport.calls if call[0] == "place_order"]) == 1
+    place = [call for call in transport.calls if call[0] == "place_order"]
+    assert len(place) == 1
+    arguments = place[0][1]
+    assert arguments["symbol"] == "BTCUSDT"
+    assert arguments["side"] == "Buy"
+    assert arguments["orderType"] == "Market"
+    assert arguments["qty"] == "0.001"
+    assert arguments["reduceOnly"] is False
+    assert arguments["orderLinkId"].startswith("hyro-")
     assert result["containment"]["contained"] is True
 
 
@@ -450,3 +472,491 @@ def test_minimum_above_limit_maximum_is_invalid():
     transport.call_tool_object = smaller_limit_max
     with pytest.raises(BoundedTrialError, match="HYRO_INSTRUMENT_MINIMUM_INVALID"): subject(transport).run()
     assert not any(name == "place_order" for name, _arguments in transport.calls)
+
+
+def test_persistent_attempt_blocks_second_send_after_restart(tmp_path):
+    journal = AttemptJournal(Path(tmp_path) / "attempt.json")
+    first = Transport()
+    result = BoundedTrialCoordinator(
+        transport=first, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(first),
+        attempt_journal=journal,
+    ).run()
+    assert result["mutationCounts"] == {"place": 1, "cancel": 0, "close": 0}
+    assert journal.has_attempt() is True
+
+    second = Transport()
+    resumed = BoundedTrialCoordinator(
+        transport=second, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver must not run"),
+        attempt_journal=journal,
+    ).run()
+    assert resumed["preflight"] == "PREVIOUS_ATTEMPT_RECORDED"
+    assert resumed["orderAcceptance"] == "UNKNOWN"
+    assert resumed["containment"]["contained"] is True
+    assert not any(name == "driver-submit" for name, _arguments in second.calls)
+    assert not any(name == "place_order" for name, _arguments in second.calls)
+    assert any(name == "list_positions" for name, _arguments in second.calls)
+
+
+def test_attempt_marker_written_before_submit_and_is_owner_only(tmp_path):
+    journal_path = Path(tmp_path) / "attempt.json"
+    journal = AttemptJournal(journal_path)
+    seen = {}
+
+    class ProbeDriver(Driver):
+        def submit_one_buy_market(self, *, quantity, reference_price, client_order_id=None):
+            seen["exists"] = journal_path.exists()
+            seen["mode"] = journal_path.stat().st_mode & 0o777
+            seen["payload"] = json.loads(journal_path.read_text(encoding="utf-8"))
+            return super().submit_one_buy_market(
+                quantity=quantity, reference_price=reference_price,
+                client_order_id=client_order_id,
+            )
+
+    transport = Transport()
+    BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: ProbeDriver(transport),
+        attempt_journal=journal,
+    ).run()
+    assert seen["exists"] is True
+    assert seen["mode"] == 0o600
+    assert seen["payload"]["phase"] == "SEND_STARTED"
+    assert seen["payload"]["quantity"] == "0.001"
+    assert TRIAL not in json.dumps(seen["payload"])
+
+
+def test_verify_target_binding_rejects_unapproved_trial(monkeypatch):
+    expected = runner_script.target_binding_key(TRIAL)
+    monkeypatch.setattr(runner_script, "EXPECTED_TARGET_BINDING_KEY", expected)
+    assert runner_script.verify_target_binding(TRIAL) == expected
+    monkeypatch.setattr(runner_script, "EXPECTED_TARGET_BINDING_KEY", "0" * 32)
+    with pytest.raises(BoundedTrialError, match="HYRO_TARGET_BINDING_MISMATCH"):
+        runner_script.verify_target_binding(TRIAL)
+
+
+def test_collect_owner_inputs_prompts_exactly_two_and_rejects_empty(monkeypatch):
+    prompts = []
+    monkeypatch.setattr(
+        runner_script.getpass, "getpass",
+        lambda prompt="": prompts.append(prompt) or "fixture",
+    )
+    assert runner_script._collect_owner_inputs() == ("fixture", "fixture")
+    assert prompts == [
+        "Hyro Trading ON token (hidden): ",
+        "Hyro Trial public ID (hidden): ",
+    ]
+    assert not any("OFF" in prompt or "expiry" in prompt.lower() for prompt in prompts)
+
+    monkeypatch.setattr(runner_script.getpass, "getpass", lambda prompt="": "")
+    with pytest.raises(BoundedTrialError, match="HYRO_BOUNDED_INPUT_REQUIRED"):
+        runner_script._collect_owner_inputs()
+
+
+def test_preflight_failure_diagnostics_are_pre_send_and_leave_no_journal(tmp_path):
+    journal = AttemptJournal(Path(tmp_path) / "attempt.json")
+    transport = Transport()
+    original = transport.call_tool_object
+
+    def halted(name, arguments):
+        payload, fmt = original(name, arguments)
+        if name == "get_challenge":
+            return ({**payload, "status": "halted"}, fmt)
+        return (payload, fmt)
+
+    transport.call_tool_object = halted
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver must not run"),
+        attempt_journal=journal,
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_CHALLENGE_NOT_ACTIVE"):
+        coordinator.run()
+    diag = coordinator.diagnostics()
+    assert diag["failureStage"] == "PRE_SEND"
+    assert diag["sendAttemptState"] == "NOT_STARTED"
+    assert diag["attemptCounters"] == {"place": 0, "cancel": 0, "close": 0}
+    assert diag["safeErrorCode"] == "HYRO_CHALLENGE_NOT_ACTIVE"
+    assert diag["rawResponseStored"] is False
+    assert journal.has_attempt() is False
+
+
+def test_post_send_timeout_is_outcome_unknown_and_blocks_retry(tmp_path):
+    journal = AttemptJournal(Path(tmp_path) / "attempt.json")
+
+    class TimeoutDriver(Driver):
+        def submit_one_buy_market(self, *, quantity, reference_price, client_order_id=None):
+            self.transport.calls.append(
+                ("driver-submit", {"quantity": str(quantity), "price": str(reference_price)})
+            )
+            raise TimeoutError("ambiguous")
+
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: TimeoutDriver(transport),
+        attempt_journal=journal,
+    )
+    result = coordinator.run()
+    diag = coordinator.diagnostics()
+    assert result["sendAttemptState"] == "OUTCOME_UNKNOWN"
+    assert result["containment"]["contained"] is True
+    assert diag["failureStage"] == "COMPLETE"
+    assert diag["sendAttemptState"] == "OUTCOME_UNKNOWN"
+    assert diag["attemptCounters"]["place"] == 1
+    assert diag["safeErrorCode"] == "HYRO_ENTRY_LOCAL_EXCEPTION_AFTER_SEND"
+    assert journal.has_attempt() is True
+    assert journal.read()["sendAttemptState"] == "OUTCOME_UNKNOWN"
+    assert not any(name == "place_order" for name, _arguments in transport.calls)
+
+    second = Transport()
+    resumed = BoundedTrialCoordinator(
+        transport=second, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        attempt_journal=journal,
+    ).run()
+    assert resumed["preflight"] == "PREVIOUS_ATTEMPT_RECORDED"
+    assert not any(name == "driver-submit" for name, _arguments in second.calls)
+
+
+def test_interrupt_during_send_marks_attempt_and_keeps_journal(tmp_path):
+    journal = AttemptJournal(Path(tmp_path) / "attempt.json")
+
+    class InterruptDriver(Driver):
+        def submit_one_buy_market(self, *, quantity, reference_price, client_order_id=None):
+            raise KeyboardInterrupt
+
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: InterruptDriver(transport),
+        attempt_journal=journal,
+    )
+    with pytest.raises(KeyboardInterrupt):
+        coordinator.run()
+    diag = coordinator.diagnostics()
+    assert diag["safeErrorCode"] == "HYRO_BOUNDED_RUN_INTERRUPTED"
+    assert diag["failureStage"] == "SEND_ATTEMPTED_OUTCOME_UNKNOWN"
+    assert diag["sendAttemptState"] == "SEND_STARTED"
+    assert journal.has_attempt() is True
+
+
+def test_failure_payload_is_secret_free_and_names_state_location(tmp_path):
+    journal = AttemptJournal(Path(tmp_path) / "attempt.json")
+
+    class TimeoutDriver(Driver):
+        def submit_one_buy_market(self, *, quantity, reference_price, client_order_id=None):
+            raise TimeoutError("ambiguous")
+
+    coordinator = BoundedTrialCoordinator(
+        transport=Transport(), trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: TimeoutDriver(Transport()),
+        attempt_journal=journal,
+    )
+
+    def read_failure(*_args, **_kwargs):
+        raise TimeoutError("reconciliation read failed")
+
+    coordinator._reconcile_and_contain = read_failure
+    with pytest.raises(TimeoutError):
+        coordinator.run()
+    payload = runner_script._failure_payload(
+        stage="PREFLIGHT", safe_code="HYRO_BOUNDED_RUN_FAILED",
+        binding="a" * 32, coordinator=coordinator,
+    )
+    assert payload["status"] == "FAILED_SAFE"
+    assert payload["failureStage"] == "SEND_ATTEMPTED_OUTCOME_UNKNOWN"
+    assert payload["safeErrorCode"] == "HYRO_BOUNDED_RUN_FAILED"
+    assert payload["orderAcceptance"] == "UNKNOWN"
+    assert payload["attemptCounters"]["place"] == 1
+    assert payload["attemptJournalPath"] == str(journal.path)
+    assert payload["rawResponseStored"] is False
+    assert TRIAL not in json.dumps(payload)
+
+
+def test_mutation_ceilings_are_one_place_one_cancel_one_close():
+    transport = Transport(open_after=True, position_after=True, ambiguous=True)
+    result = subject(transport, unknown=True).run()
+    assert len([c for c in transport.calls if c[0] == "driver-submit"]) == 1
+    assert len([c for c in transport.calls if c[0] == "cancel_order"]) == 1
+    assert len([c for c in transport.calls if c[0] == "close_position"]) == 1
+    assert result["mutationCounts"] == {"place": 1, "cancel": 1, "close": 1}
+
+
+def _main_fixture(monkeypatch, tmp_path):
+    class _TtyProxy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def isatty(self):
+            return True
+
+        def write(self, data):
+            return self._inner.write(data)
+
+        def flush(self):
+            return self._inner.flush()
+
+    monkeypatch.setattr(runner_script, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(runner_script.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(runner_script.sys, "stderr", _TtyProxy(runner_script.sys.stderr))
+    monkeypatch.setattr(runner_script, "_print_scope_and_confirm", lambda: None)
+    monkeypatch.setattr(
+        runner_script, "EXPECTED_TARGET_BINDING_KEY",
+        runner_script.target_binding_key(TRIAL),
+    )
+    prompts = []
+
+    def fake_getpass(prompt=""):
+        prompts.append(prompt)
+        return ["on-token", TRIAL][len(prompts) - 1]
+
+    monkeypatch.setattr(runner_script.getpass, "getpass", fake_getpass)
+    transports = []
+
+    class FakeTransport:
+        def __init__(self, config, credential, allowed_tool_names=()):
+            self.config = config
+            self.credential = credential
+            self.allowed_tool_names = tuple(allowed_tool_names)
+            transports.append(self)
+
+        def call_tool_object(self, name, arguments):
+            return ({
+                "publicId": TRIAL, "status": "active",
+                "currentStage": {"publicId": STAGE, "type": "EVALUATION"},
+            }, "X")
+
+        def initialize_and_list_tools(self):
+            return SimpleNamespace(tools=[])
+
+    monkeypatch.setattr(runner_script, "HyroMcpHttpTransport", FakeTransport)
+    written = []
+    monkeypatch.setattr(
+        runner_script, "_write_owner_state",
+        lambda payload: written.append(payload) or (tmp_path / "state.json"),
+    )
+    return prompts, transports, written
+
+
+def test_main_uses_only_two_inputs_and_on_token_for_read_and_trade(monkeypatch, tmp_path):
+    prompts, transports, written = _main_fixture(monkeypatch, tmp_path)
+
+    class FakeCoordinator:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.attempts = {"place": 1, "cancel": 0, "close": 0}
+            self.send_attempt_state = "RESULT_RECORDED"
+
+        def run(self):
+            return {
+                "orderAcceptance": True, "orderIdentity": "CONFIRMED",
+                "containment": {"contained": True},
+                "mutationCounts": {"place": 1, "cancel": 0, "close": 0},
+            }
+
+        def diagnostics(self):
+            return {"attemptJournalPath": str(self.kwargs["attempt_journal"].path)}
+
+    monkeypatch.setattr(runner_script, "BoundedTrialCoordinator", FakeCoordinator)
+    assert runner_script.main() == 0
+    assert prompts == [
+        "Hyro Trading ON token (hidden): ",
+        "Hyro Trial public ID (hidden): ",
+    ]
+    assert all(t.config.credential_reference == "HYRO_MCP_TRADING_TOKEN" for t in transports)
+    assert transports[0].allowed_tool_names == ("get_challenge",)
+    assert "place_order" in transports[1].allowed_tool_names
+    assert written and written[0]["failureStage"] == "COMPLETE"
+    assert written[0]["attemptCounters"]["place"] == 1
+    assert written[0]["rawResponseStored"] is False
+
+
+def test_main_persists_safe_diagnostics_on_failure(monkeypatch, tmp_path, capsys):
+    _prompts, _transports, written = _main_fixture(monkeypatch, tmp_path)
+
+    class FailingCoordinator:
+        def __init__(self, **_kwargs):
+            self.attempts = {"place": 1, "cancel": 0, "close": 0}
+            self.send_attempt_state = "SEND_STARTED"
+
+        def run(self):
+            raise TimeoutError("ambiguous")
+
+        def diagnostics(self):
+            return {
+                "failureStage": "SEND_ATTEMPTED_OUTCOME_UNKNOWN",
+                "sendAttemptState": "SEND_STARTED",
+                "safeErrorCode": None,
+                "attemptCounters": {"place": 1, "cancel": 0, "close": 0},
+                "mutationCounts": {"place": 0, "cancel": 0, "close": 0},
+                "attemptJournalPath": "/tmp/attempt.json",
+            }
+
+    monkeypatch.setattr(runner_script, "BoundedTrialCoordinator", FailingCoordinator)
+    assert runner_script.main() == 2
+    payload = written[0]
+    assert payload["status"] == "FAILED_SAFE"
+    assert payload["failureStage"] == "SEND_ATTEMPTED_OUTCOME_UNKNOWN"
+    assert payload["safeErrorCode"] == "HYRO_BOUNDED_RUN_FAILED"
+    assert payload["orderAcceptance"] == "UNKNOWN"
+    assert payload["rawResponseStored"] is False
+    captured = capsys.readouterr()
+    assert "OWNER_STATE_PATH=" in captured.out
+    assert "FAILED_SAFE_CODE=HYRO_BOUNDED_RUN_FAILED" in captured.err
+
+
+def test_provider_success_then_local_exception_still_reconciles_and_closes(tmp_path):
+    journal = AttemptJournal(Path(tmp_path) / "attempt.json")
+    close_journal = CloseAttemptJournal(Path(tmp_path) / "close.json")
+
+    class PostProviderFailDriver(Driver):
+        def submit_one_buy_market(self, *, quantity, reference_price, client_order_id=None):
+            self.transport.calls.append(
+                ("driver-submit", {"quantity": str(quantity), "price": str(reference_price)})
+            )
+            raise RuntimeError("local parser failed after provider accepted")
+
+    transport = Transport(position_after=True)
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: PostProviderFailDriver(transport),
+        attempt_journal=journal, close_journal=close_journal,
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["lifecycleStatus"] == "FLAT_CONFIRMED"
+    assert "ENTRY_OUTCOME_UNKNOWN" in result["lifecycleStates"]
+    assert "POSITION_OBSERVED" in result["lifecycleStates"]
+    assert "FLAT_CONFIRMED" in result["lifecycleStates"]
+    assert result["containment"]["contained"] is True
+    assert len([c for c in transport.calls if c[0] == "close_position"]) == 1
+    assert result["attemptCounters"] == {"place": 1, "cancel": 0, "close": 1}
+    assert close_journal.has_attempt() is True
+    close_payload = json.loads(close_journal.path.read_text(encoding="utf-8"))
+    assert close_payload["phase"] == "CLOSE_RESULT_RECORDED"
+    assert close_payload["flat"] is True
+
+
+def test_unknown_ack_with_observed_position_closes_once(tmp_path):
+    transport = Transport(position_after=True)
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport, unknown=True),
+        close_journal=CloseAttemptJournal(Path(tmp_path) / "close.json"),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["lifecycleStatus"] == "FLAT_CONFIRMED"
+    assert result["containment"]["contained"] is True
+    assert len([c for c in transport.calls if c[0] == "close_position"]) == 1
+
+
+def test_partial_fill_closes_observed_quantity_not_planned(tmp_path):
+    transport = Transport(position_after=True, position_quantity="0.0005")
+    close_journal = CloseAttemptJournal(Path(tmp_path) / "close.json")
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        close_journal=close_journal,
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["containment"]["contained"] is True
+    assert result["lifecycleStatus"] == "FLAT_CONFIRMED"
+    payload = json.loads(close_journal.path.read_text(encoding="utf-8"))
+    assert payload["quantity"] == "0.0005"
+
+
+def test_unexpected_larger_exposure_is_not_guessed_closed(tmp_path):
+    transport = Transport(position_after=True, position_quantity="0.002")
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        close_journal=CloseAttemptJournal(Path(tmp_path) / "close.json"),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["lifecycleStatus"] == "RESIDUAL_EXPOSURE"
+    assert result["containment"]["contained"] is False
+    assert not any(c[0] == "close_position" for c in transport.calls)
+
+
+def test_close_timeout_with_flat_reads_confirms_unknown_response(tmp_path):
+    transport = Transport(position_after=True, ambiguous=True)
+    close_journal = CloseAttemptJournal(Path(tmp_path) / "close.json")
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        close_journal=close_journal,
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["containment"]["contained"] is True
+    assert result["lifecycleStatus"] == "FLAT_CONFIRMED"
+    assert result["lifecycleStates"].count("CLOSE_OUTCOME_UNKNOWN") == 1
+    assert len([c for c in transport.calls if c[0] == "close_position"]) == 1
+
+
+def test_close_without_effect_reports_residual_and_is_not_resent(tmp_path):
+    journal_path = Path(tmp_path) / "close.json"
+    transport = Transport(position_after=True, close_effect="no_effect")
+    first = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        close_journal=CloseAttemptJournal(journal_path),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert first["lifecycleStatus"] == "RESIDUAL_EXPOSURE"
+    assert len([c for c in transport.calls if c[0] == "close_position"]) == 1
+
+    second_transport = Transport(position_after=True, close_effect="no_effect")
+    second = BoundedTrialCoordinator(
+        transport=second_transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        attempt_journal=AttemptJournal(Path(tmp_path) / "attempt.json"),
+        close_journal=CloseAttemptJournal(journal_path),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    )
+    second.attempt_journal.record_send_started(
+        target_key=target_binding_key(TRIAL), quantity=Decimal("0.001"),
+        reference_price=Decimal("50000"), recorded_at=NOW,
+        client_order_id="hyro-fixture",
+    )
+    resumed = second.run()
+    assert resumed["preflight"] == "PREVIOUS_ATTEMPT_RECORDED"
+    assert not any(c[0] == "close_position" for c in second_transport.calls)
+
+
+def test_position_read_failure_after_send_never_claims_flat(tmp_path):
+    transport = Transport(position_after=True, positions_fail_after=True)
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        close_journal=CloseAttemptJournal(Path(tmp_path) / "close.json"),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["lifecycleStatus"] == "RECONCILIATION_UNKNOWN"
+    assert result["containment"]["contained"] is False
+    assert result["containment"]["positionsFlat"] is False
+    assert not any(c[0] == "close_position" for c in transport.calls)
+
+
+def test_client_correlation_id_is_journaled_before_submit(tmp_path):
+    journal = AttemptJournal(Path(tmp_path) / "attempt.json")
+    seen = {}
+
+    class ProbeDriver(Driver):
+        def submit_one_buy_market(self, *, quantity, reference_price, client_order_id=None):
+            seen["journal"] = json.loads(journal.path.read_text(encoding="utf-8"))
+            seen["clientOrderId"] = client_order_id
+            return super().submit_one_buy_market(
+                quantity=quantity, reference_price=reference_price,
+                client_order_id=client_order_id,
+            )
+
+    transport = Transport()
+    BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: ProbeDriver(transport),
+        attempt_journal=journal,
+    ).run()
+    assert seen["clientOrderId"].startswith("hyro-")
+    assert seen["journal"]["clientOrderId"] == seen["clientOrderId"]
+    assert seen["journal"]["phase"] == "SEND_STARTED"

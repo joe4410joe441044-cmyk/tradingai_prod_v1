@@ -217,9 +217,13 @@ class HyroEngineOrderSink:
         execution_adapter: HyroExecutionAdapter,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        client_order_id: str | None = None,
     ) -> None:
         self._adapter = execution_adapter
         self._clock = clock
+        # Optional pre-send correlation id, generated and journaled by the
+        # bounded coordinator before the sole submission boundary.
+        self._client_order_id = client_order_id
         self.last_result: dict[str, Any] | None = None
 
     @property
@@ -237,12 +241,13 @@ class HyroEngineOrderSink:
         signal_id: object,
         runtime_symbol_context: object = None,
     ) -> dict[str, Any]:
+        client_order_id = self._client_order_id or strategy_client_order_id(
+            trace_id=trace_id, signal_id=signal_id,
+            symbol=symbol, side=side,
+        )
         intent = ExecutionIntent(
             account_id=self._adapter.binding.identity.account_id,
-            client_order_id=strategy_client_order_id(
-                trace_id=trace_id, signal_id=signal_id,
-                symbol=symbol, side=side,
-            ),
+            client_order_id=client_order_id,
             operation=ExecutionOperation.ENTRY,
             instrument_id=symbol,
             side=OrderSide(side),

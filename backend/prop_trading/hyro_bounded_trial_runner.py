@@ -12,9 +12,11 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import time
 from typing import Any, Callable, Mapping, Protocol
 
 from backend.execution.hyro_read_payload import instrument_constraints as _instrument_constraints
@@ -59,6 +61,7 @@ class ToolTransport(Protocol):
 class BotOrderDriver(Protocol):
     def submit_one_buy_market(
         self, *, quantity: Decimal, reference_price: Decimal,
+        client_order_id: str | None = None,
     ) -> Mapping[str, Any]: ...
     def stop_new_entries(self) -> Mapping[str, Any]: ...
 
@@ -311,6 +314,14 @@ def _text_value(value: object) -> str | None:
     return None
 
 
+def _row_text(row: Mapping[str, Any], names: tuple[str, ...]) -> str | None:
+    for name in names:
+        text = _text_value(row.get(name))
+        if text is not None:
+            return text
+    return None
+
+
 def _official_expiry(payload: Mapping[str, Any]) -> datetime | None:
     for name in CONFIRMED_OFFICIAL_EXPIRY_FIELDS:
         value = payload.get(name)
@@ -436,18 +447,302 @@ class OwnerRunLock:
             self._handle.close()
 
 
+ATTEMPT_JOURNAL_VERSION = 1
+
+# Safe, non-secret failure stages.  They distinguish an abort before any send
+# intent from a send that was started but whose provider response was never
+# observed, so an operator never has to guess whether a rerun could duplicate an
+# order.
+FAILURE_STAGE_PRE_SEND = "PRE_SEND"
+FAILURE_STAGE_SEND_ATTEMPTED_UNKNOWN = "SEND_ATTEMPTED_OUTCOME_UNKNOWN"
+FAILURE_STAGE_POST_RESPONSE = "POST_RESPONSE"
+FAILURE_STAGE_COMPLETE = "COMPLETE"
+
+SEND_ATTEMPT_NOT_STARTED = "NOT_STARTED"
+SEND_ATTEMPT_PREVIOUS_RECORDED = "PREVIOUS_ATTEMPT_RECORDED"
+SEND_ATTEMPT_SEND_STARTED = "SEND_STARTED"
+SEND_ATTEMPT_OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"
+SEND_ATTEMPT_RESULT_RECORDED = "RESULT_RECORDED"
+
+# Explicit single-cycle lifecycle.  Each value is durable evidence; an
+# acknowledgement is never promoted to a fill, and a read is never promoted to
+# an order acceptance.
+LIFECYCLE_PREFLIGHT = "PREFLIGHT"
+LIFECYCLE_ENTRY_SEND_STARTED = "ENTRY_SEND_STARTED"
+LIFECYCLE_ENTRY_ACKNOWLEDGED = "ENTRY_ACKNOWLEDGED"
+LIFECYCLE_ENTRY_REJECTED = "ENTRY_REJECTED"
+LIFECYCLE_ENTRY_OUTCOME_UNKNOWN = "ENTRY_OUTCOME_UNKNOWN"
+LIFECYCLE_POSITION_OBSERVED = "POSITION_OBSERVED"
+LIFECYCLE_CLOSE_SEND_STARTED = "CLOSE_SEND_STARTED"
+LIFECYCLE_CLOSE_ACKNOWLEDGED = "CLOSE_ACKNOWLEDGED"
+LIFECYCLE_CLOSE_OUTCOME_UNKNOWN = "CLOSE_OUTCOME_UNKNOWN"
+LIFECYCLE_FLAT_CONFIRMED = "FLAT_CONFIRMED"
+LIFECYCLE_RESIDUAL_EXPOSURE = "RESIDUAL_EXPOSURE"
+LIFECYCLE_RECONCILIATION_UNKNOWN = "RECONCILIATION_UNKNOWN"
+
+CLOSE_STATE_NOT_STARTED = "NOT_STARTED"
+CLOSE_STATE_SEND_STARTED = "SEND_STARTED"
+CLOSE_STATE_ACKNOWLEDGED = "ACKNOWLEDGED"
+CLOSE_STATE_OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"
+CLOSE_STATE_NOT_RESENT = "NOT_RESENT_PREVIOUS_ATTEMPT"
+
+RECONCILIATION_UNKNOWN = "RECONCILIATION_UNKNOWN"
+RECONCILIATION_FLAT = "FLAT_CONFIRMED"
+RECONCILIATION_RESIDUAL = "RESIDUAL_EXPOSURE"
+
+CLOSE_CONFIRMATION_ATTEMPTS = 3
+CLOSE_CONFIRMATION_DELAY_SECONDS = 0.5
+
+
+def cycle_client_order_id(
+    *, target_key: str, quantity: Decimal, created_at: datetime,
+) -> str:
+    """Stable local correlation id recorded before the sole send boundary.
+
+    It carries no secret and is deterministic for the recorded cycle inputs, so
+    the same value can be written to the pre-send journal and passed to the
+    normal execution sink before any provider call.
+    """
+
+    material = (
+        f"{target_key}|{quantity}|"
+        f"{created_at.astimezone(timezone.utc).isoformat()}"
+    ).encode("utf-8")
+    return f"hyro-{hashlib.sha256(material).hexdigest()[:31]}"
+
+
+class CloseAttemptJournal:
+    """Durable proof that the sole reduce-only close was attempted.
+
+    The same class is used by the single-cycle coordinator and by the verified
+    close-only runner, so the ``CLOSE_STARTED`` semantics are not duplicated.
+    """
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+
+    def has_attempt(self) -> bool:
+        return self.path is not None and self.path.exists()
+
+    def _write(self, payload: Mapping[str, Any], *, exclusive: bool) -> None:
+        if self.path is None:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if exclusive else os.O_TRUNC)
+        old_umask = os.umask(0o077)
+        try:
+            descriptor = os.open(self.path, flags, 0o600)
+        finally:
+            os.umask(old_umask)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, sort_keys=True)
+            handle.write("\n")
+
+    def record_started(
+        self, *, target_key: str, quantity: Decimal, recorded_at: datetime,
+    ) -> None:
+        payload = {
+            "version": 1,
+            "targetKey": target_key,
+            "symbol": SYMBOL,
+            "phase": "CLOSE_STARTED",
+            "quantity": str(quantity),
+            "recordedAt": recorded_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+        try:
+            self._write(payload, exclusive=True)
+        except FileExistsError:
+            raise BoundedTrialError("HYRO_CLOSE_ALREADY_ATTEMPTED") from None
+
+    def record_result(self, **values: Any) -> None:
+        try:
+            existing: dict[str, Any] = {}
+            if self.path is not None and self.path.exists():
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(loaded, Mapping):
+                    existing = dict(loaded)
+            existing.update(values)
+            existing["version"] = 1
+            existing["phase"] = "CLOSE_RESULT_RECORDED"
+            self._write(existing, exclusive=False)
+        except Exception:
+            # The CLOSE_STARTED marker already blocks a resend; enrichment must
+            # never mask the safe exit path.
+            pass
+
+
+class AttemptJournal:
+    """Durable, owner-only proof that the single new-order send was attempted.
+
+    The marker is written with ``O_EXCL`` immediately before the sole
+    submission call.  Its existence is authoritative across process restarts,
+    so a rerun refuses to send another new order even if the previous process
+    was killed mid-send.  Only non-secret fields are stored: the salted target
+    binding key, quantity, local reference price, phase and mutation counts.
+    """
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+
+    def has_attempt(self) -> bool:
+        return self.path is not None and self.path.exists()
+
+    def read(self) -> dict[str, Any]:
+        if self.path is None or not self.path.exists():
+            return {}
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        return dict(loaded) if isinstance(loaded, Mapping) else {}
+
+    def _write(self, payload: Mapping[str, Any], *, exclusive: bool) -> None:
+        if self.path is None:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if exclusive else os.O_TRUNC)
+        old_umask = os.umask(0o077)
+        try:
+            descriptor = os.open(self.path, flags, 0o600)
+        finally:
+            os.umask(old_umask)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, sort_keys=True)
+            handle.write("\n")
+
+    def record_send_started(
+        self, *, target_key: str, quantity: Decimal, reference_price: Decimal,
+        recorded_at: datetime, client_order_id: str | None = None,
+    ) -> None:
+        if self.path is None:
+            return
+        payload = {
+            "version": ATTEMPT_JOURNAL_VERSION,
+            "targetKey": target_key,
+            "phase": "SEND_STARTED",
+            "quantity": str(quantity),
+            "referencePrice": str(reference_price),
+            "clientOrderId": client_order_id,
+            "recordedAt": recorded_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+        try:
+            self._write(payload, exclusive=True)
+        except FileExistsError:
+            raise BoundedTrialError("HYRO_BOUNDED_RUN_ALREADY_ATTEMPTED") from None
+
+    def record_result(self, *, outcome: Mapping[str, Any], result: Mapping[str, Any]) -> None:
+        if self.path is None:
+            return
+        try:
+            existing: dict[str, Any] = {}
+            if self.path.exists():
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(loaded, Mapping):
+                    existing = dict(loaded)
+            outcome_client_id = outcome.get("clientOrderId")
+            attempt_unknown = result.get("sendAttemptState") in (
+                SEND_ATTEMPT_SEND_STARTED, SEND_ATTEMPT_OUTCOME_UNKNOWN,
+            )
+            existing.update({
+                "version": ATTEMPT_JOURNAL_VERSION,
+                "phase": "SEND_RESULT_RECORDED",
+                "orderAttempted": (
+                    True if attempt_unknown
+                    else bool(outcome.get("orderAttempted"))
+                ),
+                "orderAccepted": bool(outcome.get("orderAccepted")),
+                "sendAttemptState": result.get("sendAttemptState"),
+                "clientOrderId": (
+                    outcome_client_id
+                    if isinstance(outcome_client_id, str) and outcome_client_id
+                    else existing.get("clientOrderId")
+                ),
+                "mutationCounts": dict(result.get("mutationCounts", {})),
+                "lifecycleStates": list(result.get("lifecycleStates", ())),
+                "lifecycleStatus": result.get("lifecycleStatus"),
+                "fillState": "UNKNOWN",
+                "contained": bool(result.get("containment", {}).get("contained")),
+            })
+            self._write(existing, exclusive=False)
+        except Exception:
+            # The SEND_STARTED marker already blocks a resend; a failure to
+            # enrich it must never mask containment or the safe exit path.
+            pass
+
+
 class BoundedTrialCoordinator:
     def __init__(
         self, *, transport: ToolTransport, driver_factory: Callable[[Preflight], BotOrderDriver],
         trial_public_id: str, confirmed_expiry: datetime | None,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        attempt_journal: AttemptJournal | None = None,
+        close_journal: CloseAttemptJournal | None = None,
+        sleeper: Callable[[float], None] = time.sleep,
+        confirmation_attempts: int = CLOSE_CONFIRMATION_ATTEMPTS,
+        confirmation_delay: float = CLOSE_CONFIRMATION_DELAY_SECONDS,
+        monitor_deadline_seconds: int = MAX_MONITOR_SECONDS,
     ) -> None:
         self.transport = transport
         self.driver_factory = driver_factory
         self.trial_public_id = trial_public_id
         self.confirmed_expiry = confirmed_expiry
         self.clock = clock
+        self.attempt_journal = attempt_journal
+        self.close_journal = close_journal
+        self.sleeper = sleeper
+        self.confirmation_attempts = max(1, confirmation_attempts)
+        self.confirmation_delay = max(0.0, confirmation_delay)
+        self.monitor_deadline_seconds = max(1, monitor_deadline_seconds)
         self.mutations = {"place": 0, "cancel": 0, "close": 0}
+        # Send-attempt counters are incremented at the mutation boundary itself
+        # (before the provider call), so a timeout or exception still records
+        # that an attempt was made.  ``mutations`` keeps the historical meaning
+        # of confirmed mutation attempts that affect the account state.
+        self.attempts = {"place": 0, "cancel": 0, "close": 0}
+        self.failure_stage = FAILURE_STAGE_PRE_SEND
+        self.send_attempt_state = SEND_ATTEMPT_NOT_STARTED
+        self.safe_error_code: str | None = None
+        self.close_state = CLOSE_STATE_NOT_STARTED
+        self.reconciliation_state = RECONCILIATION_UNKNOWN
+        self.lifecycle_states: list[str] = []
+        self.observed_quantity: Decimal | None = None
+        self.client_order_id: str | None = None
+
+    def _enter(self, state: str) -> None:
+        if not self.lifecycle_states or self.lifecycle_states[-1] != state:
+            self.lifecycle_states.append(state)
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Value-free failure/recovery evidence; never contains secrets."""
+
+        return {
+            "failureStage": self.failure_stage,
+            "sendAttemptState": self.send_attempt_state,
+            "safeErrorCode": self.safe_error_code,
+            "attemptCounters": dict(self.attempts),
+            "mutationCounts": dict(self.mutations),
+            "lifecycleStates": list(self.lifecycle_states),
+            "lifecycleStatus": self.reconciliation_state,
+            "closeState": self.close_state,
+            "observedQuantity": (
+                str(self.observed_quantity)
+                if self.observed_quantity is not None
+                else None
+            ),
+            "clientOrderId": self.client_order_id,
+            "attemptJournalPath": (
+                str(self.attempt_journal.path)
+                if self.attempt_journal is not None and self.attempt_journal.path is not None
+                else None
+            ),
+            "closeJournalPath": (
+                str(self.close_journal.path)
+                if self.close_journal is not None and self.close_journal.path is not None
+                else None
+            ),
+            "fillState": "UNKNOWN",
+            "rawResponseStored": False,
+        }
 
     @staticmethod
     def _validate_inventory(discovery: object) -> bool:
@@ -895,88 +1190,512 @@ class BoundedTrialCoordinator:
             raise BoundedTrialError("HYRO_PREFLIGHT_INCOMPLETE")
         return Preflight(snapshot.stage_id, snapshot.loss, snapshot.instrument_gate)
 
-    def _monitor_and_contain(self, driver: BotOrderDriver, *, client_order_id: str | None, baseline_loss: Decimal) -> dict[str, Any]:
+    def _read_loss_threshold(self, baseline_loss: Decimal | None) -> bool | None:
+        """Best-effort risk observation; a failed read is never treated as safe."""
+
+        try:
+            challenge = self._call("get_challenge", {"challengePublicId": self.trial_public_id})
+            if challenge.get("publicId") != self.trial_public_id:
+                return None
+            stage = challenge.get("currentStage")
+            stage_id = stage.get("publicId") if isinstance(stage, Mapping) else None
+            if not isinstance(stage_id, str) or not stage_id:
+                return None
+            metrics = self._call("get_stage_metrics", {"stagePublicId": stage_id, "period": "all"})
+            equity = metrics.get("equityMetrics")
+            current_loss = _decimal(equity.get("currentLoss")) if isinstance(equity, Mapping) else None
+            if current_loss is None or baseline_loss is None:
+                return None
+            return current_loss - baseline_loss >= LOSS_CONTAINMENT_THRESHOLD
+        except Exception:
+            return None
+
+    def _read_open_orders(self) -> tuple[list[Mapping[str, Any]] | None, bool]:
+        try:
+            rows, _pages = self._all_open_orders_paged()
+            return rows, True
+        except Exception:
+            return None, False
+
+    def _read_positions(self) -> tuple[list[Mapping[str, Any]] | None, bool]:
+        try:
+            rows, _pages = self._all_positions_paged()
+            return rows, True
+        except Exception:
+            return None, False
+
+    @staticmethod
+    def _exposure_assessment(
+        rows: list[Mapping[str, Any]],
+    ) -> tuple[list[Mapping[str, Any]], bool]:
+        exposed: list[Mapping[str, Any]] = []
+        size_confirmed = True
+        for row in rows:
+            size = _decimal(row.get("size"))
+            if size is None:
+                size_confirmed = False
+                continue
+            if size != 0:
+                exposed.append(row)
+        return exposed, size_confirmed
+
+    def _observe_position_on_expected_symbol(
+        self, rows: list[Mapping[str, Any]],
+    ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]], bool]:
+        exposed, size_confirmed = self._exposure_assessment(rows)
+        on_symbol: list[Mapping[str, Any]] = []
+        other_symbols: list[Mapping[str, Any]] = []
+        for row in exposed:
+            symbol = _row_text(row, ("symbol", "symbolName"))
+            if symbol is not None and symbol.upper() == SYMBOL:
+                on_symbol.append(row)
+            else:
+                other_symbols.append(row)
+        return on_symbol, other_symbols, size_confirmed
+
+    def _reconcile_and_contain(
+        self,
+        driver: BotOrderDriver,
+        *,
+        client_order_id: str | None,
+        expected_quantity: Decimal | None,
+        baseline_loss: Decimal | None,
+        allow_close: bool = True,
+    ) -> dict[str, Any]:
+        """Read-only reconciliation followed by at most one bounded close.
+
+        An unknown provider response is never re-sent.  A close is only issued
+        for exactly one confirmed BTCUSDT long position in one-way mode whose
+        observed quantity does not exceed this cycle's planned quantity.  Any
+        incomplete read, extra exposure, or quantity ambiguity is reported as
+        residual/unknown instead of guessed at.
+        """
+
         stop_confirmed = True
         try:
             driver.stop_new_entries()
         except Exception:
             stop_confirmed = False
-        loss_threshold_reached = None
-        try:
-            challenge = self._call("get_challenge", {"challengePublicId": self.trial_public_id})
-            stage = challenge.get("currentStage")
-            stage_id = stage.get("publicId") if isinstance(stage, Mapping) else None
-            metrics = self._call("get_stage_metrics", {"stagePublicId": stage_id, "period": "all"})
-            equity = metrics.get("equityMetrics")
-            current_loss = _decimal(equity.get("currentLoss")) if isinstance(equity, Mapping) else None
-            loss_threshold_reached = current_loss is not None and current_loss - baseline_loss >= LOSS_CONTAINMENT_THRESHOLD
-        except Exception:
-            loss_threshold_reached = None
-        opens = self._all_open_orders()
-        positions = self._positions(symbol=SYMBOL)
-        matching = [row for row in opens if client_order_id and row.get("orderLinkId") == client_order_id]
-        if len(matching) > 1:
-            raise BoundedTrialError("HYRO_ORDER_IDENTITY_DUPLICATE")
-        if len(matching) == 1:
-            self.mutations["cancel"] += 1
-            try:
-                self._call("cancel_order", {
-                    "challengePublicId": self.trial_public_id,
-                    "symbol": SYMBOL,
-                    "orderLinkId": client_order_id,
-                })
-            except Exception:
-                pass  # Ambiguous mutation is never retried; reads below decide containment.
-        exposed = [row for row in positions if (_decimal(row.get("size")) or 0) > 0]
-        if len(exposed) > 1 or any(row.get("positionIdx") != 0 for row in exposed):
-            raise BoundedTrialError("HYRO_EXIT_POSITION_SHAPE_UNSAFE")
-        if len(exposed) == 1:
-            self.mutations["close"] += 1
-            try:
-                self._call("close_position", {
-                    "challengePublicId": self.trial_public_id, "symbol": SYMBOL,
-                })
-            except Exception:
-                pass
-        final_opens = self._all_open_orders()
-        final_positions = self._positions()
-        contained = stop_confirmed and not final_opens and self._flat(final_positions)
-        return {
-            "contained": contained,
+
+        loss_threshold_reached = self._read_loss_threshold(baseline_loss)
+        opens, orders_complete = self._read_open_orders()
+        positions, positions_complete = self._read_positions()
+
+        state: dict[str, Any] = {
+            "contained": False,
             "stopConfirmed": stop_confirmed,
-            "openOrdersClear": not final_opens,
-            "positionsFlat": self._flat(final_positions),
+            "openOrdersClear": False,
+            "positionsFlat": False,
+            "positionObserved": False,
+            "observedQuantity": None,
             "fillState": "UNKNOWN",
             "lossThresholdReached": loss_threshold_reached,
+            "reconciliationState": RECONCILIATION_UNKNOWN,
+            "closeState": self.close_state,
+            "ordersComplete": orders_complete,
+            "positionsComplete": positions_complete,
+            "openOrderCount": len(opens) if opens is not None else None,
+            "positionRowCount": len(positions) if positions is not None else None,
         }
 
-    def run(self) -> dict[str, Any]:
-        with OwnerRunLock():
-            preflight = self.preflight()
-            driver = self.driver_factory(preflight)
-            outcome: Mapping[str, Any] = {}
-            try:
-                outcome = driver.submit_one_buy_market(
-                    quantity=preflight.instrument.quantity,
-                    reference_price=preflight.instrument.reference_price,
+        # At most one same-order cancel.  Only an order whose persisted client
+        # correlation id matches is eligible; no other order is touched.
+        cancel_attempted = False
+        if orders_complete and opens:
+            matching = [
+                row for row in opens
+                if client_order_id
+                and _row_text(row, ("orderLinkId", "order_link_id", "clientOrderId"))
+                == client_order_id
+            ]
+            if len(matching) > 1:
+                state["reconciliationState"] = RECONCILIATION_UNKNOWN
+                return state
+            if len(matching) == 1 and self.attempts["cancel"] == 0:
+                cancel_attempted = True
+                self.attempts["cancel"] += 1
+                self.mutations["cancel"] += 1
+                try:
+                    self._call("cancel_order", {
+                        "challengePublicId": self.trial_public_id,
+                        "symbol": SYMBOL,
+                        "orderLinkId": client_order_id,
+                    })
+                except Exception:
+                    pass  # Ambiguous mutation is never retried; reads decide.
+
+        if cancel_attempted:
+            # Cancellation is never assumed; the refreshed read decides.
+            opens, orders_complete = self._read_open_orders()
+            state["ordersComplete"] = orders_complete
+            state["openOrderCount"] = len(opens) if opens is not None else None
+
+        if not positions_complete:
+            state["reconciliationState"] = RECONCILIATION_UNKNOWN
+            return state
+
+        on_symbol, other_symbols, size_confirmed = self._observe_position_on_expected_symbol(positions)
+        if not size_confirmed:
+            state["reconciliationState"] = RECONCILIATION_UNKNOWN
+            return state
+        if other_symbols:
+            # Unexpected exposure outside the approved symbol is never closed
+            # by this cycle's bounded authority.
+            state["reconciliationState"] = RECONCILIATION_UNKNOWN
+            return state
+        if len(on_symbol) > 1:
+            state["reconciliationState"] = RECONCILIATION_RESIDUAL
+            return state
+
+        if not on_symbol:
+            state["positionsFlat"] = True
+            state["openOrdersClear"] = bool(orders_complete and not opens)
+            state["contained"] = (
+                stop_confirmed
+                and state["openOrdersClear"]
+                and positions_complete
+            )
+            state["reconciliationState"] = (
+                RECONCILIATION_FLAT if state["contained"] else RECONCILIATION_RESIDUAL
+            )
+            self.reconciliation_state = state["reconciliationState"]
+            return state
+
+        row = on_symbol[0]
+        self._enter(LIFECYCLE_POSITION_OBSERVED)
+        state["positionObserved"] = True
+        side = _row_text(row, ("side", "direction"))
+        index = _decimal(row.get("positionIdx", row.get("position_idx")))
+        quantity = _decimal(row.get("size"))
+        state["observedQuantity"] = quantity
+        self.observed_quantity = quantity
+        if side is None or side.strip().lower() not in {"buy", "long"}:
+            state["reconciliationState"] = RECONCILIATION_UNKNOWN
+            return state
+        if index != 0:
+            state["reconciliationState"] = RECONCILIATION_UNKNOWN
+            return state
+        if quantity is None or quantity <= 0:
+            state["reconciliationState"] = RECONCILIATION_UNKNOWN
+            return state
+        if expected_quantity is not None and quantity > expected_quantity:
+            state["reconciliationState"] = RECONCILIATION_RESIDUAL
+            return state
+
+        if not allow_close or (
+            self.close_journal is not None and self.close_journal.has_attempt()
+        ):
+            self.close_state = CLOSE_STATE_NOT_RESENT
+            state["closeState"] = self.close_state
+            state["reconciliationState"] = RECONCILIATION_RESIDUAL
+            self.reconciliation_state = state["reconciliationState"]
+            return state
+
+        # The durable marker is written before the sole close call.
+        if self.close_journal is not None:
+            self.close_journal.record_started(
+                target_key=target_binding_key(self.trial_public_id),
+                quantity=quantity,
+                recorded_at=self.clock().astimezone(timezone.utc),
+            )
+        self._enter(LIFECYCLE_CLOSE_SEND_STARTED)
+        self.attempts["close"] += 1
+        self.mutations["close"] += 1
+        self.close_state = CLOSE_STATE_SEND_STARTED
+        state["closeState"] = self.close_state
+        close_error: str | None = None
+        try:
+            self._call("close_position", {
+                "challengePublicId": self.trial_public_id, "symbol": SYMBOL,
+            })
+            self.close_state = CLOSE_STATE_ACKNOWLEDGED
+            self._enter(LIFECYCLE_CLOSE_ACKNOWLEDGED)
+        except Exception as error:
+            close_error = _reason_code(error, "HYRO_CLOSE_CALL_FAILED")
+            self.close_state = CLOSE_STATE_OUTCOME_UNKNOWN
+            self._enter(LIFECYCLE_CLOSE_OUTCOME_UNKNOWN)
+        state["closeState"] = self.close_state
+
+        # Bounded confirmation: an acknowledgement is not a fill or a flat.
+        final_exposed: list[Mapping[str, Any]] = on_symbol
+        final_opens: list[Mapping[str, Any]] | None = opens
+        final_positions_complete = positions_complete
+        final_orders_complete = orders_complete
+        for attempt in range(self.confirmation_attempts):
+            if attempt and self.confirmation_delay:
+                self.sleeper(self.confirmation_delay)
+            final_opens, final_orders_complete = self._read_open_orders()
+            final_positions, final_positions_complete = self._read_positions()
+            if final_positions_complete:
+                final_exposed, _other, final_size_confirmed = (
+                    self._observe_position_on_expected_symbol(final_positions)
                 )
-                if outcome.get("orderAttempted") is True:
-                    self.mutations["place"] = 1
+                final_positions_complete = final_size_confirmed
+            else:
+                final_exposed = on_symbol
+            if (
+                final_positions_complete
+                and not final_exposed
+                and final_orders_complete
+                and not final_opens
+            ):
+                break
+
+        state["ordersComplete"] = bool(final_orders_complete)
+        state["positionsComplete"] = bool(final_positions_complete)
+        state["openOrderCount"] = (
+            len(final_opens) if final_opens is not None else None
+        )
+        state["positionsFlat"] = bool(final_positions_complete and not final_exposed)
+        state["openOrdersClear"] = bool(final_orders_complete and not final_opens)
+        state["contained"] = (
+            stop_confirmed
+            and state["positionsFlat"]
+            and state["openOrdersClear"]
+        )
+        if state["contained"]:
+            state["reconciliationState"] = RECONCILIATION_FLAT
+        elif not (final_positions_complete and final_orders_complete):
+            state["reconciliationState"] = RECONCILIATION_UNKNOWN
+        else:
+            state["reconciliationState"] = RECONCILIATION_RESIDUAL
+        state["closeErrorCode"] = close_error
+        self.reconciliation_state = state["reconciliationState"]
+
+        if self.close_journal is not None:
+            self.close_journal.record_result(
+                symbol=SYMBOL,
+                quantity=str(quantity),
+                closeState=self.close_state,
+                safeErrorCode=close_error,
+                flat=bool(state["positionsFlat"]),
+                openOrderCount=(
+                    len(final_opens) if final_opens is not None else None
+                ),
+                closeCallCount=1,
+                noResend=True,
+            )
+        return state
+
+    def run(self) -> dict[str, Any]:
+        """Run the one-shot coordinator, always leaving safe diagnostics behind.
+
+        Any failure is re-raised unchanged (fail-closed); the difference is that
+        ``diagnostics()`` now distinguishes a pre-send abort from a send whose
+        provider response was never observed.  Nothing here stores a token or a
+        raw provider response.
+        """
+
+        try:
+            return self._run_once()
+        except BoundedTrialError as error:
+            self.safe_error_code = error.safe_code
+            raise
+        except KeyboardInterrupt:
+            self.safe_error_code = "HYRO_BOUNDED_RUN_INTERRUPTED"
+            raise
+        except Exception:
+            self.safe_error_code = "HYRO_BOUNDED_RUN_FAILED"
+            raise
+
+    def _finalize_state(self, containment: Mapping[str, Any]) -> str:
+        state = containment.get("reconciliationState")
+        if state == RECONCILIATION_FLAT:
+            self._enter(LIFECYCLE_FLAT_CONFIRMED)
+        elif state == RECONCILIATION_RESIDUAL:
+            self._enter(LIFECYCLE_RESIDUAL_EXPOSURE)
+        else:
+            self._enter(LIFECYCLE_RECONCILIATION_UNKNOWN)
+            state = RECONCILIATION_UNKNOWN
+        self.reconciliation_state = state
+        return state
+
+    def _build_result(
+        self,
+        *,
+        outcome: Mapping[str, Any],
+        containment: Mapping[str, Any],
+        resumed: bool,
+        submit_error_code: str | None = None,
+    ) -> dict[str, Any]:
+        lifecycle_status = self._finalize_state(containment)
+        return {
+            "preflight": "PREVIOUS_ATTEMPT_RECORDED" if resumed else "PASS",
+            "orderAcceptance": (
+                "UNKNOWN" if resumed else bool(outcome.get("orderAccepted"))
+            ),
+            "orderIdentity": (
+                "UNKNOWN" if resumed or not outcome.get("orderAccepted")
+                else "CONFIRMED"
+            ),
+            "fillState": "UNKNOWN",
+            "lifecycleStatus": lifecycle_status,
+            "lifecycleStates": list(self.lifecycle_states),
+            "sendAttemptState": self.send_attempt_state,
+            "submitErrorCode": submit_error_code,
+            "containment": dict(containment),
+            "mutationCounts": dict(self.mutations),
+            "attemptCounters": dict(self.attempts),
+            "lossThresholdUsdt": str(LOSS_CONTAINMENT_THRESHOLD),
+            "monitorDeadlineSeconds": self.monitor_deadline_seconds,
+        }
+
+    def _record_result(self, outcome: Mapping[str, Any], result: Mapping[str, Any]) -> None:
+        if self.attempt_journal is None:
+            return
+        if hasattr(self.attempt_journal, "record_result"):
+            try:
+                self.attempt_journal.record_result(outcome=outcome, result=result)
+            except Exception:
+                pass
+
+    def _resume_previous_attempt(self) -> dict[str, Any]:
+        """Resume a recorded send with reads only; never resend a new order."""
+
+        self.send_attempt_state = SEND_ATTEMPT_PREVIOUS_RECORDED
+        self.failure_stage = FAILURE_STAGE_SEND_ATTEMPTED_UNKNOWN
+        self._enter(LIFECYCLE_ENTRY_OUTCOME_UNKNOWN)
+        journal = self.attempt_journal.read() if self.attempt_journal else {}
+        expected_quantity = _decimal(journal.get("quantity"))
+        recorded_client_id = journal.get("clientOrderId")
+        self.client_order_id = (
+            recorded_client_id if isinstance(recorded_client_id, str) else None
+        )
+        containment = self._reconcile_and_contain(
+            _NoopDriver(),
+            client_order_id=self.client_order_id,
+            expected_quantity=expected_quantity,
+            baseline_loss=None,
+            allow_close=True,
+        )
+        result = self._build_result(
+            outcome={}, containment=containment, resumed=True,
+        )
+        self._record_result({}, result)
+        self.failure_stage = FAILURE_STAGE_COMPLETE
+        return result
+
+    def _run_once(self) -> dict[str, Any]:
+        with OwnerRunLock():
+            self.failure_stage = FAILURE_STAGE_PRE_SEND
+            self.send_attempt_state = SEND_ATTEMPT_NOT_STARTED
+            if self.attempt_journal is not None and self.attempt_journal.has_attempt():
+                # A previous process may or may not have reached the venue.  It
+                # is never safe to send a second new order from a fresh run, but
+                # a read-only reconciliation may still confirm or contain it.
+                return self._resume_previous_attempt()
+
+            preflight = self.preflight()
+            self._enter(LIFECYCLE_PREFLIGHT)
+            driver = self.driver_factory(preflight)
+            self.client_order_id = cycle_client_order_id(
+                target_key=target_binding_key(self.trial_public_id),
+                quantity=preflight.instrument.quantity,
+                created_at=self.clock().astimezone(timezone.utc),
+            )
+            outcome: Mapping[str, Any] = {}
+            submit_error_code: str | None = None
+            try:
+                if self.attempt_journal is not None:
+                    # Recorded immediately before the sole submission boundary,
+                    # including the stable client correlation id.
+                    self.attempt_journal.record_send_started(
+                        target_key=target_binding_key(self.trial_public_id),
+                        quantity=preflight.instrument.quantity,
+                        reference_price=preflight.instrument.reference_price,
+                        recorded_at=self.clock().astimezone(timezone.utc),
+                        client_order_id=self.client_order_id,
+                    )
+                self.send_attempt_state = SEND_ATTEMPT_SEND_STARTED
+                self._enter(LIFECYCLE_ENTRY_SEND_STARTED)
+                # Until the driver returns an outcome, the provider response is
+                # unobserved; treat that as outcome-unknown, never as "not sent".
+                self.failure_stage = FAILURE_STAGE_SEND_ATTEMPTED_UNKNOWN
+                self.attempts["place"] += 1
+                try:
+                    outcome = driver.submit_one_buy_market(
+                        quantity=preflight.instrument.quantity,
+                        reference_price=preflight.instrument.reference_price,
+                        client_order_id=self.client_order_id,
+                    )
+                    self.send_attempt_state = SEND_ATTEMPT_RESULT_RECORDED
+                    self.failure_stage = FAILURE_STAGE_POST_RESPONSE
+                except KeyboardInterrupt:
+                    self.safe_error_code = "HYRO_BOUNDED_RUN_INTERRUPTED"
+                    self._enter(LIFECYCLE_ENTRY_OUTCOME_UNKNOWN)
+                    self._record_result(outcome, {
+                        "containment": {"contained": False},
+                        "mutationCounts": dict(self.mutations),
+                        "lifecycleStates": list(self.lifecycle_states),
+                        "lifecycleStatus": RECONCILIATION_UNKNOWN,
+                    })
+                    raise
+                except Exception as error:
+                    # A local exception after the send boundary is NOT proof of
+                    # non-delivery.  Record outcome-unknown and still attempt the
+                    # bounded read reconciliation below.
+                    submit_error_code = _reason_code(
+                        error, "HYRO_ENTRY_LOCAL_EXCEPTION_AFTER_SEND",
+                    )
+                    self.safe_error_code = submit_error_code
+                    self.send_attempt_state = SEND_ATTEMPT_OUTCOME_UNKNOWN
+                    self._enter(LIFECYCLE_ENTRY_OUTCOME_UNKNOWN)
+
+                # The send boundary was crossed, so the mutation may have
+                # occurred even when the provider response is unknown.
+                self.mutations["place"] = 1
+                if self.send_attempt_state == SEND_ATTEMPT_RESULT_RECORDED:
+                    if outcome.get("orderAccepted") is True:
+                        self._enter(LIFECYCLE_ENTRY_ACKNOWLEDGED)
+                    elif outcome.get("orderAttempted") is True:
+                        self._enter(LIFECYCLE_ENTRY_OUTCOME_UNKNOWN)
+                    else:
+                        self._enter(LIFECYCLE_ENTRY_REJECTED)
+
                 client_id = outcome.get("clientOrderId")
-                client_id = client_id if isinstance(client_id, str) else None
-                containment = self._monitor_and_contain(driver, client_order_id=client_id, baseline_loss=preflight.baseline_loss)
+                if not (isinstance(client_id, str) and client_id):
+                    client_id = self.client_order_id
+                try:
+                    containment = self._reconcile_and_contain(
+                        driver,
+                        client_order_id=client_id,
+                        expected_quantity=preflight.instrument.quantity,
+                        baseline_loss=preflight.baseline_loss,
+                        allow_close=True,
+                    )
+                except (Exception, KeyboardInterrupt):
+                    # The SEND_STARTED marker already blocks a resend.  Persist
+                    # an explicit unknown outcome before surfacing the failure.
+                    self._record_result(outcome, {
+                        "containment": {"contained": False},
+                        "mutationCounts": dict(self.mutations),
+                        "sendAttemptState": self.send_attempt_state,
+                        "lifecycleStates": list(self.lifecycle_states),
+                        "lifecycleStatus": RECONCILIATION_UNKNOWN,
+                    })
+                    raise
             finally:
                 try:
                     driver.stop_new_entries()
                 except Exception:
                     pass
-            return {
-                "preflight": "PASS",
-                "orderAcceptance": bool(outcome.get("orderAccepted")),
-                "orderIdentity": "CONFIRMED" if outcome.get("orderAccepted") else "UNKNOWN",
-                "fillState": "UNKNOWN",
-                "containment": containment,
-                "mutationCounts": dict(self.mutations),
-                "lossThresholdUsdt": str(LOSS_CONTAINMENT_THRESHOLD),
-                "monitorDeadlineSeconds": MAX_MONITOR_SECONDS,
-            }
+            result = self._build_result(
+                outcome=outcome, containment=containment, resumed=False,
+                submit_error_code=submit_error_code,
+            )
+            self._record_result(outcome, result)
+            self.failure_stage = FAILURE_STAGE_COMPLETE
+            return result
+
+
+class _NoopDriver:
+    """Read-only stand-in used when resuming a recorded send after restart."""
+
+    def submit_one_buy_market(
+        self, *, quantity: Decimal, reference_price: Decimal,
+        client_order_id: str | None = None,
+    ) -> Mapping[str, Any]:
+        raise BoundedTrialError("HYRO_BOUNDED_RUN_ALREADY_ATTEMPTED")
+
+    def stop_new_entries(self) -> Mapping[str, Any]:
+        return {"stopped": True}

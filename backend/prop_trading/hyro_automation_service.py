@@ -93,7 +93,10 @@ class HyroAutomationService:
                 ),
             }
 
-    def start(self, *, manager: object | None = None) -> dict[str, Any]:
+    def start(
+        self, *, manager: object | None = None,
+        client_order_id: str | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             if self._bound_manager is not None:
                 return self.status()
@@ -111,7 +114,9 @@ class HyroAutomationService:
                 raise HyroTradingError("HYRO_BOT_MANAGER_EXECUTION_MUST_BE_DISABLED")
             try:
                 self._adapter.start()
-                sink = self.install_engine_route(engine, self._default_identity())
+                sink = self.install_engine_route(
+                    engine, self._default_identity(), client_order_id=client_order_id,
+                )
                 loop_result = manager.start_loop()
                 if loop_result.get("success") is not True:
                     raise HyroTradingError("HYRO_BOT_MANAGER_LOOP_START_FAILED")
@@ -173,7 +178,10 @@ class HyroAutomationService:
             trial_public_id=self._config.trial_public_id or "",
         )
 
-    def install_engine_route(self, engine: object, identity: AccountIdentity):
+    def install_engine_route(
+        self, engine: object, identity: AccountIdentity,
+        *, client_order_id: str | None = None,
+    ):
         """Install the optional BOT engine sink; no-op for non-Hyro engines.
 
         This is explicit opt-in.  The default engine has no sink, so the
@@ -185,7 +193,10 @@ class HyroAutomationService:
             install_hyro_execution_route,
         )
 
-        sink = HyroEngineOrderSink(self.build_execution_adapter(identity))
+        sink = HyroEngineOrderSink(
+            self.build_execution_adapter(identity),
+            client_order_id=client_order_id,
+        )
         install_hyro_execution_route(engine, sink)
         return sink
 
