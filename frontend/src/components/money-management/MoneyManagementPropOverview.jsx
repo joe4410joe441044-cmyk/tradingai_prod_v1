@@ -44,9 +44,20 @@ function PropRiskCard({ id, label, labelJa, value, note, meter = false }) {
     return (
         <article className="mm-prop-risk-card" data-prop-risk={id}>
             <header><div><h3>{label}</h3><p>{labelJa}</p></div><span>UNKNOWN</span></header>
-            <div className="mm-prop-risk-card__value"><strong className="mm-value--unavailable">{value}</strong><small>{note}</small></div>
+            <div className="mm-prop-risk-card__value"><strong className="mm-value--unavailable">{value}</strong></div>
             {meter && <div className="mm-prop-risk-card__meter" data-available="false"><i /><b>UNKNOWN</b></div>}
-            <details><summary>VIEW DETAILS（詳細表示）</summary><p>Authoritative PROP data is unavailable. UNKNOWN is not converted to 0% or SAFE.</p></details>
+            <details>
+                <summary>VIEW DETAILS（詳細表示）</summary>
+                <div className="mm-prop-risk-card__details">
+                    <p>{note}</p>
+                    <dl>
+                        <div><dt>Data Availability</dt><dd>NOT CONNECTED</dd></div>
+                        <div><dt>Contract Information</dt><dd>NOT CONFIGURED</dd></div>
+                        <div><dt>Authority Source</dt><dd>PROP AUTHORITY · UNAVAILABLE</dd></div>
+                        <div><dt>Safety Handling</dt><dd>NO 0% / SAFE COERCION</dd></div>
+                    </dl>
+                </div>
+            </details>
         </article>
     );
 }
@@ -72,7 +83,6 @@ export default function MoneyManagementPropOverview({ current }) {
         <div className="mm-visual-overview mm-prop-visual-overview" data-profile="PROP_CHALLENGE">
             <section className="mm-visual-zone mm-visual-zone--configuration" aria-labelledby="mm-prop-configuration-title">
                 <header className="mm-visual-zone__header"><div><span aria-hidden="true">⚙</span><h2 id="mm-prop-configuration-title">① PROP CONFIGURATION <small>（PROP設定確認）</small></h2></div><span className="mm-visual-zone__badge">NOT CONNECTED</span></header>
-                <div className="mm-overview-blocker" role="status"><strong>PROP NOT CONNECTED（PROP未接続）</strong><span>表示選択のみです。契約・MM・Execution Authorityは変更されません。</span></div>
                 <div className="mm-prop-config-grid" aria-label="PROP configuration cards">
                     <PropConfigurationCard id="firm" icon="◆" label="PROP FIRM" labelJa="プロップ会社" value="NOT SELECTED" />
                     <PropConfigurationCard id="type" icon="◎" label="CHALLENGE TYPE" labelJa="チャレンジ種別" value="NOT CONFIGURED" />
@@ -83,6 +93,7 @@ export default function MoneyManagementPropOverview({ current }) {
                     <summary>VIEW CONTRACT DETAILS（契約詳細を表示）</summary>
                     <div className="mm-prop-contract-details">
                         <p>NOT CONFIGURED — 正式な契約ルール値は採用されていません。</p>
+                        <p>表示選択のみです。契約・MM・Execution Authorityは変更されません。</p>
                         <dl><div><dt>Daily Loss Limit</dt><dd>NOT CONFIGURED</dd></div><div><dt>Maximum Drawdown</dt><dd>NOT CONFIGURED</dd></div><div><dt>Root Blocker</dt><dd>{current.rootBlocker ?? "UNKNOWN"}</dd></div></dl>
                     </div>
                 </details>

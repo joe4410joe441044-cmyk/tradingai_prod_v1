@@ -138,7 +138,7 @@ test("PROP unified overview preserves fail-closed cards and authority", async ()
     assert.equal((prop.match(/<PropConfigurationCard /g) ?? []).length, 4);
     assert.equal((prop.match(/<PropRiskCard /g) ?? []).length, 6);
     for (const value of ["NOT SELECTED", "NOT CONFIGURED", "NOT CONNECTED", "INSUFFICIENT DATA", "UNKNOWN"]) assert.match(prop, new RegExp(value));
-    assert.match(prop, /UNKNOWN is not converted to 0% or SAFE/);
+    assert.match(prop, /NO 0% \/ SAFE COERCION/);
     assert.match(prop, /NORMAL MM values are not reused as PROP contract facts/);
     assert.doesNotMatch(prop, /current\.fields|riskPerTrade|saveConfiguration|fetch\(|placeOrder|createOrder/);
     assert.match(styles, /repeat\(4,minmax\(0,1fr\)\)/);
@@ -156,4 +156,19 @@ test("PROP visualization is compact, single-select, resettable, and example-isol
     assert.match(prop, /EXAMPLE · DEMO/);
     assert.match(prop, /Runtime・Saved・Contract・Execution Authorityへ書き込みません/);
     for (const label of ["CHALLENGE PROGRESS", "LOSS LIMIT FLOW", "CHALLENGE PROJECTION"]) assert.match(prop, new RegExp(label));
+});
+
+test("PROP final polish removes duplicate banner and collapses secondary risk text", async () => {
+    const [prop, styles] = await Promise.all([
+        readSource("MoneyManagementPropOverview.jsx"),
+        readFile(new URL("../../styles/money-management-prop-visual.css", import.meta.url), "utf8"),
+    ]);
+    assert.doesNotMatch(prop, /className="mm-overview-blocker"/);
+    assert.match(prop, /mm-visual-zone__badge">NOT CONNECTED/);
+    assert.match(prop, /data-prop-config=\{id\}/);
+    assert.match(prop, /表示選択のみです。契約・MM・Execution Authorityは変更されません。/);
+    assert.match(prop, /<details>[\s\S]*<p>\{note\}<\/p>[\s\S]*Data Availability[\s\S]*Contract Information[\s\S]*Authority Source/);
+    assert.doesNotMatch(prop, /mm-prop-risk-card__value"><strong[^\n]+<small>\{note\}/);
+    assert.match(styles, /min-height:112px/);
+    assert.match(styles, /mm-prop-risk-card__details/);
 });
