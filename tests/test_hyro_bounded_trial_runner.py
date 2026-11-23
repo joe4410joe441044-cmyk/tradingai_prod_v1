@@ -17,7 +17,7 @@ TRIAL, STAGE = "trial-fixture", "stage-fixture"
 
 
 class Transport:
-    def __init__(self, *, open_after=False, position_after=False, ambiguous=False, loss="0", loss_after=None, monitor_fails=False, position_quantity="0.001", close_effect="flat", positions_fail_after=False):
+    def __init__(self, *, open_after=False, position_after=False, ambiguous=False, loss="0", loss_after=None, monitor_fails=False, position_quantity="0.001", close_effect="flat", positions_fail_after=False, position_symbol="BTCUSDT", position_side="Buy"):
         self.calls, self.open_after, self.position_after = [], open_after, position_after
         self.ambiguous, self.loss, self.loss_after, self.cancelled, self.closed = ambiguous, loss, loss_after, False, False
         self.last_order_link_id = None
@@ -25,6 +25,8 @@ class Transport:
         self.position_quantity = position_quantity
         self.close_effect = close_effect
         self.positions_fail_after = positions_fail_after
+        self.position_symbol = position_symbol
+        self.position_side = position_side
 
     def initialize_and_list_tools(self):
         read = {"get_challenge": ["challengePublicId"], "get_stage_metrics": ["stagePublicId"]}
@@ -59,8 +61,8 @@ class Transport:
                 raise TimeoutError("position read timed out")
             exposed = submitted and self.position_after and not self.closed
             size = self.position_quantity if exposed else "0"
-            if arguments.get("symbol"): return {"data": [{"symbol": "BTCUSDT", "side": "Buy", "size": size, "positionIdx": 0, "leverage": "1"}]}, "X"
-            return {"data": [{"symbol": "BTCUSDT", "side": "Buy", "size": self.position_quantity, "positionIdx": 0, "leverage": "1"}]} if exposed else {"data": []}, "X"
+            if arguments.get("symbol"): return {"data": [{"symbol": self.position_symbol, "side": self.position_side, "size": size if self.position_symbol == "BTCUSDT" else "0", "positionIdx": 0, "leverage": "1"}]}, "X"
+            return {"data": [{"symbol": self.position_symbol, "side": self.position_side, "size": self.position_quantity, "positionIdx": 0, "leverage": "1"}]} if exposed else {"data": []}, "X"
         if name == "cancel_order":
             self.cancelled = True
             if self.ambiguous: raise TimeoutError
@@ -960,3 +962,31 @@ def test_client_correlation_id_is_journaled_before_submit(tmp_path):
     assert seen["clientOrderId"].startswith("hyro-")
     assert seen["journal"]["clientOrderId"] == seen["clientOrderId"]
     assert seen["journal"]["phase"] == "SEND_STARTED"
+
+
+def test_wrong_symbol_exposure_is_not_closed_by_this_cycle(tmp_path):
+    transport = Transport(
+        position_after=True, position_symbol="ETHUSDT", position_side="Buy",
+    )
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        close_journal=CloseAttemptJournal(Path(tmp_path) / "close.json"),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["lifecycleStatus"] == "RECONCILIATION_UNKNOWN"
+    assert not any(c[0] == "close_position" for c in transport.calls)
+
+
+def test_wrong_side_exposure_is_not_closed_by_this_cycle(tmp_path):
+    transport = Transport(
+        position_after=True, position_symbol="BTCUSDT", position_side="Sell",
+    )
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        close_journal=CloseAttemptJournal(Path(tmp_path) / "close.json"),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["lifecycleStatus"] == "RECONCILIATION_UNKNOWN"
+    assert not any(c[0] == "close_position" for c in transport.calls)
