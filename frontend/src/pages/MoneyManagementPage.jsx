@@ -146,6 +146,7 @@ export default function MoneyManagementPage() {
                         aria-controls={`mm-panel-${entry.id.toLowerCase()}`}
                         aria-selected={tab === entry.id}
                         className={tab === entry.id ? "mm-tabs__button is-selected" : "mm-tabs__button"}
+                        data-tab={entry.id.toLowerCase()}
                         id={`mm-tab-${entry.id.toLowerCase()}`}
                         key={entry.id}
                         onClick={() => selectTab(entry.id)}

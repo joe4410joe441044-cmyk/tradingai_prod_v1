@@ -7,6 +7,7 @@ import MoneyManagementSettingCard from "./MoneyManagementSettingCard";
 import MoneyManagementStepAnimation from "./MoneyManagementStepAnimation";
 import "../../styles/money-management-visual-overview.css";
 import "../../styles/money-management-visual-phase3.css";
+import "../../styles/money-management-visual-phase4.css";
 
 const UNKNOWN_VALUES = new Set([null, undefined, "", "UNKNOWN", "NOT PROJECTED"]);
 const EXAMPLE_POSITION_FLOW = Object.freeze([
@@ -52,6 +53,7 @@ function AuthorityDetails({ current, reconciliation }) {
 
 export default function MoneyManagementNormalVisualOverview({ applicationProjection, current, gauges, moneyManagement, onOpenAnalysis, onOpenConfiguration, reconciliation }) {
     const [visualMode, setVisualMode] = useState("ACTUAL");
+    const [activeVisualization, setActiveVisualization] = useState(null);
     const risk = findField(current, "riskPerTrade");
     const daily = findField(current, "dailyLoss");
     const drawdown = findField(current, "maximumDrawdown");
@@ -83,6 +85,13 @@ export default function MoneyManagementNormalVisualOverview({ applicationProject
         { id: "survival", icon: "◆", label: "SURVIVAL MM", labelJa: "口座存続MM評価", value: display(survival.current), provenance: survival.current ? "CURRENT" : "UNKNOWN" },
     ];
     const example = visualMode === "EXAMPLE";
+    const selectVisualMode = (mode) => {
+        setVisualMode(mode);
+        setActiveVisualization(null);
+    };
+    const toggleVisualization = (id) => {
+        setActiveVisualization((active) => active === id ? null : id);
+    };
 
     return (
         <div className="mm-visual-overview">
@@ -109,15 +118,38 @@ export default function MoneyManagementNormalVisualOverview({ applicationProject
             <section className="mm-effect-visualization" aria-labelledby="mm-effect-visualization-title" data-mode={visualMode}>
                 <header><div><span aria-hidden="true">▶</span><h2 id="mm-effect-visualization-title">③ MM EFFECT VISUALIZATION <small>（MM設定効果の視覚化）</small></h2></div><p>{example ? "EXAMPLE（説明用）" : "ACTUAL / AVAILABLE DATA"}</p></header>
                 <div className="mm-visual-mode-switch" aria-label="Visualization data mode" role="group">
-                    <button aria-pressed={!example} onClick={() => setVisualMode("ACTUAL")} type="button">ACTUAL / AVAILABLE DATA</button>
-                    <button aria-pressed={example} onClick={() => setVisualMode("EXAMPLE")} type="button">EXAMPLE（説明用）</button>
+                    <button aria-pressed={!example} onClick={() => selectVisualMode("ACTUAL")} type="button">ACTUAL / AVAILABLE DATA</button>
+                    <button aria-pressed={example} onClick={() => selectVisualMode("EXAMPLE")} type="button">EXAMPLE（説明用）</button>
                     <small>{example ? "実口座・保存設定・Runtime・注文へ反映しない説明専用データです。" : "取得可能なAuthority付きデータのみ表示します。"}</small>
                 </div>
-                <div className="mm-effect-visualization__grid">
-                    <section className="mm-visual-diagram-card mm-visual-diagram-card--cyan"><header><h3>POSITION SIZING FLOW（資金配分のしくみ）</h3><span>{example ? "EXAMPLE（説明用）" : "AUTHORITY-SAFE"}</span></header><MoneyManagementStepAnimation ariaLabel="Position sizing flow" key={`position-${visualMode}`} steps={example ? EXAMPLE_POSITION_FLOW : positionFlow} /></section>
-                    <section className="mm-visual-diagram-card mm-visual-diagram-card--gold"><header><h3>BEFORE / AFTER RISK（設定変更の効果）</h3><span>{example ? "EXAMPLE（説明用）" : "PROJECTION（試算）"}</span></header><MoneyManagementBeforeAfterAnimation example={example} key={`comparison-${visualMode}`} model={applicationProjection} /></section>
-                    <section className="mm-visual-diagram-card mm-visual-diagram-card--violet mm-visual-diagram-card--wide"><header><h3>ACCOUNT SURVIVAL MM FLOW（口座存続MMの動作）</h3><span>{example ? "EXAMPLE（説明用）" : "EXPLANATION（説明用）"}</span></header><MoneyManagementStepAnimation ariaLabel="Account Survival MM state flow" key={`survival-${visualMode}`} steps={example ? exampleSurvivalFlow : survivalFlow} tone="violet" /></section>
+                <div className="mm-effect-picker" aria-label="MM effect visualization selector">
+                    {[
+                        { id: "position", icon: "%", label: "POSITION SIZING", labelJa: "資金配分のしくみ", tone: "cyan" },
+                        { id: "comparison", icon: "⇄", label: "BEFORE / AFTER RISK", labelJa: "設定変更の効果", tone: "gold" },
+                        { id: "survival", icon: "◆", label: "ACCOUNT SURVIVAL", labelJa: "口座存続MMの動作", tone: "violet" },
+                    ].map((choice) => (
+                        <button
+                            aria-controls={`mm-effect-panel-${choice.id}`}
+                            aria-expanded={activeVisualization === choice.id}
+                            className={`mm-effect-choice mm-effect-choice--${choice.tone}${activeVisualization === choice.id ? " is-selected" : ""}`}
+                            key={choice.id}
+                            onClick={() => toggleVisualization(choice.id)}
+                            type="button"
+                        >
+                            <span aria-hidden="true">{choice.icon}</span>
+                            <strong>{choice.label}</strong>
+                            <small>{choice.labelJa}</small>
+                            <em>{activeVisualization === choice.id ? "CLOSE（閉じる）" : "OPEN（表示）"}</em>
+                        </button>
+                    ))}
                 </div>
+                {activeVisualization && (
+                    <div className="mm-effect-expanded" id={`mm-effect-panel-${activeVisualization}`}>
+                        {activeVisualization === "position" && <section className="mm-visual-diagram-card mm-visual-diagram-card--cyan"><header><h3>POSITION SIZING FLOW（資金配分のしくみ）</h3><span>{example ? "EXAMPLE（説明用）" : "AUTHORITY-SAFE"}</span></header><MoneyManagementStepAnimation ariaLabel="Position sizing flow" key={`position-${visualMode}`} steps={example ? EXAMPLE_POSITION_FLOW : positionFlow} /></section>}
+                        {activeVisualization === "comparison" && <section className="mm-visual-diagram-card mm-visual-diagram-card--gold"><header><h3>BEFORE / AFTER RISK（設定変更の効果）</h3><span>{example ? "EXAMPLE（説明用）" : "PROJECTION（試算）"}</span></header><MoneyManagementBeforeAfterAnimation example={example} key={`comparison-${visualMode}`} model={applicationProjection} /></section>}
+                        {activeVisualization === "survival" && <section className="mm-visual-diagram-card mm-visual-diagram-card--violet"><header><h3>ACCOUNT SURVIVAL MM FLOW（口座存続MMの動作）</h3><span>{example ? "EXAMPLE（説明用）" : "EXPLANATION（説明用）"}</span></header><MoneyManagementStepAnimation ariaLabel="Account Survival MM state flow" key={`survival-${visualMode}`} steps={example ? exampleSurvivalFlow : survivalFlow} tone="violet" /></section>}
+                    </div>
+                )}
                 <details className="mm-visual-details"><summary>RULE INTERACTION FLOW（ルール相互作用）</summary><MoneyManagementStepAnimation ariaLabel="Rule interaction flow" steps={ruleFlow} tone="slate" /></details>
             </section>
 

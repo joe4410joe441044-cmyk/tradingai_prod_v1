@@ -2646,3 +2646,10 @@
         flex-direction: column;
     }
 }
+
+/* DD Phase 4 final cascade: internal MM tab bilingual scale. */
+.market-intelligence .mm-tabs__button strong { font-size: clamp(16px, 1.05vw, 20px); line-height: 1.15; }
+.market-intelligence .mm-tabs__button span { font-size: clamp(12px, .8vw, 14px); line-height: 1.25; }
+@media (max-width: 900px) {
+    .market-intelligence .mm-tabs { grid-template-columns: repeat(5, minmax(170px, 1fr)); }
+}

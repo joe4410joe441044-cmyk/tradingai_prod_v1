@@ -91,3 +91,41 @@ test("PROP Overview is dedicated, read-only, and never receives NORMAL visual co
     for (const label of ["PROP CHALLENGE STATUS", "CHALLENGE PROGRESS", "PROP RISK LIMITS", "CONTRACT RULES", "CHALLENGE PROJECTION", "PROP CONNECTION &amp; AUTHORITY"]) assert.match(prop, new RegExp(label));
     assert.doesNotMatch(prop, /MoneyManagementNormalVisualOverview|MoneyManagementCompactRiskVisualization|placeOrder|createOrder|saveConfiguration|fetch\(/);
 });
+
+test("Phase 4 visualization starts compact and mounts exactly one selected animation", async () => {
+    const visual = await readSource("MoneyManagementNormalVisualOverview.jsx");
+    assert.match(visual, /const \[activeVisualization, setActiveVisualization\] = useState\(null\)/);
+    assert.match(visual, /setActiveVisualization\(\(active\) => active === id \? null : id\)/);
+    for (const id of ["position", "comparison", "survival"]) {
+        assert.match(visual, new RegExp(`activeVisualization === "${id}"`));
+    }
+    assert.match(visual, /aria-expanded=\{activeVisualization === choice\.id\}/);
+    assert.match(visual, /setActiveVisualization\(null\)/);
+    assert.match(visual, /RULE INTERACTION FLOW/);
+});
+
+test("Phase 4 profile details are collapsed without losing authority semantics", async () => {
+    const profile = await readSource("MoneyManagementProfileSelector.jsx");
+    assert.match(profile, /const \[detailsOpen, setDetailsOpen\] = useState\(false\)/);
+    assert.match(profile, /PROFILE &amp; RUNTIME DETAILS/);
+    assert.match(profile, /aria-expanded=\{detailsOpen\}/);
+    for (const field of ["VIEWING PROFILE", "EFFECTIVE RUNTIME PROFILE", "MODE", "DATA FRESHNESS"]) {
+        assert.match(profile, new RegExp(field));
+    }
+    assert.match(profile, /VIEWING_PROFILE \/ EDITING_PROFILE \/ SAVED_PROFILE/);
+});
+
+test("Phase 4 internal tabs use five restrained responsive gradients", async () => {
+    const [page, styles] = await Promise.all([
+        readFile(new URL("../../pages/MoneyManagementPage.jsx", import.meta.url), "utf8"),
+        readFile(new URL("../../styles/money-management-visual-phase4.css", import.meta.url), "utf8"),
+    ]);
+    assert.match(page, /data-tab=\{entry\.id\.toLowerCase\(\)\}/);
+    for (const id of ["configuration", "monitoring", "simulation", "analysis"]) {
+        assert.match(styles, new RegExp(`data-tab="${id}"`));
+    }
+    assert.match(styles, /repeat\(5,minmax\(150px,1fr\)\)/);
+    assert.match(styles, /font-size:clamp\(16px,1\.05vw,20px\)/);
+    assert.match(styles, /overflow-x:auto/);
+    assert.doesNotMatch(styles, /#[0-9a-f]{3,8}/iu);
+});
