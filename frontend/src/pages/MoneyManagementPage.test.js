@@ -60,7 +60,7 @@ test("PROP profile uses a dedicated Overview and never receives NORMAL MM gauges
         readSource("../components/money-management/MoneyManagementOverviewWorkspace.jsx"),
         readSource("../components/money-management/MoneyManagementPropOverview.jsx"),
     ]);
-    assert.match(overview, /const riskDashboard = !isProp && <MoneyManagementRiskVisualization/);
+    assert.match(overview, /!isProp && <MoneyManagementNormalVisualOverview/);
     assert.match(overview, /isProp && <MoneyManagementPropOverview/);
     assert.match(prop, /PROP NOT CONNECTED/);
     assert.match(prop, /NORMAL MM values are not reused as PROP contract facts/);

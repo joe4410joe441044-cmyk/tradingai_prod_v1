@@ -6,28 +6,17 @@ const readSource = (name) => readFile(new URL(`./${name}`, import.meta.url), "ut
 
 test("shared application projection card exposes status, comparison, projection, consequences, and unified actions", async () => {
     const source = await readSource("MoneyManagementApplicationProjectionCard.jsx");
-    for (const expected of [
-        "MM configuration application and effect projection",
-        "APPLIED SETTINGS",
-        "EDITING PREVIEW",
-        "PROJECTED EFFECTS",
-        "DETAILED PROJECTION",
-        "PROJECTED MM VALUES",
-        "POSSIBLE CONSEQUENCES",
-        "DISCARD CHANGES",
-        "PREVIEW CHANGES",
-        "VALIDATE",
-        "SAVE CONFIGURATION",
-    ]) assert.match(source, new RegExp(expected));
+    for (const expected of ["MM configuration application and effect projection", "APPLIED SETTINGS", "EDITING PREVIEW", "PROJECTED EFFECTS", "DETAILED PROJECTION", "PROJECTED MM VALUES", "POSSIBLE CONSEQUENCES", "DISCARD CHANGES", "PREVIEW CHANGES", "VALIDATE", "SAVE CONFIGURATION"]) assert.match(source, new RegExp(expected));
     assert.match(source, /moneyManagement\.resetConfigurationDraft/);
     assert.match(source, /moneyManagement\.saveConfiguration/);
     assert.doesNotMatch(source, /botStart|placeOrder|createOrder|setLeverage/);
 });
 
-test("overview owns the shared card and the page places five tabs before profile and content", async () => {
-    const [page, overview] = await Promise.all([
+test("NORMAL visual overview owns the shared card and the page places five tabs before profile and content", async () => {
+    const [page, overview, visual] = await Promise.all([
         readFile(new URL("../../pages/MoneyManagementPage.jsx", import.meta.url), "utf8"),
         readSource("MoneyManagementOverviewWorkspace.jsx"),
+        readSource("MoneyManagementNormalVisualOverview.jsx"),
     ]);
     const tabs = page.indexOf(`<nav aria-label="Money Management sections" className="mm-tabs" role="tablist">`);
     const profile = page.indexOf("<MoneyManagementProfileSelector");
@@ -35,8 +24,9 @@ test("overview owns the shared card and the page places five tabs before profile
     assert.ok(tabs >= 0 && profile > tabs && panel > profile);
     assert.match(page, /MoneyManagementOverviewWorkspace/);
     assert.match(page, /createMoneyManagementApplicationProjectionViewModel/);
-    assert.match(overview, /<MoneyManagementApplicationProjectionCard/);
-    assert.match(overview, /overviewOnly/);
+    assert.match(overview, /MoneyManagementNormalVisualOverview/);
+    assert.match(visual, /<MoneyManagementApplicationProjectionCard/);
+    assert.match(visual, /overviewOnly/);
 });
 
 test("configuration workspace renders seven compact numbered card summaries", async () => {

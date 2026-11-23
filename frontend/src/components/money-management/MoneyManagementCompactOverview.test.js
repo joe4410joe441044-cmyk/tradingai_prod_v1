@@ -4,45 +4,53 @@ import test from "node:test";
 
 const readSource = (name) => readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
-test("NORMAL Overview exposes compact summary, configuration, six risks, effect, and audit levels", async () => {
-    const [overview, risk, effect, styles] = await Promise.all([
+test("NORMAL Overview exposes configuration and effect zones without redundant status summary", async () => {
+    const [workspace, visual, risk, styles] = await Promise.all([
         readSource("MoneyManagementOverviewWorkspace.jsx"),
+        readSource("MoneyManagementNormalVisualOverview.jsx"),
         readSource("MoneyManagementRiskVisualization.jsx"),
-        readSource("MoneyManagementOverviewEffectSummary.jsx"),
-        readFile(new URL("../../styles/money-management-overview.css", import.meta.url), "utf8"),
+        readFile(new URL("../../styles/money-management-visual-overview.css", import.meta.url), "utf8"),
     ]);
-    for (const label of ["MM STATUS SUMMARY", "CURRENT MM CONFIGURATION", "MM RISK DASHBOARD", "MM CONFIGURATION EFFECT", "MM AUTHORITY &amp; RUNTIME DETAILS"]) {
-        assert.match(`${overview}${risk}${effect}${await readSource("MoneyManagementCurrentConfiguration.jsx")}`, new RegExp(label));
-    }
-    assert.match(overview, /Runtime Mode/);
-    assert.match(overview, /Data Freshness/);
+    assert.match(workspace, /MoneyManagementNormalVisualOverview/);
+    for (const label of ["MM CONFIGURATION", "MM EFFECT &amp; RISK", "POSITION SIZING FLOW", "BEFORE / AFTER RISK", "ACCOUNT SURVIVAL MM", "TECHNICAL PROVENANCE &amp; AUDIT"]) assert.match(visual, new RegExp(label));
+    assert.doesNotMatch(`${workspace}${visual}`, /MM STATUS SUMMARY/);
     assert.match(risk, /model\.main\.map/);
-    assert.match(effect, /Saved Configuration/);
-    assert.match(effect, /INSUFFICIENT DATA/);
-    assert.match(styles, /repeat\(3, minmax\(0, 1fr\)\)/);
-    assert.match(styles, /repeat\(2, minmax\(0, 1fr\)\)/);
-    assert.match(styles, /grid-template-columns: minmax\(0, 1fr\)/);
+    assert.match(styles, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+    assert.match(styles, /@media \(max-width: 480px\)/);
+    assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
+    assert.doesNotMatch(styles, /#[0-9a-f]{3,8}/iu);
 });
 
-test("PROP Overview is dedicated, read-only, and never receives NORMAL gauges", async () => {
+test("visual explanation is controllable, finite, reduced-motion aware, and read-only", async () => {
+    const [animation, visual] = await Promise.all([
+        readSource("MoneyManagementStepAnimation.jsx"),
+        readSource("MoneyManagementNormalVisualOverview.jsx"),
+    ]);
+    for (const control of ["PLAY（再生）", "PAUSE（停止）", "REPLAY（最初から）"]) assert.match(animation, new RegExp(control));
+    assert.match(animation, /prefers-reduced-motion: reduce/);
+    assert.match(animation, /current >= steps\.length - 1/);
+    assert.match(animation, /aria-live="polite"/);
+    assert.match(animation, /role="group"/);
+    assert.doesNotMatch(animation, /setInterval|loop/i);
+    assert.doesNotMatch(`${animation}${visual}`, /fetch\(|placeOrder|createOrder|botStart|setLeverage/);
+});
+
+test("visual values preserve provenance and unavailable sizing inputs", async () => {
+    const visual = await readSource("MoneyManagementNormalVisualOverview.jsx");
+    for (const provenance of ["SAVED", "EFFECTIVE", "CURRENT", "HISTORICAL", "PROJECTION", "EXPLANATION", "NOT EXPOSED", "UNKNOWN"]) assert.match(visual, new RegExp(provenance));
+    assert.match(visual, /未算出/);
+    assert.match(visual, /survivalTone/);
+    assert.doesNotMatch(visual, /\$10,000|0\.50 Lot|\+35%|68%|49%/);
+});
+
+test("PROP Overview is dedicated, read-only, and never receives NORMAL visual content", async () => {
     const [overview, prop] = await Promise.all([
         readSource("MoneyManagementOverviewWorkspace.jsx"),
         readSource("MoneyManagementPropOverview.jsx"),
     ]);
+    assert.match(overview, /!isProp && <MoneyManagementNormalVisualOverview/);
     assert.match(overview, /isProp && <MoneyManagementPropOverview/);
     for (const label of ["PROP CHALLENGE STATUS", "CHALLENGE PROGRESS", "PROP RISK LIMITS", "CONTRACT RULES", "CHALLENGE PROJECTION", "PROP CONNECTION &amp; AUTHORITY"]) assert.match(prop, new RegExp(label));
     for (const status of ["NOT SELECTED", "NOT CONFIGURED", "NOT_CONNECTED", "INSUFFICIENT DATA", "NOT VERIFIED"]) assert.match(prop, new RegExp(status));
-    assert.doesNotMatch(prop, /MoneyManagementRiskVisualization|placeOrder|createOrder|saveConfiguration|fetch\(/);
-});
-
-test("Overview disclosure uses native keyboard-accessible details and preserves UNKNOWN", async () => {
-    const [risk, prop, effect] = await Promise.all([
-        readSource("MoneyManagementRiskPrimitives.jsx"),
-        readSource("MoneyManagementPropOverview.jsx"),
-        readSource("MoneyManagementOverviewEffectSummary.jsx"),
-    ]);
-    assert.match(risk, /<details className="mm-gauge__details">/);
-    assert.match(prop, /<details className="mm-overview-disclosure"/);
-    assert.match(`${risk}${prop}${effect}`, /UNKNOWN/);
-    assert.doesNotMatch(`${risk}${prop}${effect}`, /onClick=.*(save|order|runtime)/i);
+    assert.doesNotMatch(prop, /MoneyManagementNormalVisualOverview|MoneyManagementRiskVisualization|placeOrder|createOrder|saveConfiguration|fetch\(/);
 });
