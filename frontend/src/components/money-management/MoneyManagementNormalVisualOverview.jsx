@@ -1,7 +1,8 @@
 import MoneyManagementApplicationProjectionCard from "./MoneyManagementApplicationProjectionCard";
+import MoneyManagementBeforeAfterAnimation from "./MoneyManagementBeforeAfterAnimation";
+import MoneyManagementCompactRiskVisualization from "./MoneyManagementCompactRiskVisualization";
 import MoneyManagementCurrentConfiguration from "./MoneyManagementCurrentConfiguration";
 import { MoneyManagementOverviewCard } from "./MoneyManagementOverviewPrimitives";
-import MoneyManagementRiskVisualization from "./MoneyManagementRiskVisualization";
 import MoneyManagementStepAnimation from "./MoneyManagementStepAnimation";
 import "../../styles/money-management-visual-overview.css";
 
@@ -27,33 +28,6 @@ function survivalTone(value) {
     return "unknown";
 }
 
-function BeforeAfterComparison({ model }) {
-    const row = model.settings.find((setting) => setting.key === "riskPerTradePercent");
-    const before = Number(row?.saved);
-    const after = Number(row?.editing);
-    const comparable = Number.isFinite(before) && Number.isFinite(after);
-    const maximum = comparable ? Math.max(before, after, 0.01) : 1;
-    const bars = [
-        { label: "SAVED（保存済み）", value: row?.saved, width: comparable ? (before / maximum) * 100 : 0, tone: "saved" },
-        { label: "EDITING（編集中）", value: row?.editing, width: comparable ? (after / maximum) * 100 : 0, tone: "editing" },
-    ];
-    return (
-        <div className="mm-before-after" data-comparable={comparable}>
-            <div className="mm-before-after__bars">
-                {bars.map((bar) => (
-                    <div key={bar.label}>
-                        <span>{bar.label}</span>
-                        <i><b data-tone={bar.tone} style={{ width: `${bar.width}%` }} /></i>
-                        <strong>{comparable ? `${bar.value} ${row.unit}` : "未算出"}</strong>
-                    </div>
-                ))}
-            </div>
-            <p>{comparable ? `DIFFERENCE（差分） ${row.difference}` : "比較可能なSaved / Editing値がありません。"}</p>
-            <small>PROJECTION（試算）— 保存・Runtime適用・注文を行いません。</small>
-        </div>
-    );
-}
-
 function AuthorityDetails({ current, reconciliation }) {
     const rows = [
         ["Backend Authority（バックエンド権限）", current.decisionAuthority],
@@ -74,15 +48,7 @@ function AuthorityDetails({ current, reconciliation }) {
     );
 }
 
-export default function MoneyManagementNormalVisualOverview({
-    applicationProjection,
-    current,
-    gauges,
-    moneyManagement,
-    onOpenAnalysis,
-    onOpenConfiguration,
-    reconciliation,
-}) {
+export default function MoneyManagementNormalVisualOverview({ applicationProjection, current, gauges, moneyManagement, onOpenAnalysis, onOpenConfiguration, reconciliation }) {
     const risk = findField(current, "riskPerTrade");
     const daily = findField(current, "dailyLoss");
     const drawdown = findField(current, "maximumDrawdown");
@@ -116,10 +82,7 @@ export default function MoneyManagementNormalVisualOverview({
     return (
         <div className="mm-visual-overview">
             <section className="mm-visual-zone mm-visual-zone--configuration" aria-labelledby="mm-visual-configuration-title">
-                <header className="mm-visual-zone__header">
-                    <div><span aria-hidden="true">⚙</span><h2 id="mm-visual-configuration-title">① MM CONFIGURATION <small>（MM設定確認）</small></h2></div>
-                    <span className="mm-visual-zone__badge">{applicationProjection.application.saved}</span>
-                </header>
+                <header className="mm-visual-zone__header"><div><span aria-hidden="true">⚙</span><h2 id="mm-visual-configuration-title">① MM CONFIGURATION <small>（MM設定確認）</small></h2></div><span className="mm-visual-zone__badge">{applicationProjection.application.saved}</span></header>
                 <div className="mm-visual-authority-strip">
                     <div><span>SELECTED PROFILE（選択）</span><strong>{applicationProjection.application.profile}</strong></div>
                     <div><span>SAVED REVISION（保存Rev）</span><strong>{applicationProjection.application.savedRevision}</strong></div>
@@ -127,31 +90,25 @@ export default function MoneyManagementNormalVisualOverview({
                     <div><span>FRESHNESS（鮮度）</span><strong>{current.freshness}</strong></div>
                 </div>
                 <div className="mm-visual-config-grid">{configCards.map((card) => <MoneyManagementOverviewCard key={card.label} {...card} />)}</div>
-                <section className="mm-visual-diagram-card mm-visual-diagram-card--cyan">
-                    <header><h3>POSITION SIZING FLOW（資金配分のしくみ）</h3><span>AUTHORITY-SAFE EXPLANATION</span></header>
-                    <MoneyManagementStepAnimation ariaLabel="Position sizing flow" steps={positionFlow} />
-                </section>
                 <div className="mm-visual-actions"><button onClick={onOpenConfiguration} type="button">OPEN CONFIGURATION（設定を開く）</button></div>
-                <details className="mm-visual-details"><summary>VIEW SAVED / EFFECTIVE / CURRENT DETAILS（設定詳細を表示）</summary><MoneyManagementCurrentConfiguration model={current} moneyManagement={moneyManagement} onOpenConfiguration={onOpenConfiguration} onReset={moneyManagement.resetConfigurationDraft} onSave={moneyManagement.saveConfiguration} overviewOnly reconciliation={reconciliation} /></details>
+                <details className="mm-visual-details"><summary>VIEW SAVED / EFFECTIVE / CURRENT DETAILS（設定詳細を表示）</summary><MoneyManagementCurrentConfiguration model={current} onOpenConfiguration={onOpenConfiguration} onReset={moneyManagement.resetConfigurationDraft} onSave={moneyManagement.saveConfiguration} overviewOnly reconciliation={reconciliation} /></details>
             </section>
 
             <section className="mm-visual-zone mm-visual-zone--effect" aria-labelledby="mm-visual-effect-title">
-                <header className="mm-visual-zone__header">
-                    <div><span aria-hidden="true">▥</span><h2 id="mm-visual-effect-title">② MM EFFECT &amp; RISK <small>（設定効果・リスク）</small></h2></div>
-                    <span className="mm-visual-zone__badge">{applicationProjection.application.pendingChanges}</span>
-                </header>
-                <MoneyManagementRiskVisualization model={gauges} />
-                <section className="mm-visual-diagram-card mm-visual-diagram-card--green">
-                    <header><h3>BEFORE / AFTER RISK（設定変更の効果）</h3><span>PROJECTION（試算）</span></header>
-                    <BeforeAfterComparison model={applicationProjection} />
-                </section>
-                <section className="mm-visual-diagram-card mm-visual-diagram-card--violet">
-                    <header><h3>ACCOUNT SURVIVAL MM（口座存続フロー）</h3><span>EXPLANATION（説明用）</span></header>
-                    <MoneyManagementStepAnimation ariaLabel="Account Survival MM state flow" steps={survivalFlow} tone="violet" />
-                </section>
+                <header className="mm-visual-zone__header"><div><span aria-hidden="true">▥</span><h2 id="mm-visual-effect-title">② MM EFFECT &amp; RISK <small>（設定効果・リスク）</small></h2></div><span className="mm-visual-zone__badge">{applicationProjection.application.pendingChanges}</span></header>
+                <MoneyManagementCompactRiskVisualization model={gauges} />
                 <details className="mm-visual-details"><summary>VIEW DETAILED PROJECTION（詳細な予測を見る）</summary><MoneyManagementApplicationProjectionCard model={applicationProjection} moneyManagement={moneyManagement} onOpenAnalysis={onOpenAnalysis} overviewOnly /></details>
-                <details className="mm-visual-details"><summary>RULE INTERACTION FLOW（ルール相互作用）</summary><MoneyManagementStepAnimation ariaLabel="Rule interaction flow" steps={ruleFlow} tone="slate" /></details>
                 <div className="mm-visual-actions"><button onClick={onOpenAnalysis} type="button">OPEN ANALYSIS &amp; PROJECTION（分析・予測を開く）</button></div>
+            </section>
+
+            <section className="mm-effect-visualization" aria-labelledby="mm-effect-visualization-title">
+                <header><div><span aria-hidden="true">▶</span><h2 id="mm-effect-visualization-title">③ MM EFFECT VISUALIZATION <small>（MM設定効果の視覚化）</small></h2></div><p>EXPLANATION / PROJECTION · READ-ONLY</p></header>
+                <div className="mm-effect-visualization__grid">
+                    <section className="mm-visual-diagram-card mm-visual-diagram-card--cyan"><header><h3>POSITION SIZING FLOW（資金配分のしくみ）</h3><span>AUTHORITY-SAFE</span></header><MoneyManagementStepAnimation ariaLabel="Position sizing flow" steps={positionFlow} /></section>
+                    <section className="mm-visual-diagram-card mm-visual-diagram-card--gold"><header><h3>BEFORE / AFTER RISK（設定変更の効果）</h3><span>PROJECTION（試算）</span></header><MoneyManagementBeforeAfterAnimation model={applicationProjection} /></section>
+                    <section className="mm-visual-diagram-card mm-visual-diagram-card--violet mm-visual-diagram-card--wide"><header><h3>ACCOUNT SURVIVAL MM FLOW（口座存続MMの動作）</h3><span>EXPLANATION（説明用）</span></header><MoneyManagementStepAnimation ariaLabel="Account Survival MM state flow" steps={survivalFlow} tone="violet" /></section>
+                </div>
+                <details className="mm-visual-details"><summary>RULE INTERACTION FLOW（ルール相互作用）</summary><MoneyManagementStepAnimation ariaLabel="Rule interaction flow" steps={ruleFlow} tone="slate" /></details>
             </section>
 
             <AuthorityDetails current={current} reconciliation={reconciliation} />

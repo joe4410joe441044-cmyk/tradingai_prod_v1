@@ -8,13 +8,17 @@ test("NORMAL Overview exposes configuration and effect zones without redundant s
     const [workspace, visual, risk, styles] = await Promise.all([
         readSource("MoneyManagementOverviewWorkspace.jsx"),
         readSource("MoneyManagementNormalVisualOverview.jsx"),
-        readSource("MoneyManagementRiskVisualization.jsx"),
+        readSource("MoneyManagementCompactRiskVisualization.jsx"),
         readFile(new URL("../../styles/money-management-visual-overview.css", import.meta.url), "utf8"),
     ]);
     assert.match(workspace, /MoneyManagementNormalVisualOverview/);
     for (const label of ["MM CONFIGURATION", "MM EFFECT &amp; RISK", "POSITION SIZING FLOW", "BEFORE / AFTER RISK", "ACCOUNT SURVIVAL MM", "TECHNICAL PROVENANCE &amp; AUDIT"]) assert.match(visual, new RegExp(label));
     assert.doesNotMatch(`${workspace}${visual}`, /MM STATUS SUMMARY/);
     assert.match(risk, /model\.main\.map/);
+    assert.match(risk, /data-available=\{percent !== null\}/);
+    assert.match(risk, /UNKNOWNは0%として描画しません/);
+    assert.match(styles, /align-items: start/);
+    assert.match(styles, /mm-effect-visualization \{ grid-column: 1 \/ -1/);
     assert.match(styles, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
     assert.match(styles, /@media \(max-width: 480px\)/);
     assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
@@ -22,17 +26,21 @@ test("NORMAL Overview exposes configuration and effect zones without redundant s
 });
 
 test("visual explanation is controllable, finite, reduced-motion aware, and read-only", async () => {
-    const [animation, visual] = await Promise.all([
+    const [animation, comparison, visual] = await Promise.all([
         readSource("MoneyManagementStepAnimation.jsx"),
+        readSource("MoneyManagementBeforeAfterAnimation.jsx"),
         readSource("MoneyManagementNormalVisualOverview.jsx"),
     ]);
     for (const control of ["PLAY（再生）", "PAUSE（停止）", "REPLAY（最初から）"]) assert.match(animation, new RegExp(control));
+    for (const control of ["PLAY（再生）", "PAUSE（停止）", "REPLAY（最初から）"]) assert.match(comparison, new RegExp(control));
     assert.match(animation, /prefers-reduced-motion: reduce/);
     assert.match(animation, /current >= steps\.length - 1/);
     assert.match(animation, /aria-live="polite"/);
     assert.match(animation, /role="group"/);
     assert.doesNotMatch(animation, /setInterval|loop/i);
-    assert.doesNotMatch(`${animation}${visual}`, /fetch\(|placeOrder|createOrder|botStart|setLeverage/);
+    assert.match(comparison, /NO CHANGE（変化なし）/);
+    assert.match(comparison, /prefers-reduced-motion: reduce/);
+    assert.doesNotMatch(`${animation}${comparison}${visual}`, /fetch\(|placeOrder|createOrder|botStart|setLeverage/);
 });
 
 test("visual values preserve provenance and unavailable sizing inputs", async () => {
