@@ -9,9 +9,9 @@ function readValue(source, key) {
     return value === null || value === undefined || value === "" ? null : value;
 }
 
-function AccordionCard({ children, icon = "MM", meta = null, open = false, state = {}, summary = null, title, titleJa }) {
+function AccordionCard({ cardId, children, icon = "MM", meta = null, open = false, state = {}, summary = null, title, titleJa }) {
     return (
-        <details className="mm-config-accordion" open={open}>
+        <details className="mm-config-accordion" data-config-card={cardId} open={open}>
             <summary>
                 <span className="mm-config-card-heading">
                     <span aria-hidden="true" className="mm-config-card-icon">{icon}</span>
@@ -117,6 +117,7 @@ export default function MoneyManagementConfigurationWorkspace({
             className="mm-config-workspace"
         >
             <AccordionCard
+                cardId="basic-mm"
                 icon="01"
                 meta={`REV ${interaction.configuration.revision}`}
                 state={headerState}
@@ -137,6 +138,7 @@ export default function MoneyManagementConfigurationWorkspace({
             </AccordionCard>
 
             <AccordionCard
+                cardId="small-account-mm"
                 icon="02"
                 summary={configuration?.smallAccountMinimumContractMode === true ? "Minimum contract profile configured ON" : "Minimum contract profile configured OFF"}
                 meta={configuration?.smallAccountMinimumContractMode === true
@@ -167,6 +169,7 @@ export default function MoneyManagementConfigurationWorkspace({
             </AccordionCard>
 
             <AccordionCard
+                cardId="position-sizing"
                 icon="03"
                 meta="CALCULATOR IN SIMULATION TAB"
                 summary={`Notional ${readValue(configuration, "maximumPositionNotional") ?? "UNKNOWN"} USDT / Leverage ${readValue(configuration, "maximumLeverage") ?? "UNKNOWN"}x`}
@@ -179,14 +182,14 @@ export default function MoneyManagementConfigurationWorkspace({
                 </p>
             </AccordionCard>
 
-            <AccordionCard icon="04" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="KELLY CRITERION" titleJa="ケリー基準">
+            <AccordionCard cardId="kelly-criterion" icon="04" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="KELLY CRITERION" titleJa="ケリー基準">
                 <UnavailableFeature
                     description="Kelly allocation is not exposed or applied by the current MM backend. No Kelly fraction is calculated or shown."
                     id="kelly"
                 />
             </AccordionCard>
 
-            <AccordionCard icon="05" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="BALSARA RISK OF RUIN" titleJa="バルサラ破産確率">
+            <AccordionCard cardId="balsara-risk-of-ruin" icon="05" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="BALSARA RISK OF RUIN" titleJa="バルサラ破産確率">
                 <UnavailableFeature
                     description="Balsara risk of ruin is not implemented/calibrated. A probability is not displayed."
                     id="balsara"
@@ -194,6 +197,7 @@ export default function MoneyManagementConfigurationWorkspace({
             </AccordionCard>
 
             <AccordionCard
+                cardId="account-survival-mm"
                 icon="06"
                 meta={`${survival.groups.length} GROUPS`}
                 summary={`Remaining budget ${readValue(status?.metrics, "riskBudgetRemaining") ?? "UNKNOWN"} USDT / ${status?.riskState ?? "UNKNOWN"}`}
@@ -239,7 +243,7 @@ export default function MoneyManagementConfigurationWorkspace({
                 </div>
             </AccordionCard>
 
-            <AccordionCard icon="07" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM" titleJa="高度資金管理">
+            <AccordionCard cardId="advanced-mm" icon="07" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM" titleJa="高度資金管理">
                 <MetricList rows={advancedRows} />
                 <p className="mm-current-field__note">
                     Backend config responseに存在しない高度設定はUNKNOWNです。

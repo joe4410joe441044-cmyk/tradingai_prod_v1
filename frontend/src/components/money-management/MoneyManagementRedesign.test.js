@@ -115,3 +115,44 @@ test("design reconciliation exposes compact explanations, interactions, preview 
     assert.match(workspace, /details className="mm-survival-group"/);
     assert.match(risk, /ALL RISK GAUGES/);
 });
+
+test("configuration dual-profile refinement keeps seven independent NORMAL cards", async () => {
+    const source = await readSource("MoneyManagementConfigurationWorkspace.jsx");
+    assert.equal([...source.matchAll(/cardId="[^"]+"/g)].length, 7);
+    assert.match(source, /data-config-card=\{cardId\}/);
+    assert.match(source, /<details className="mm-config-accordion"/);
+    assert.doesNotMatch(source, /exclusive|activeAccordion|setActiveAccordion/);
+    for (const action of ["RESET", "DISCARD CHANGES", "PREVIEW CHANGES", "VALIDATE", "SAVE CONFIGURATION"]) {
+        assert.match(source, new RegExp(action));
+    }
+});
+
+test("PROP challenge is an independent five-section read-only contract screen", async () => {
+    const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
+    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 5);
+    for (const section of [
+        "PROP PROFILE SELECTION",
+        "PROP CONTRACT AUTHORITY",
+        "CONTRACT RULES",
+        "INTERNAL ACCOUNT SURVIVAL MM",
+        "CONTRACT COMPLIANCE & DETAILS",
+    ]) {
+        assert.match(source, new RegExp(section.replace("&", "&")));
+    }
+    assert.match(source, /model\.ruleRows\.slice\(0, 4\)/);
+    assert.match(source, /model\.ruleRows\.slice\(4\)/);
+    assert.match(source, /VIEW ALL CONTRACT RULES/);
+    assert.match(source, /model\.providerMatrix/);
+    assert.match(source, /model\.challengeMatrix/);
+    assert.match(source, /survival\.propCompliance\.rows/);
+    assert.doesNotMatch(source, /saveConfiguration|onSave|placeOrder|createOrder|submitOrder/);
+});
+
+test("configuration refinement CSS defines desktop, tablet, and mobile layouts", async () => {
+    const css = await readFile(new URL("../../styles/money-management.css", import.meta.url), "utf8");
+    assert.match(css, /Configuration dual-profile refinement V2/);
+    assert.match(css, /\.mm-tab-panel \.mm-config-workspace \{[\s\S]*?repeat\(3,/);
+    assert.match(css, /\.mm-prop-authority-grid \{[\s\S]*?repeat\(4,/);
+    assert.match(css, /\.mm-prop-compliance-grid \{[\s\S]*?repeat\(3,/);
+    assert.match(css, /@media \(max-width: 760px\)/);
+});
