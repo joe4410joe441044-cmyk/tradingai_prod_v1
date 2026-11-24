@@ -36,6 +36,18 @@ LOCK_PATH = Path("/tmp/tradingai_cc_hyro_bounded_trial.lock")
 TARGET_BINDING_SALT = "TRADINGAI_HYRO_TARGET_V1:"
 TARGET_BINDING_KEY = re.compile(r"^[a-f0-9]{16,64}$")
 
+# The account binding identifies the Trial account.  The execution id identifies
+# exactly one approved cycle.  They are deliberately independent: the current
+# FREE Trial may be reused for a new cycle only with a new, explicitly approved
+# execution id while the old journals stay untouched.
+EXECUTION_ID_PATTERN = re.compile(r"^hyro-exec-[a-z0-9][a-z0-9-]{7,63}$")
+
+
+def validate_execution_id(execution_id: object) -> str:
+    if not isinstance(execution_id, str) or not EXECUTION_ID_PATTERN.fullmatch(execution_id):
+        raise BoundedTrialError("HYRO_EXECUTION_ID_INVALID")
+    return execution_id
+
 
 def target_binding_key(trial_public_id: str) -> str:
     if not isinstance(trial_public_id, str) or not trial_public_id:
@@ -493,20 +505,183 @@ RECONCILIATION_RESIDUAL = "RESIDUAL_EXPOSURE"
 CLOSE_CONFIRMATION_ATTEMPTS = 3
 CLOSE_CONFIRMATION_DELAY_SECONDS = 0.5
 
+SEND_JOURNAL_PATTERNS = (
+    "cc_hyro_first_order_attempt_*.json",
+    "cc_hyro_exec_*_send_attempt.json",
+)
+CLOSE_JOURNAL_PATTERNS = (
+    "cc_hyro_close_attempt_*.json",
+    "cc_hyro_exec_*_close_attempt.json",
+)
+RESOLUTION_PATTERN = "cc_hyro_execution_resolution_*.json"
+
+
+def _safe_read_mapping(path: Path) -> Mapping[str, Any] | None:
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return loaded if isinstance(loaded, Mapping) else None
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except Exception:
+        return None
+
+
+def _journal_binding_matches(
+    path: Path, payload: Mapping[str, Any], binding: str,
+) -> bool:
+    target = payload.get("targetKey")
+    if isinstance(target, str) and target:
+        return target == binding
+    # Old journals did not exist before targetKey was added; the filename still
+    # carries the binding.  Never treat an unreadable/foreign journal as ours.
+    return binding in path.name
+
+
+def _resolution_resolves_send(
+    directory: Path, *, send_path: Path, send_sha: str | None, binding: str,
+) -> bool:
+    """A separate, non-mutating resolution record for a prior execution.
+
+    It must reference the exact send-journal SHA and an existing close result
+    whose SHA matches and whose status is FLAT_CONFIRMED with no exposure.  The
+    old journals are only read, never rewritten.
+    """
+
+    if send_sha is None:
+        return False
+    for candidate in sorted(directory.glob(RESOLUTION_PATTERN)):
+        record = _safe_read_mapping(candidate)
+        if record is None:
+            continue
+        if record.get("sendJournalSha256") != send_sha:
+            continue
+        if record.get("targetBindingKey") not in (None, binding):
+            continue
+        close_name = record.get("closeResultFile")
+        close_sha = record.get("closeResultSha256")
+        if not isinstance(close_name, str) or not isinstance(close_sha, str):
+            continue
+        close_path = directory / close_name
+        if _file_sha256(close_path) != close_sha:
+            continue
+        close_payload = _safe_read_mapping(close_path)
+        if close_payload is None:
+            continue
+        result = close_payload.get("result")
+        post = close_payload.get("postClose")
+        status = result.get("status") if isinstance(result, Mapping) else None
+        if (
+            isinstance(status, str)
+            and status.startswith("FLAT_CONFIRMED")
+            and isinstance(post, Mapping)
+            and post.get("exposed") is False
+        ):
+            return True
+    return False
+
+
+def _send_journal_resolved(
+    path: Path, payload: Mapping[str, Any], directory: Path, binding: str,
+) -> bool:
+    if payload.get("phase") == "SEND_RESULT_RECORDED" and (
+        payload.get("lifecycleStatus") == RECONCILIATION_FLAT
+        or payload.get("contained") is True
+    ):
+        return True
+    return _resolution_resolves_send(
+        directory, send_path=path, send_sha=_file_sha256(path), binding=binding,
+    )
+
+
+def _close_journal_resolved(payload: Mapping[str, Any]) -> bool:
+    return (
+        payload.get("phase") == "CLOSE_RESULT_RECORDED"
+        and payload.get("flat") is True
+    )
+
+
+def unresolved_prior_execution(
+    directory: Path | None, *, binding: str,
+    current_paths: tuple[Path | None, ...] = (),
+) -> str | None:
+    """Return a blocking prior journal name, or ``None`` when all are resolved.
+
+    A new execution id is not a way to bypass an unresolved prior send/close.
+    Resolution is proven by the prior journal's own terminal FLAT result or by a
+    separate resolution record referencing the verified close result.  Only the
+    exact current journal paths are exempt, so a different file claiming the
+    same execution id still blocks.
+    """
+
+    if directory is None or not directory.is_dir():
+        return None
+    current = {
+        path.resolve() for path in current_paths if path is not None
+    }
+    seen: set[Path] = set()
+    for pattern in SEND_JOURNAL_PATTERNS:
+        for path in sorted(directory.glob(pattern)):
+            resolved_path = path.resolve()
+            if resolved_path in seen:
+                continue
+            seen.add(resolved_path)
+            if resolved_path in current:
+                continue
+            payload = _safe_read_mapping(path)
+            if payload is None:
+                # An unreadable journal is never treated as absent.  Old-style
+                # names carry the binding; new-style names cannot be attributed,
+                # so both fail closed.
+                if binding in path.name or path.name.startswith("cc_hyro_exec_"):
+                    return path.name
+                continue
+            if not _journal_binding_matches(path, payload, binding):
+                continue
+            if _send_journal_resolved(path, payload, directory, binding):
+                continue
+            return path.name
+    for pattern in CLOSE_JOURNAL_PATTERNS:
+        for path in sorted(directory.glob(pattern)):
+            resolved_path = path.resolve()
+            if resolved_path in seen:
+                continue
+            seen.add(resolved_path)
+            if resolved_path in current:
+                continue
+            payload = _safe_read_mapping(path)
+            if payload is None:
+                if binding in path.name or path.name.startswith("cc_hyro_exec_"):
+                    return path.name
+                continue
+            if not _journal_binding_matches(path, payload, binding):
+                continue
+            if _close_journal_resolved(payload):
+                continue
+            return path.name
+    return None
+
 
 def cycle_client_order_id(
-    *, target_key: str, quantity: Decimal, created_at: datetime,
+    *, execution_id: str, target_key: str, quantity: Decimal,
 ) -> str:
-    """Stable local correlation id recorded before the sole send boundary.
+    """Stable local correlation id for this execution unit and order.
 
-    It carries no secret and is deterministic for the recorded cycle inputs, so
-    the same value can be written to the pre-send journal and passed to the
-    normal execution sink before any provider call.
+    It carries no secret and is deterministic for the approved execution (id,
+    account binding and quantity), so the same value is written to the pre-send
+    journal and passed to the normal execution sink before any provider call.
     """
 
     material = (
-        f"{target_key}|{quantity}|"
-        f"{created_at.astimezone(timezone.utc).isoformat()}"
+        f"{execution_id}|{target_key}|{quantity}"
     ).encode("utf-8")
     return f"hyro-{hashlib.sha256(material).hexdigest()[:31]}"
 
@@ -524,6 +699,15 @@ class CloseAttemptJournal:
     def has_attempt(self) -> bool:
         return self.path is not None and self.path.exists()
 
+    def read(self) -> dict[str, Any]:
+        if self.path is None or not self.path.exists():
+            return {}
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        return dict(loaded) if isinstance(loaded, Mapping) else {}
+
     def _write(self, payload: Mapping[str, Any], *, exclusive: bool) -> None:
         if self.path is None:
             return
@@ -540,10 +724,13 @@ class CloseAttemptJournal:
 
     def record_started(
         self, *, target_key: str, quantity: Decimal, recorded_at: datetime,
+        execution_id: str | None = None, stage_public_id: str | None = None,
     ) -> None:
         payload = {
             "version": 1,
             "targetKey": target_key,
+            "executionId": execution_id,
+            "stagePublicId": stage_public_id,
             "symbol": SYMBOL,
             "phase": "CLOSE_STARTED",
             "quantity": str(quantity),
@@ -613,12 +800,19 @@ class AttemptJournal:
     def record_send_started(
         self, *, target_key: str, quantity: Decimal, reference_price: Decimal,
         recorded_at: datetime, client_order_id: str | None = None,
+        execution_id: str | None = None, stage_public_id: str | None = None,
     ) -> None:
         if self.path is None:
             return
         payload = {
             "version": ATTEMPT_JOURNAL_VERSION,
             "targetKey": target_key,
+            "executionId": execution_id,
+            "stagePublicId": stage_public_id,
+            "symbol": SYMBOL,
+            "side": "Buy",
+            "orderType": "Market",
+            "leverage": "1",
             "phase": "SEND_STARTED",
             "quantity": str(quantity),
             "referencePrice": str(reference_price),
@@ -646,6 +840,8 @@ class AttemptJournal:
             existing.update({
                 "version": ATTEMPT_JOURNAL_VERSION,
                 "phase": "SEND_RESULT_RECORDED",
+                "executionId": result.get("executionId", existing.get("executionId")),
+                "targetKey": result.get("targetBindingKey", existing.get("targetKey")),
                 "orderAttempted": (
                     True if attempt_unknown
                     else bool(outcome.get("orderAttempted"))
@@ -677,11 +873,15 @@ class BoundedTrialCoordinator:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         attempt_journal: AttemptJournal | None = None,
         close_journal: CloseAttemptJournal | None = None,
+        execution_id: str | None = None,
+        approved_quantity: Decimal | None = None,
         sleeper: Callable[[float], None] = time.sleep,
         confirmation_attempts: int = CLOSE_CONFIRMATION_ATTEMPTS,
         confirmation_delay: float = CLOSE_CONFIRMATION_DELAY_SECONDS,
         monitor_deadline_seconds: int = MAX_MONITOR_SECONDS,
     ) -> None:
+        if execution_id is not None:
+            validate_execution_id(execution_id)
         self.transport = transport
         self.driver_factory = driver_factory
         self.trial_public_id = trial_public_id
@@ -689,6 +889,8 @@ class BoundedTrialCoordinator:
         self.clock = clock
         self.attempt_journal = attempt_journal
         self.close_journal = close_journal
+        self.execution_id = execution_id
+        self.approved_quantity = approved_quantity
         self.sleeper = sleeper
         self.confirmation_attempts = max(1, confirmation_attempts)
         self.confirmation_delay = max(0.0, confirmation_delay)
@@ -712,6 +914,29 @@ class BoundedTrialCoordinator:
         if not self.lifecycle_states or self.lifecycle_states[-1] != state:
             self.lifecycle_states.append(state)
 
+    def _journal_directory(self) -> Path | None:
+        for journal in (self.attempt_journal, self.close_journal):
+            if journal is not None and journal.path is not None:
+                return journal.path.parent
+        return None
+
+    def _assert_no_unresolved_prior_execution(self) -> None:
+        if self.execution_id is None:
+            return
+        blocker = unresolved_prior_execution(
+            self._journal_directory(),
+            binding=target_binding_key(self.trial_public_id),
+            current_paths=(
+                self.attempt_journal.path if self.attempt_journal else None,
+                self.close_journal.path if self.close_journal else None,
+            ),
+        )
+        if blocker is not None:
+            raise BoundedTrialError(
+                "HYRO_PRIOR_EXECUTION_UNRESOLVED",
+                detail={"journal": blocker},
+            )
+
     def diagnostics(self) -> dict[str, Any]:
         """Value-free failure/recovery evidence; never contains secrets."""
 
@@ -719,6 +944,8 @@ class BoundedTrialCoordinator:
             "failureStage": self.failure_stage,
             "sendAttemptState": self.send_attempt_state,
             "safeErrorCode": self.safe_error_code,
+            "executionId": self.execution_id,
+            "targetBindingKey": target_binding_key(self.trial_public_id),
             "attemptCounters": dict(self.attempts),
             "mutationCounts": dict(self.mutations),
             "lifecycleStates": list(self.lifecycle_states),
@@ -1190,15 +1417,37 @@ class BoundedTrialCoordinator:
             raise BoundedTrialError("HYRO_PREFLIGHT_INCOMPLETE")
         return Preflight(snapshot.stage_id, snapshot.loss, snapshot.instrument_gate)
 
-    def _read_loss_threshold(self, baseline_loss: Decimal | None) -> bool | None:
-        """Best-effort risk observation; a failed read is never treated as safe."""
+    def _confirm_target_stage(
+        self, expected_stage_id: str | None,
+    ) -> tuple[bool, str | None]:
+        """Confirm the exact account binding and, when bound, the exact stage."""
 
         try:
             challenge = self._call("get_challenge", {"challengePublicId": self.trial_public_id})
-            if challenge.get("publicId") != self.trial_public_id:
-                return None
-            stage = challenge.get("currentStage")
-            stage_id = stage.get("publicId") if isinstance(stage, Mapping) else None
+        except Exception:
+            return False, None
+        if challenge.get("publicId") != self.trial_public_id:
+            return False, None
+        stage = challenge.get("currentStage")
+        stage_id = stage.get("publicId") if isinstance(stage, Mapping) else None
+        if not isinstance(stage_id, str) or not stage_id:
+            return False, None
+        if expected_stage_id is not None and stage_id != expected_stage_id:
+            return False, stage_id
+        return True, stage_id
+
+    def _read_loss_threshold(
+        self, baseline_loss: Decimal | None, *, stage_id: str | None = None,
+    ) -> bool | None:
+        """Best-effort risk observation; a failed read is never treated as safe."""
+
+        try:
+            if stage_id is None:
+                challenge = self._call("get_challenge", {"challengePublicId": self.trial_public_id})
+                if challenge.get("publicId") != self.trial_public_id:
+                    return None
+                stage = challenge.get("currentStage")
+                stage_id = stage.get("publicId") if isinstance(stage, Mapping) else None
             if not isinstance(stage_id, str) or not stage_id:
                 return None
             metrics = self._call("get_stage_metrics", {"stagePublicId": stage_id, "period": "all"})
@@ -1261,6 +1510,7 @@ class BoundedTrialCoordinator:
         expected_quantity: Decimal | None,
         baseline_loss: Decimal | None,
         allow_close: bool = True,
+        expected_stage_id: str | None = None,
     ) -> dict[str, Any]:
         """Read-only reconciliation followed by at most one bounded close.
 
@@ -1277,7 +1527,11 @@ class BoundedTrialCoordinator:
         except Exception:
             stop_confirmed = False
 
-        loss_threshold_reached = self._read_loss_threshold(baseline_loss)
+        stage_confirmed, stage_id = self._confirm_target_stage(expected_stage_id)
+        loss_threshold_reached = (
+            self._read_loss_threshold(baseline_loss, stage_id=stage_id)
+            if stage_confirmed else None
+        )
         opens, orders_complete = self._read_open_orders()
         positions, positions_complete = self._read_positions()
 
@@ -1292,11 +1546,17 @@ class BoundedTrialCoordinator:
             "lossThresholdReached": loss_threshold_reached,
             "reconciliationState": RECONCILIATION_UNKNOWN,
             "closeState": self.close_state,
+            "stageConfirmed": stage_confirmed,
+            "stagePublicId": stage_id,
             "ordersComplete": orders_complete,
             "positionsComplete": positions_complete,
             "openOrderCount": len(opens) if opens is not None else None,
             "positionRowCount": len(positions) if positions is not None else None,
         }
+        if not stage_confirmed:
+            # A different target/stage must never receive this cycle's close.
+            self.reconciliation_state = RECONCILIATION_UNKNOWN
+            return state
 
         # At most one same-order cancel.  Only an order whose persisted client
         # correlation id matches is eligible; no other order is touched.
@@ -1382,6 +1642,16 @@ class BoundedTrialCoordinator:
             state["reconciliationState"] = RECONCILIATION_RESIDUAL
             return state
 
+        if self.close_journal is not None and self.close_journal.has_attempt():
+            recorded_close_execution = self.close_journal.read().get("executionId")
+            if (
+                self.execution_id is not None
+                and recorded_close_execution != self.execution_id
+            ):
+                # A close journal from another execution unit must never be
+                # treated as this execution's previous close.
+                raise BoundedTrialError("HYRO_CLOSE_EXECUTION_ID_MISMATCH")
+
         if not allow_close or (
             self.close_journal is not None and self.close_journal.has_attempt()
         ):
@@ -1397,6 +1667,8 @@ class BoundedTrialCoordinator:
                 target_key=target_binding_key(self.trial_public_id),
                 quantity=quantity,
                 recorded_at=self.clock().astimezone(timezone.utc),
+                execution_id=self.execution_id,
+                stage_public_id=stage_id,
             )
         self._enter(LIFECYCLE_CLOSE_SEND_STARTED)
         self.attempts["close"] += 1
@@ -1520,6 +1792,12 @@ class BoundedTrialCoordinator:
     ) -> dict[str, Any]:
         lifecycle_status = self._finalize_state(containment)
         return {
+            "executionId": self.execution_id,
+            "targetBindingKey": target_binding_key(self.trial_public_id),
+            "approvedQuantity": (
+                str(self.approved_quantity)
+                if self.approved_quantity is not None else None
+            ),
             "preflight": "PREVIOUS_ATTEMPT_RECORDED" if resumed else "PASS",
             "orderAcceptance": (
                 "UNKNOWN" if resumed else bool(outcome.get("orderAccepted"))
@@ -1556,17 +1834,40 @@ class BoundedTrialCoordinator:
         self.failure_stage = FAILURE_STAGE_SEND_ATTEMPTED_UNKNOWN
         self._enter(LIFECYCLE_ENTRY_OUTCOME_UNKNOWN)
         journal = self.attempt_journal.read() if self.attempt_journal else {}
+        binding = target_binding_key(self.trial_public_id)
+        recorded_execution = journal.get("executionId")
+        if self.execution_id is not None and recorded_execution != self.execution_id:
+            raise BoundedTrialError("HYRO_EXECUTION_ID_MISMATCH")
+        recorded_target = journal.get("targetKey")
+        if isinstance(recorded_target, str) and recorded_target != binding:
+            raise BoundedTrialError("HYRO_EXECUTION_BINDING_MISMATCH")
+        for field, expected in (
+            ("symbol", SYMBOL), ("side", "Buy"),
+            ("orderType", "Market"), ("leverage", "1"),
+        ):
+            recorded_value = journal.get(field)
+            if recorded_value is not None and str(recorded_value) != expected:
+                raise BoundedTrialError("HYRO_EXECUTION_ORDER_BINDING_MISMATCH")
         expected_quantity = _decimal(journal.get("quantity"))
+        if (
+            self.approved_quantity is not None
+            and expected_quantity != self.approved_quantity
+        ):
+            raise BoundedTrialError("HYRO_APPROVED_QUANTITY_MISMATCH")
         recorded_client_id = journal.get("clientOrderId")
         self.client_order_id = (
             recorded_client_id if isinstance(recorded_client_id, str) else None
         )
+        recorded_stage = journal.get("stagePublicId")
         containment = self._reconcile_and_contain(
             _NoopDriver(),
             client_order_id=self.client_order_id,
             expected_quantity=expected_quantity,
             baseline_loss=None,
             allow_close=True,
+            expected_stage_id=(
+                recorded_stage if isinstance(recorded_stage, str) else None
+            ),
         )
         result = self._build_result(
             outcome={}, containment=containment, resumed=True,
@@ -1579,19 +1880,37 @@ class BoundedTrialCoordinator:
         with OwnerRunLock():
             self.failure_stage = FAILURE_STAGE_PRE_SEND
             self.send_attempt_state = SEND_ATTEMPT_NOT_STARTED
+            if self.attempt_journal is not None:
+                # The real trade path must carry an explicit execution id.
+                if self.execution_id is None:
+                    raise BoundedTrialError("HYRO_EXECUTION_ID_REQUIRED")
+                validate_execution_id(self.execution_id)
             if self.attempt_journal is not None and self.attempt_journal.has_attempt():
                 # A previous process may or may not have reached the venue.  It
                 # is never safe to send a second new order from a fresh run, but
                 # a read-only reconciliation may still confirm or contain it.
                 return self._resume_previous_attempt()
 
+            if self.close_journal is not None and self.close_journal.has_attempt():
+                # A close marker without this execution's send marker is an
+                # inconsistent state; never start a new entry from it.
+                raise BoundedTrialError("HYRO_EXECUTION_STATE_INCONSISTENT")
+
+            # A new execution id must not bypass an unresolved prior send/close.
+            self._assert_no_unresolved_prior_execution()
+
             preflight = self.preflight()
+            if (
+                self.approved_quantity is not None
+                and preflight.instrument.quantity != self.approved_quantity
+            ):
+                raise BoundedTrialError("HYRO_APPROVED_QUANTITY_MISMATCH")
             self._enter(LIFECYCLE_PREFLIGHT)
             driver = self.driver_factory(preflight)
             self.client_order_id = cycle_client_order_id(
+                execution_id=self.execution_id or "legacy-read-only",
                 target_key=target_binding_key(self.trial_public_id),
                 quantity=preflight.instrument.quantity,
-                created_at=self.clock().astimezone(timezone.utc),
             )
             outcome: Mapping[str, Any] = {}
             submit_error_code: str | None = None
@@ -1605,6 +1924,8 @@ class BoundedTrialCoordinator:
                         reference_price=preflight.instrument.reference_price,
                         recorded_at=self.clock().astimezone(timezone.utc),
                         client_order_id=self.client_order_id,
+                        execution_id=self.execution_id,
+                        stage_public_id=preflight.stage_public_id,
                     )
                 self.send_attempt_state = SEND_ATTEMPT_SEND_STARTED
                 self._enter(LIFECYCLE_ENTRY_SEND_STARTED)
@@ -1662,6 +1983,7 @@ class BoundedTrialCoordinator:
                         expected_quantity=preflight.instrument.quantity,
                         baseline_loss=preflight.baseline_loss,
                         allow_close=True,
+                        expected_stage_id=preflight.stage_public_id,
                     )
                 except (Exception, KeyboardInterrupt):
                     # The SEND_STARTED marker already blocks a resend.  Persist

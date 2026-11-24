@@ -51,13 +51,29 @@ from backend.prop_trading.hyro_bounded_trial_runner import (
     Preflight,
     SYMBOL,
     target_binding_key,
+    validate_execution_id,
 )
 from backend.runtime.ExecutionRuntime import ExecutionRuntime
 from backend.strategy.MicrostructureEdgeStrategy import MicrostructureEdgeStrategy
 
 
-# The approved immutable binding for this one-shot acceptance.
+# The approved immutable binding for the current FREE Trial account.
 EXPECTED_TARGET_BINDING_KEY = "697e0f4443472051103b2d11a739ed63"
+
+# The approved execution unit for exactly one bounded cycle.  It is fixed here
+# (never generated per launch or taken as a third TTY input) and is independent
+# of the account binding, so the same Trial can continue without reusing the
+# old target-keyed journals.
+EXECUTION_ID = "hyro-exec-20261124t145312z-a69f813c"
+APPROVED_QUANTITY = Decimal("0.001")
+EXECUTION_SEND_JOURNAL = (
+    REPO_ROOT / "tmp" / "chatgpt_reviews"
+    / f"cc_hyro_exec_{EXECUTION_ID}_send_attempt.json"
+)
+EXECUTION_CLOSE_JOURNAL = (
+    REPO_ROOT / "tmp" / "chatgpt_reviews"
+    / f"cc_hyro_exec_{EXECUTION_ID}_close_attempt.json"
+)
 
 # Read-only identity allowlist.  It is intentionally narrower than the trading
 # allowlist (``DISCOVERY_TOOLS``) even though both sessions use the same
@@ -228,7 +244,9 @@ def _write_owner_state(payload):
     directory = REPO_ROOT / "tmp" / "chatgpt_reviews"
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
-    path = directory / f"cc_hyro_bounded_trial_run_{stamp}.json"
+    path = directory / (
+        f"cc_hyro_bounded_trial_run_{EXECUTION_ID}_{stamp}.json"
+    )
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, sort_keys=True)
@@ -241,6 +259,7 @@ SCOPE_CONFIRMATION_PHRASE = "APPROVE ONE BOUNDED ORDER"
 
 def _print_scope_and_confirm() -> None:
     print("=== HYRO BOUNDED FIRST ORDER — EXECUTION SCOPE ===")
+    print(f"Exec   : {EXECUTION_ID} (one approved cycle; new id required next time)")
     print("Target : current FREE Trial bound to key 697e0f4443472051103b2d11a739ed63 only")
     print("Order  : BTCUSDT / BUY / MARKET / 1x / 0.001 BTC  (max 1 submission)")
     print("Cap    : estimated notional must be <= 100 USDT; MARKET fill may exceed it")
@@ -303,6 +322,7 @@ def _failure_payload(
         "observedQuantity": diagnostics.get("observedQuantity"),
         "clientOrderId": diagnostics.get("clientOrderId"),
         "containment": None,
+        "executionId": diagnostics.get("executionId") or EXECUTION_ID,
         "targetBindingKey": binding,
         "attemptJournalPath": diagnostics.get("attemptJournalPath"),
         "closeJournalPath": diagnostics.get("closeJournalPath"),
@@ -339,6 +359,8 @@ def main() -> int:
         trading, trial_id = _collect_owner_inputs()
         stage = "TARGET_BINDING"
         binding = verify_target_binding(trial_id)
+        stage = "EXECUTION_ID"
+        validate_execution_id(EXECUTION_ID)
 
         # Read-only identity session: the SAME Trading ON credential but a
         # read-only allowlist (get_challenge only).  It proves the exact target
@@ -372,14 +394,10 @@ def main() -> int:
             driver_factory=lambda preflight: NormalBotManagerDriver(
                 preflight=preflight, transport=transport, trial_id=trial_id,
             ),
-            attempt_journal=AttemptJournal(
-                REPO_ROOT / "tmp" / "chatgpt_reviews"
-                / f"cc_hyro_first_order_attempt_{binding}.json"
-            ),
-            close_journal=CloseAttemptJournal(
-                REPO_ROOT / "tmp" / "chatgpt_reviews"
-                / f"cc_hyro_close_attempt_{binding}.json"
-            ),
+            execution_id=validate_execution_id(EXECUTION_ID),
+            approved_quantity=APPROVED_QUANTITY,
+            attempt_journal=AttemptJournal(EXECUTION_SEND_JOURNAL),
+            close_journal=CloseAttemptJournal(EXECUTION_CLOSE_JOURNAL),
         )
         stage = "PREFLIGHT"
         result = coordinator.run()
@@ -400,6 +418,7 @@ def main() -> int:
             "containment": result["containment"],
             "mutationCounts": result["mutationCounts"],
             "attemptCounters": dict(coordinator.attempts),
+            "executionId": diagnostics.get("executionId") or EXECUTION_ID,
             "targetBindingKey": binding,
             "attemptJournalPath": diagnostics["attemptJournalPath"],
             "closeJournalPath": diagnostics.get("closeJournalPath"),

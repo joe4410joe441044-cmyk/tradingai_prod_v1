@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -6,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.prop_trading.hyro_bounded_trial_runner import AttemptJournal, BoundedTrialCoordinator, BoundedTrialError, CloseAttemptJournal, OwnerRunLock, target_binding_key
+from backend.prop_trading.hyro_bounded_trial_runner import AttemptJournal, BoundedTrialCoordinator, BoundedTrialError, CloseAttemptJournal, OwnerRunLock, cycle_client_order_id, target_binding_key, unresolved_prior_execution, validate_execution_id
 from backend.execution.hyro_mcp_http_transport import HyroMcpErrorClassification, HyroMcpHttpError
 from scripts import cc_hyro_bounded_trial_runner as runner_script
 from scripts.cc_hyro_bounded_trial_runner import NormalBotManagerDriver
@@ -14,6 +15,7 @@ from scripts.cc_hyro_bounded_trial_runner import NormalBotManagerDriver
 NOW = datetime(2026, 11, 18, tzinfo=timezone.utc)
 EXPIRY = datetime(2026, 11, 19, tzinfo=timezone.utc)
 TRIAL, STAGE = "trial-fixture", "stage-fixture"
+EXEC_TEST_ID = "hyro-exec-test-0001"
 
 
 class Transport:
@@ -482,6 +484,7 @@ def test_persistent_attempt_blocks_second_send_after_restart(tmp_path):
     result = BoundedTrialCoordinator(
         transport=first, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: Driver(first),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     ).run()
     assert result["mutationCounts"] == {"place": 1, "cancel": 0, "close": 0}
@@ -491,6 +494,7 @@ def test_persistent_attempt_blocks_second_send_after_restart(tmp_path):
     resumed = BoundedTrialCoordinator(
         transport=second, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver must not run"),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     ).run()
     assert resumed["preflight"] == "PREVIOUS_ATTEMPT_RECORDED"
@@ -520,6 +524,7 @@ def test_attempt_marker_written_before_submit_and_is_owner_only(tmp_path):
     BoundedTrialCoordinator(
         transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: ProbeDriver(transport),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     ).run()
     assert seen["exists"] is True
@@ -571,6 +576,7 @@ def test_preflight_failure_diagnostics_are_pre_send_and_leave_no_journal(tmp_pat
     coordinator = BoundedTrialCoordinator(
         transport=transport, trial_public_id=TRIAL, confirmed_expiry=None,
         clock=lambda: NOW, driver_factory=lambda _: pytest.fail("driver must not run"),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     )
     with pytest.raises(BoundedTrialError, match="HYRO_CHALLENGE_NOT_ACTIVE"):
@@ -598,6 +604,7 @@ def test_post_send_timeout_is_outcome_unknown_and_blocks_retry(tmp_path):
     coordinator = BoundedTrialCoordinator(
         transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: TimeoutDriver(transport),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     )
     result = coordinator.run()
@@ -616,6 +623,7 @@ def test_post_send_timeout_is_outcome_unknown_and_blocks_retry(tmp_path):
     resumed = BoundedTrialCoordinator(
         transport=second, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     ).run()
     assert resumed["preflight"] == "PREVIOUS_ATTEMPT_RECORDED"
@@ -633,6 +641,7 @@ def test_interrupt_during_send_marks_attempt_and_keeps_journal(tmp_path):
     coordinator = BoundedTrialCoordinator(
         transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: InterruptDriver(transport),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     )
     with pytest.raises(KeyboardInterrupt):
@@ -654,6 +663,7 @@ def test_failure_payload_is_secret_free_and_names_state_location(tmp_path):
     coordinator = BoundedTrialCoordinator(
         transport=Transport(), trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: TimeoutDriver(Transport()),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     )
 
@@ -824,6 +834,7 @@ def test_provider_success_then_local_exception_still_reconciles_and_closes(tmp_p
     result = BoundedTrialCoordinator(
         transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: PostProviderFailDriver(transport),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal, close_journal=close_journal,
         sleeper=lambda _seconds: None, confirmation_attempts=1,
     ).run()
@@ -902,6 +913,7 @@ def test_close_without_effect_reports_residual_and_is_not_resent(tmp_path):
     first = BoundedTrialCoordinator(
         transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        execution_id=EXEC_TEST_ID,
         close_journal=CloseAttemptJournal(journal_path),
         sleeper=lambda _seconds: None, confirmation_attempts=1,
     ).run()
@@ -912,6 +924,7 @@ def test_close_without_effect_reports_residual_and_is_not_resent(tmp_path):
     second = BoundedTrialCoordinator(
         transport=second_transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=AttemptJournal(Path(tmp_path) / "attempt.json"),
         close_journal=CloseAttemptJournal(journal_path),
         sleeper=lambda _seconds: None, confirmation_attempts=1,
@@ -919,7 +932,8 @@ def test_close_without_effect_reports_residual_and_is_not_resent(tmp_path):
     second.attempt_journal.record_send_started(
         target_key=target_binding_key(TRIAL), quantity=Decimal("0.001"),
         reference_price=Decimal("50000"), recorded_at=NOW,
-        client_order_id="hyro-fixture",
+        client_order_id="hyro-fixture", execution_id=EXEC_TEST_ID,
+        stage_public_id=STAGE,
     )
     resumed = second.run()
     assert resumed["preflight"] == "PREVIOUS_ATTEMPT_RECORDED"
@@ -957,6 +971,7 @@ def test_client_correlation_id_is_journaled_before_submit(tmp_path):
     BoundedTrialCoordinator(
         transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
         clock=lambda: NOW, driver_factory=lambda _: ProbeDriver(transport),
+        execution_id=EXEC_TEST_ID,
         attempt_journal=journal,
     ).run()
     assert seen["clientOrderId"].startswith("hyro-")
@@ -990,3 +1005,271 @@ def test_wrong_side_exposure_is_not_closed_by_this_cycle(tmp_path):
     ).run()
     assert result["lifecycleStatus"] == "RECONCILIATION_UNKNOWN"
     assert not any(c[0] == "close_position" for c in transport.calls)
+
+
+NEW_EXEC_ID = "hyro-exec-20261124t145312z-a69f813c"
+
+
+def _write_json(path, payload):
+    path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
+def _resolved_prior_fixture(directory):
+    binding = target_binding_key(TRIAL)
+    close_result = _write_json(directory / "prior_close_result.json", {
+        "result": {"status": "FLAT_CONFIRMED_AFTER_CLOSE", "flat": True},
+        "postClose": {"exposed": False, "openOrderCount": 0},
+        "target": {"bindingKey": binding},
+    })
+    close_sha = hashlib.sha256(close_result.read_bytes()).hexdigest()
+    send_journal = _write_json(
+        directory / f"cc_hyro_first_order_attempt_{binding}.json",
+        {"phase": "SEND_STARTED", "targetKey": binding, "quantity": "0.001"},
+    )
+    send_sha = hashlib.sha256(send_journal.read_bytes()).hexdigest()
+    _write_json(directory / f"cc_hyro_execution_resolution_{send_sha}.json", {
+        "version": 1,
+        "targetBindingKey": binding,
+        "sendJournalSha256": send_sha,
+        "closeResultFile": close_result.name,
+        "closeResultSha256": close_sha,
+        "closeStatus": "FLAT_CONFIRMED_AFTER_CLOSE",
+    })
+    close_journal = _write_json(
+        directory / f"cc_hyro_close_attempt_{binding}.json",
+        {"phase": "CLOSE_RESULT_RECORDED", "targetKey": binding, "flat": True},
+    )
+    return send_journal, close_journal
+
+
+def test_execution_id_is_required_for_a_trade_journal(tmp_path):
+    coordinator = BoundedTrialCoordinator(
+        transport=Transport(), trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not run"),
+        attempt_journal=AttemptJournal(Path(tmp_path) / "send.json"),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_EXECUTION_ID_REQUIRED"):
+        coordinator.run()
+
+
+def test_invalid_execution_id_is_rejected():
+    for bad in ("", "exec-1", "hyro-exec-UPPER", "hyro-exec-", None):
+        if bad is None:
+            assert validate_execution_id(NEW_EXEC_ID) == NEW_EXEC_ID
+            continue
+        with pytest.raises(BoundedTrialError, match="HYRO_EXECUTION_ID_INVALID"):
+            validate_execution_id(bad)
+    with pytest.raises(BoundedTrialError, match="HYRO_EXECUTION_ID_INVALID"):
+        BoundedTrialCoordinator(
+            transport=Transport(), trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+            clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not run"),
+            execution_id="bad-id",
+        )
+
+
+def test_resolved_prior_execution_allows_new_execution_id(tmp_path):
+    send_old, close_old = _resolved_prior_fixture(tmp_path)
+    send_before = hashlib.sha256(send_old.read_bytes()).hexdigest()
+    close_before = hashlib.sha256(close_old.read_bytes()).hexdigest()
+    assert unresolved_prior_execution(
+        tmp_path, binding=target_binding_key(TRIAL),
+        current_paths=(
+            tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json",
+            tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_close_attempt.json",
+        ),
+    ) is None
+
+    transport = Transport(position_after=True)
+    send_path = tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json"
+    close_path = tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_close_attempt.json"
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        execution_id=NEW_EXEC_ID,
+        attempt_journal=AttemptJournal(send_path),
+        close_journal=CloseAttemptJournal(close_path),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["executionId"] == NEW_EXEC_ID
+    assert len([c for c in transport.calls if c[0] == "driver-submit"]) == 1
+    assert json.loads(send_path.read_text(encoding="utf-8"))["executionId"] == NEW_EXEC_ID
+    assert json.loads(close_path.read_text(encoding="utf-8"))["executionId"] == NEW_EXEC_ID
+    assert hashlib.sha256(send_old.read_bytes()).hexdigest() == send_before
+    assert hashlib.sha256(close_old.read_bytes()).hexdigest() == close_before
+
+
+def test_unresolved_prior_send_blocks_new_execution_id(tmp_path):
+    binding = target_binding_key(TRIAL)
+    _write_json(
+        tmp_path / f"cc_hyro_first_order_attempt_{binding}.json",
+        {"phase": "SEND_STARTED", "targetKey": binding, "quantity": "0.001"},
+    )
+    assert unresolved_prior_execution(
+        tmp_path, binding=binding,
+        current_paths=(tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json",),
+    ) is not None
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        execution_id=NEW_EXEC_ID,
+        attempt_journal=AttemptJournal(
+            tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json"
+        ),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_PRIOR_EXECUTION_UNRESOLVED"):
+        coordinator.run()
+    assert not any(name == "driver-submit" for name, _args in transport.calls)
+
+
+def test_unresolved_prior_close_blocks_new_execution_id(tmp_path):
+    binding = target_binding_key(TRIAL)
+    _write_json(
+        tmp_path / f"cc_hyro_close_attempt_{binding}.json",
+        {"phase": "CLOSE_STARTED", "targetKey": binding, "quantity": "0.001"},
+    )
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        execution_id=NEW_EXEC_ID,
+        attempt_journal=AttemptJournal(
+            tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json"
+        ),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_PRIOR_EXECUTION_UNRESOLVED"):
+        coordinator.run()
+    assert not any(name == "driver-submit" for name, _args in transport.calls)
+
+
+def test_same_execution_id_blocks_second_send(tmp_path):
+    send_path = tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json"
+    first_transport = Transport()
+    BoundedTrialCoordinator(
+        transport=first_transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(first_transport),
+        execution_id=NEW_EXEC_ID, attempt_journal=AttemptJournal(send_path),
+    ).run()
+    second_transport = Transport()
+    resumed = BoundedTrialCoordinator(
+        transport=second_transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        execution_id=NEW_EXEC_ID, attempt_journal=AttemptJournal(send_path),
+    ).run()
+    assert resumed["preflight"] == "PREVIOUS_ATTEMPT_RECORDED"
+    assert not any(name == "driver-submit" for name, _args in second_transport.calls)
+
+
+def test_execution_id_mismatch_on_resume_is_rejected(tmp_path):
+    binding = target_binding_key(TRIAL)
+    send_path = tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json"
+    _write_json(send_path, {
+        "phase": "SEND_STARTED", "executionId": "hyro-exec-other-0001",
+        "targetKey": binding, "quantity": "0.001",
+    })
+    coordinator = BoundedTrialCoordinator(
+        transport=Transport(), trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        execution_id=NEW_EXEC_ID, attempt_journal=AttemptJournal(send_path),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_EXECUTION_ID_MISMATCH"):
+        coordinator.run()
+
+
+def test_stage_mismatch_on_resume_does_not_close(tmp_path):
+    binding = target_binding_key(TRIAL)
+    send_path = tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json"
+    _write_json(send_path, {
+        "phase": "SEND_STARTED", "executionId": NEW_EXEC_ID,
+        "targetKey": binding, "stagePublicId": "a-different-stage",
+        "symbol": "BTCUSDT", "side": "Buy", "orderType": "Market",
+        "leverage": "1", "quantity": "0.001",
+        "clientOrderId": "hyro-fixture",
+    })
+    transport = Transport(position_after=True)
+    result = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        execution_id=NEW_EXEC_ID, attempt_journal=AttemptJournal(send_path),
+        close_journal=CloseAttemptJournal(tmp_path / "new_close.json"),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert result["lifecycleStatus"] == "RECONCILIATION_UNKNOWN"
+    assert not any(name == "close_position" for name, _args in transport.calls)
+
+
+def test_cycle_order_link_id_is_stable_within_execution():
+    first = cycle_client_order_id(
+        execution_id=NEW_EXEC_ID, target_key=target_binding_key(TRIAL),
+        quantity=Decimal("0.001"),
+    )
+    second = cycle_client_order_id(
+        execution_id=NEW_EXEC_ID, target_key=target_binding_key(TRIAL),
+        quantity=Decimal("0.001"),
+    )
+    other = cycle_client_order_id(
+        execution_id="hyro-exec-20261124t145313z-b69f813d",
+        target_key=target_binding_key(TRIAL), quantity=Decimal("0.001"),
+    )
+    assert first == second
+    assert first != other
+    assert first.startswith("hyro-")
+
+
+def test_close_journal_without_send_marker_blocks_new_entry(tmp_path):
+    close_path = tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_close_attempt.json"
+    _write_json(close_path, {
+        "phase": "CLOSE_STARTED", "executionId": NEW_EXEC_ID,
+        "targetKey": target_binding_key(TRIAL), "quantity": "0.001",
+    })
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        execution_id=NEW_EXEC_ID,
+        attempt_journal=AttemptJournal(
+            tmp_path / f"cc_hyro_exec_{NEW_EXEC_ID}_send_attempt.json"
+        ),
+        close_journal=CloseAttemptJournal(close_path),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_EXECUTION_STATE_INCONSISTENT"):
+        coordinator.run()
+    assert not any(name == "driver-submit" for name, _args in transport.calls)
+
+
+def test_unreadable_prior_journal_fails_closed(tmp_path):
+    binding = target_binding_key(TRIAL)
+    (tmp_path / f"cc_hyro_first_order_attempt_{binding}.json").write_text(
+        "{not-json", encoding="utf-8",
+    )
+    assert unresolved_prior_execution(tmp_path, binding=binding) is not None
+
+
+def test_approved_quantity_mismatch_blocks_new_send_and_resume(tmp_path):
+    transport = Transport()
+    coordinator = BoundedTrialCoordinator(
+        transport=transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(transport),
+        execution_id=NEW_EXEC_ID, approved_quantity=Decimal("0.002"),
+        attempt_journal=AttemptJournal(tmp_path / "send.json"),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_APPROVED_QUANTITY_MISMATCH"):
+        coordinator.run()
+    assert not any(name == "driver-submit" for name, _args in transport.calls)
+
+    send_path = tmp_path / "resume_send.json"
+    _write_json(send_path, {
+        "phase": "SEND_STARTED", "executionId": NEW_EXEC_ID,
+        "targetKey": target_binding_key(TRIAL), "quantity": "0.001",
+        "symbol": "BTCUSDT", "side": "Buy", "orderType": "Market",
+        "leverage": "1",
+    })
+    resume = BoundedTrialCoordinator(
+        transport=Transport(), trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        execution_id=NEW_EXEC_ID, approved_quantity=Decimal("0.002"),
+        attempt_journal=AttemptJournal(send_path),
+    )
+    with pytest.raises(BoundedTrialError, match="HYRO_APPROVED_QUANTITY_MISMATCH"):
+        resume.run()
