@@ -1,5 +1,4 @@
 import { propFieldEffectGuide } from "../../features/money-management/view/propConfigurationModel.js";
-import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
 
 function sliderValue(value, field) {
     if (typeof value === "string" && value.trim().length > 0) return value;
@@ -19,7 +18,6 @@ export default function MoneyManagementPropConfigurationField({
     error = null,
     field,
     onChange,
-    sourceLabel = "USER_ENTERED_UNVERIFIED",
     value,
 }) {
     const inputId = `mm-prop-field-${field.key}`;
@@ -99,7 +97,7 @@ export default function MoneyManagementPropConfigurationField({
             {error && <p className="mm-prop-field__error" id={errorId} role="alert">{error}</p>}
 
             <details className="mm-prop-field__explain">
-                <summary>説明を表示（計算方法・効果・Runtime状態）</summary>
+                <summary>説明・計算方法・リスクへの影響</summary>
                 <dl>
                     <div>
                         <dt>機能</dt>
@@ -128,10 +126,6 @@ export default function MoneyManagementPropConfigurationField({
                 </dl>
             </details>
 
-            <div className="mm-prop-field__tags">
-                <MoneyManagementZoneBadge label={sourceLabel} zone="UNKNOWN" />
-                <MoneyManagementZoneBadge label="PREVIEW ONLY" zone="UNKNOWN" />
-            </div>
         </div>
     );
 }

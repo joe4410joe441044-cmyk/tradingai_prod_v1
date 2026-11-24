@@ -43,7 +43,7 @@ test("PROP workspace is an interactive local-preview configuration with no execu
         "createPropRiskImpactPreview",
         "MoneyManagementPropSurvivalEditor",
         "ACCOUNT SURVIVAL MM",
-        "BROWSER-LOCAL SAVE / NOT SERVER PERSISTED",
+        "LOCAL PREVIEW · USER CONFIGURED · NOT RUNTIME APPLIED",
         "USER_ENTERED_UNVERIFIED",
         "LOCAL SAVED",
         "NOT RUNTIME APPLIED",

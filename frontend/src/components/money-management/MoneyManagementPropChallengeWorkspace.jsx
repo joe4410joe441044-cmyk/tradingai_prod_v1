@@ -103,6 +103,9 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
         [saved, draft],
     );
     const dirty = isPropConfigurationDirty(saved, draft);
+    const contractErrorCount = PROP_CONTRACT_FIELDS.filter(
+        (field) => fieldErrors?.[field.key],
+    ).length;
 
     const applyDraft = (nextDraft) => {
         const validation = validatePropConfiguration(nextDraft);
@@ -178,26 +181,23 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
         <>
             <PropSection
                 number="02"
-                status="PREVIEW ONLY"
+                status="LOCAL PREVIEW"
                 title="ACCOUNT SURVIVAL MM"
                 titleJa="口座存続マネーマネジメント（主要設定）"
             >
                 <div className="mm-prop-status-banner" role="status">
                     <div>
-                        <strong>{statusText}</strong>
-                        <span>PREVIEW ONLY · NOT RUNTIME APPLIED</span>
+                        <strong>LOCAL PREVIEW · USER CONFIGURED · NOT RUNTIME APPLIED</strong>
+                        <span>{statusText}</span>
                     </div>
                     <div className="mm-prop-status-banner__badges">
                         <MoneyManagementZoneBadge label={dirty ? "UNSAVED CHANGES" : "NO UNSAVED CHANGES"} zone={dirty ? "DANGER_ZONE" : "UNKNOWN"} />
                         <MoneyManagementZoneBadge label={`ERRORS ${Object.keys(fieldErrors).length}`} zone={Object.keys(fieldErrors).length > 0 ? "DANGER_ZONE" : "UNKNOWN"} />
                     </div>
                 </div>
-                <div className="mm-operation-notice mm-operation-notice--danger">
-                    <strong>BROWSER-LOCAL SAVE / NOT SERVER PERSISTED</strong>
-                    <p>
-                        ブラウザ内保存はサーバー永続化と同等ではありません。端末・ブラウザ・プロファイル間の同期は保証されず、
-                        ブラウザデータ消去で設定が失われる可能性があります。保存済み設定とRuntime適用済み設定を混同しません。
-                    </p>
+                <div className="mm-prop-safety-strip">
+                    <strong>NOT SERVER PERSISTED</strong>
+                    <span>ブラウザ内保存のみ。端末間同期・Runtime適用・注文権限の変更は行いません。</span>
                 </div>
 
                 <MoneyManagementPropSurvivalEditor
@@ -228,22 +228,30 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
                 title="PROP CONTRACT RULES"
                 titleJa="プロップ契約条件（手動入力・プレビュー保存）"
             >
-                <p className="mm-current-field__note">
-                    契約条件はユーザー入力であり、公式検証済みではありません（USER_ENTERED_UNVERIFIED）。
-                    内部MM防御設定とは別データとしてProvider・Challenge・Phase別に保存します。
-                </p>
-                <div className="mm-prop-contract-grid">
-                    {PROP_CONTRACT_FIELDS.map((field) => (
-                        <MoneyManagementPropConfigurationField
-                            error={fieldErrors?.[field.key] ?? null}
-                            field={field}
-                            key={field.key}
-                            onChange={(value) => changeContractRule(field.key, value)}
-                            sourceLabel="USER_ENTERED_UNVERIFIED"
-                            value={draft.contractRules[field.key]}
-                        />
-                    ))}
+                <div className="mm-prop-contract-state">
+                    <strong>USER_ENTERED_UNVERIFIED</strong>
+                    <span>公式検証済みではありません。内部MM防御設定とは別データです。</span>
                 </div>
+                <details className="mm-prop-contract-disclosure">
+                    <summary>
+                        <span>CONTRACT INPUTS（契約条件を編集）</span>
+                        <span>
+                            TARGET {draft.contractRules.profitTarget}% · MAX LOSS {draft.contractRules.maximumLossLimit}%
+                            {contractErrorCount > 0 ? ` · ${contractErrorCount} ERROR` : ""}
+                        </span>
+                    </summary>
+                    <div className="mm-prop-contract-grid">
+                        {PROP_CONTRACT_FIELDS.map((field) => (
+                            <MoneyManagementPropConfigurationField
+                                error={fieldErrors?.[field.key] ?? null}
+                                field={field}
+                                key={field.key}
+                                onChange={(value) => changeContractRule(field.key, value)}
+                                value={draft.contractRules[field.key]}
+                            />
+                        ))}
+                    </div>
+                </details>
                 <p className="mm-current-field__meta">
                     CONTRACT RULE SOURCE {draft.contractRuleSource ?? "UNKNOWN"} · RUNTIME NOT_CONNECTED
                 </p>
@@ -256,6 +264,9 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
                 title="PROP CONTRACT AUTHORITY"
                 titleJa="契約ルール権限"
             >
+                <p className="mm-prop-section-intro">
+                    Authorityは「誰の値が取引判断へ採用されるか」を示します。このLocal PreviewはRuntime・MM・Executionへ接続されません。
+                </p>
                 <div className="mm-prop-authority-grid" role="status">
                     <AuthorityCard
                         label="Rule Authority"
@@ -297,6 +308,11 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
                 title="CONTRACT COMPLIANCE & DETAILS"
                 titleJa="契約準拠・詳細"
             >
+                <div className="mm-prop-compliance-boundary" role="note">
+                    <strong>CONFIGURATION COMPARISON ONLY</strong>
+                    <span>設定値同士の比較です。Runtime未接続のため実際の契約遵守状況・違反判定は行いません。</span>
+                </div>
+                <h3 className="mm-prop-subheading">CONFIGURED RULE COMPARISON（設定値比較）</h3>
                 <div className="mm-prop-compliance-grid">
                     {survival.propCompliance.rows.map((row) => (
                         <AuthorityCard

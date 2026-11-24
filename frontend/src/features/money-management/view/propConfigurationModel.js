@@ -305,6 +305,7 @@ export function createPropRiskImpactPreview(saved, draft) {
     internalProtectionLimit: internalLimit ? text(internalLimit) : "UNKNOWN",
     protectionMargin: protectionMargin ? text(protectionMargin) : "UNKNOWN",
     protectionState: !protectionMargin ? "UNKNOWN" : protectionMargin.lt(0) ? "INTERNAL LIMIT EXCEEDS CONTRACT" : protectionMargin.lt(1) ? "CAUTION" : "BUFFER AVAILABLE",
+    hasSavedConfiguration: Boolean(saved?.savedAt),
     savedCurve: Object.freeze(scalingPoints(saved)),
     draftCurve: Object.freeze(scalingPoints(draft)),
     recoveryAdjustedRisk: recoveryRisk ? text(recoveryRisk) : "UNKNOWN",

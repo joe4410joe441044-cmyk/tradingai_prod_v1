@@ -154,6 +154,7 @@ test("risk preview recalculates before/after while keeping unknown measurements 
   assert.equal(preview.currentDrawdown, "UNKNOWN");
   assert.equal(preview.estimatedPositionSize, "NOT CALCULABLE");
   assert.equal(preview.reentryEligibility, "NOT CONNECTED");
+  assert.equal(preview.hasSavedConfiguration, false);
   assert.equal(preview.draftCurve.length, 9);
 });
 
