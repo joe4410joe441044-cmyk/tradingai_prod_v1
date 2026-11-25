@@ -17,7 +17,10 @@ import {
     validatePropConfiguration,
 } from "../../features/money-management/view/propConfigurationModel.js";
 import MoneyManagementPropConfigurationField from "./MoneyManagementPropConfigurationField.jsx";
-import MoneyManagementPropSurvivalEditor from "./MoneyManagementPropSurvivalEditor.jsx";
+import MoneyManagementPropSurvivalEditor, {
+    MoneyManagementPropCompactRiskChange,
+    MoneyManagementPropRiskPreview,
+} from "./MoneyManagementPropSurvivalEditor.jsx";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
 
 function getPropStorage() {
@@ -38,11 +41,32 @@ function initialDraft(profile) {
     return loadPropDraft(storage, profile) ?? loadPropConfiguration(storage, profile);
 }
 
-function PropSection({ children, className = "", number, status = null, title, titleJa }) {
+function ZoneShell({ badge = null, children, number, subtitle, title, tone, zone }) {
+    return (
+        <section
+            aria-label={title}
+            className={`mm-prop-zone mm-prop-zone--${tone}`}
+            data-prop-zone={zone}
+        >
+            <header className="mm-prop-zone__header">
+                <span aria-hidden="true" className="mm-prop-zone__number">{number}</span>
+                <div className="mm-prop-zone__heading">
+                    <h2>{title}</h2>
+                    <p>{subtitle}</p>
+                </div>
+                {badge}
+            </header>
+            <div className="mm-prop-zone__body">{children}</div>
+        </section>
+    );
+}
+
+function PropSection({ children, className = "", number, status = null, title, titleJa, zone }) {
     return (
         <section
             className={`mm-dual-config-section ${className}`.trim()}
             data-prop-section={number}
+            data-prop-section-zone={zone}
         >
             <header className="mm-dual-config-section__header">
                 <span aria-hidden="true" className="mm-dual-config-section__number">{number}</span>
@@ -89,7 +113,108 @@ function SupportDetails({ entry, labelKey }) {
     );
 }
 
-function PropProfileConfiguration({ challenge, phase, provider, survival }) {
+function StatusRow({ label, labelJa, note = null, state = null, value }) {
+    return (
+        <div className="mm-prop-status-summary__row" data-state={state ?? undefined}>
+            <span>
+                {label}
+                <small>{labelJa}</small>
+            </span>
+            <strong>{value}</strong>
+            {note && <small className="mm-prop-status-summary__note">{note}</small>}
+        </div>
+    );
+}
+
+function PropProfileSelection({
+    challenge,
+    onChallengeChange,
+    onPhaseChange,
+    onProviderChange,
+    phase,
+    provider,
+}) {
+    return (
+        <PropSection
+            number="01"
+            status="LOCAL PREVIEW"
+            title="PROP PROFILE SELECTION"
+            titleJa="プロップ契約プロフィール選択"
+            zone="SETTINGS"
+        >
+            <div className="mm-prop-controls">
+                <label className="mm-configuration-field">
+                    <span>Provider（プロバイダー）</span>
+                    <select
+                        aria-label="PROP Provider"
+                        onChange={(event) => onProviderChange(event.target.value)}
+                        value={provider}
+                    >
+                        {PROP_PROFILE_OPTIONS.providers.map((value) => (
+                            <option key={value} value={value}>{value}</option>
+                        ))}
+                    </select>
+                </label>
+                <label className="mm-configuration-field">
+                    <span>Challenge（チャレンジ）</span>
+                    <select
+                        aria-label="PROP Challenge"
+                        onChange={(event) => onChallengeChange(event.target.value)}
+                        value={challenge}
+                    >
+                        {PROP_PROFILE_OPTIONS.challenges.map((value) => (
+                            <option key={value} value={value}>{value}</option>
+                        ))}
+                    </select>
+                </label>
+                <label className="mm-configuration-field">
+                    <span>Phase（フェーズ）</span>
+                    <select
+                        aria-label="PROP Phase"
+                        onChange={(event) => onPhaseChange(event.target.value)}
+                        value={phase}
+                    >
+                        {PROP_PROFILE_OPTIONS.phases.map((value) => (
+                            <option key={value} value={value}>{value}</option>
+                        ))}
+                    </select>
+                </label>
+            </div>
+            <div className="mm-prop-profile-summary" role="status">
+                <div>
+                    <span>SELECTED PROFILE（選択中）</span>
+                    <strong>{provider} / {challenge} / {phase}</strong>
+                </div>
+                <div>
+                    <span>PROFILE STATUS（表示状態）</span>
+                    <strong>LOCAL PREVIEW</strong>
+                </div>
+                <div>
+                    <span>PERSISTENCE（保存先）</span>
+                    <strong>BROWSER LOCAL</strong>
+                </div>
+                <div>
+                    <span>RUNTIME（実行時接続）</span>
+                    <strong data-state="NOT_CONNECTED">NOT CONNECTED</strong>
+                </div>
+            </div>
+            <p className="mm-current-field__note">
+                {provider} / {challenge} / {phase} の設定はProvider・Challenge・Phase別に分離して保存します。
+                NORMAL TRADING設定の読込・上書き・流用は行いません。この画面からRuntime・Execution・注文へは接続しません。
+            </p>
+        </PropSection>
+    );
+}
+
+function PropProfileConfiguration({
+    challenge,
+    onChallengeChange,
+    onPhaseChange,
+    onProviderChange,
+    phase,
+    provider,
+    survival,
+}) {
     const profile = { provider, challenge, phase };
     const [saved, setSaved] = useState(() => loadPropConfiguration(getPropStorage(), profile));
     const [draft, setDraft] = useState(() => initialDraft(profile));
@@ -106,6 +231,7 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
     const contractErrorCount = PROP_CONTRACT_FIELDS.filter(
         (field) => fieldErrors?.[field.key],
     ).length;
+    const fieldErrorCount = Object.keys(fieldErrors ?? {}).length;
 
     const applyDraft = (nextDraft) => {
         const validation = validatePropConfiguration(nextDraft);
@@ -177,36 +303,104 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
             : "SYNTHETIC PREVIEW DEFAULT · NOT YET SAVED"
         : "LOCAL STORAGE UNAVAILABLE · CHANGES NOT PERSISTED";
 
-    return (
-        <>
-            <PropSection
-                number="02"
-                status="NOT CONNECTED"
-                title="ACCOUNT SURVIVAL MM"
-                titleJa="口座存続マネーマネジメント（主要設定）"
-            >
-                <div className="mm-prop-status-banner" role="status">
-                    <div>
-                        <strong>LOCAL PREVIEW · NOT RUNTIME APPLIED</strong>
-                        <span>{statusText}</span>
-                    </div>
-                    <div className="mm-prop-status-banner__badges">
-                        <MoneyManagementZoneBadge label={dirty ? "UNSAVED CHANGES" : "NO UNSAVED CHANGES"} zone={dirty ? "DANGER_ZONE" : "UNKNOWN"} />
-                        <MoneyManagementZoneBadge label={`ERRORS ${Object.keys(fieldErrors).length}`} zone={Object.keys(fieldErrors).length > 0 ? "DANGER_ZONE" : "UNKNOWN"} />
-                    </div>
-                </div>
-                <div className="mm-prop-safety-strip">
-                    <strong>BROWSER LOCAL</strong>
-                    <span>ブラウザ内保存のみ。端末間同期・Runtime適用・注文権限の変更は行いません。</span>
-                </div>
+    const configurationState = dirty
+        ? "UNSAVED CHANGES"
+        : saved.savedAt
+            ? "SAVED · BROWSER LOCAL"
+            : "SYNTHETIC PREVIEW DEFAULT";
+    const blockers = !storageAvailable
+        ? "LOCAL STORAGE UNAVAILABLE"
+        : fieldErrorCount > 0
+            ? "VALIDATION BLOCKED"
+            : "NONE DETECTED";
 
-                <MoneyManagementPropSurvivalEditor
-                    draft={draft}
-                    fieldErrors={fieldErrors}
-                    groups={PROP_SURVIVAL_GROUPS}
-                    onChange={changeSetting}
-                    preview={preview}
+    return (
+        <div className="mm-prop-zones">
+            <ZoneShell
+                badge={<MoneyManagementZoneBadge label="EDITABLE · LOCAL PREVIEW" zone="UNKNOWN" />}
+                number="①"
+                subtitle="設定・変更エリア"
+                title="PROP CHALLENGE SETTINGS"
+                tone="settings"
+                zone="SETTINGS"
+            >
+                <PropProfileSelection
+                    challenge={challenge}
+                    onChallengeChange={onChallengeChange}
+                    onPhaseChange={onPhaseChange}
+                    onProviderChange={onProviderChange}
+                    phase={phase}
+                    provider={provider}
                 />
+
+                <PropSection
+                    number="02"
+                    status="USER_ENTERED_UNVERIFIED"
+                    title="PROP CONTRACT RULES"
+                    titleJa="プロップ契約条件（手動入力・プレビュー保存）"
+                    zone="SETTINGS"
+                >
+                    <div className="mm-prop-contract-state">
+                        <strong>USER_ENTERED_UNVERIFIED</strong>
+                        <span>公式検証済みではありません。内部MM防御設定とは別データです。</span>
+                    </div>
+                    <details className="mm-prop-contract-disclosure" open>
+                        <summary>
+                            <span>CONTRACT INPUTS（契約条件を編集）</span>
+                            <span>
+                                TARGET {draft.contractRules.profitTarget}% · MAX LOSS {draft.contractRules.maximumLossLimit}%
+                                {contractErrorCount > 0 ? ` · ${contractErrorCount} ERROR` : ""}
+                            </span>
+                        </summary>
+                        <div className="mm-prop-contract-grid">
+                            {PROP_CONTRACT_FIELDS.map((field) => (
+                                <MoneyManagementPropConfigurationField
+                                    error={fieldErrors?.[field.key] ?? null}
+                                    field={field}
+                                    key={field.key}
+                                    onChange={(value) => changeContractRule(field.key, value)}
+                                    value={draft.contractRules[field.key]}
+                                />
+                            ))}
+                        </div>
+                    </details>
+                    <p className="mm-current-field__meta">
+                        CONTRACT RULE SOURCE {draft.contractRuleSource ?? "UNKNOWN"} · RUNTIME NOT_CONNECTED
+                    </p>
+                </PropSection>
+
+                <PropSection
+                    number="03"
+                    status="NOT CONNECTED"
+                    title="ACCOUNT SURVIVAL MM"
+                    titleJa="口座存続マネーマネジメント（主要設定）"
+                    zone="SETTINGS"
+                >
+                    <div className="mm-prop-status-banner" role="status">
+                        <div>
+                            <strong>LOCAL PREVIEW · NOT RUNTIME APPLIED</strong>
+                            <span>{statusText}</span>
+                        </div>
+                        <div className="mm-prop-status-banner__badges">
+                            <MoneyManagementZoneBadge label={dirty ? "UNSAVED CHANGES" : "NO UNSAVED CHANGES"} zone={dirty ? "DANGER_ZONE" : "UNKNOWN"} />
+                            <MoneyManagementZoneBadge label={`ERRORS ${fieldErrorCount}`} zone={fieldErrorCount > 0 ? "DANGER_ZONE" : "UNKNOWN"} />
+                        </div>
+                    </div>
+                    <div className="mm-prop-safety-strip">
+                        <strong>BROWSER LOCAL</strong>
+                        <span>ブラウザ内保存のみ。端末間同期・Runtime適用・注文権限の変更は行いません。</span>
+                    </div>
+
+                    <MoneyManagementPropSurvivalEditor
+                        draft={draft}
+                        fieldErrors={fieldErrors}
+                        groups={PROP_SURVIVAL_GROUPS}
+                        onChange={changeSetting}
+                        preview={preview}
+                    />
+                </PropSection>
+
+                <MoneyManagementPropCompactRiskChange preview={preview} />
 
                 <footer className="mm-prop-actions" aria-label="PROP configuration actions">
                     <span>
@@ -220,136 +414,176 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
                     </div>
                     {feedback && <p aria-live="polite">{feedback}</p>}
                 </footer>
-            </PropSection>
+            </ZoneShell>
 
-            <PropSection
-                number="03"
-                status="USER_ENTERED_UNVERIFIED"
-                title="PROP CONTRACT RULES"
-                titleJa="プロップ契約条件（手動入力・プレビュー保存）"
+            <ZoneShell
+                badge={<MoneyManagementZoneBadge label="READ ONLY · VERIFICATION" zone="UNKNOWN" />}
+                number="②"
+                subtitle="設定結果・リスク確認エリア"
+                title="PROP MM MONITORING & VERIFICATION"
+                tone="verification"
+                zone="VERIFICATION"
             >
-                <div className="mm-prop-contract-state">
-                    <strong>USER_ENTERED_UNVERIFIED</strong>
-                    <span>公式検証済みではありません。内部MM防御設定とは別データです。</span>
-                </div>
-                <details className="mm-prop-contract-disclosure">
-                    <summary>
-                        <span>CONTRACT INPUTS（契約条件を編集）</span>
-                        <span>
-                            TARGET {draft.contractRules.profitTarget}% · MAX LOSS {draft.contractRules.maximumLossLimit}%
-                            {contractErrorCount > 0 ? ` · ${contractErrorCount} ERROR` : ""}
-                        </span>
-                    </summary>
-                    <div className="mm-prop-contract-grid">
-                        {PROP_CONTRACT_FIELDS.map((field) => (
-                            <MoneyManagementPropConfigurationField
-                                error={fieldErrors?.[field.key] ?? null}
-                                field={field}
-                                key={field.key}
-                                onChange={(value) => changeContractRule(field.key, value)}
-                                value={draft.contractRules[field.key]}
+                <PropSection
+                    number="04"
+                    status={preview.valid ? "PREVIEW" : "VALIDATION BLOCKED"}
+                    title="RISK IMPACT PREVIEW"
+                    titleJa="設定変更によるリスク影響（Before / After）"
+                    zone="VERIFICATION"
+                >
+                    <MoneyManagementPropRiskPreview draft={draft} preview={preview} />
+                </PropSection>
+
+                <PropSection
+                    className="mm-dual-config-section--authority"
+                    number="05"
+                    status={model.authority.availability}
+                    title="PROP CONTRACT AUTHORITY"
+                    titleJa="契約ルール権限"
+                    zone="VERIFICATION"
+                >
+                    <p className="mm-prop-section-intro">
+                        Authorityは「誰の値が取引判断へ採用されるか」を示します。このLocal PreviewはRuntime・MM・Executionへ接続されません。
+                    </p>
+                    <div className="mm-prop-authority-grid" role="status">
+                        <AuthorityCard
+                            label="Rule Authority"
+                            labelJa="ルール権限"
+                            value={model.authority.ruleAuthority}
+                        />
+                        <AuthorityCard
+                            label="Rule Source"
+                            labelJa="ルールソース"
+                            source={model.ruleSource}
+                            value={model.ruleSource}
+                        />
+                        <AuthorityCard
+                            label="Adopted Rule Values"
+                            labelJa="採用済みルール値"
+                            value={model.authority.adoptedRuleValues ? "YES" : "NO (0)"}
+                        />
+                        <AuthorityCard
+                            label="Connected to MM / Execution"
+                            labelJa="MM・注文権限への接続"
+                            value={model.authority.connectedToMmOrExecution ? "YES" : "NO"}
+                        />
+                    </div>
+                    <details className="mm-prop-detail-disclosure">
+                        <summary>VIEW AUTHORITY BOUNDARY（Authority境界を確認）</summary>
+                        <div className="mm-operation-notice mm-operation-notice--danger">
+                            <strong>NOT CONNECTED / NOT A TRADING AUTHORITY</strong>
+                            <p>
+                                この画面で入力・保存した値はブラウザ内のプレビュー設定であり、PROP Runtime Authorityではありません。
+                                未確認の契約値を推測・採用せず、取引権限を変更しません。
+                            </p>
+                        </div>
+                    </details>
+                </PropSection>
+
+                <PropSection
+                    number="06"
+                    status="READ ONLY"
+                    title="CONTRACT COMPLIANCE & DETAILS"
+                    titleJa="契約準拠・詳細"
+                    zone="VERIFICATION"
+                >
+                    <div className="mm-prop-compliance-boundary" role="note">
+                        <strong>CONFIGURATION COMPARISON ONLY</strong>
+                        <span>設定値同士の比較です。Runtime未接続のため実際の契約遵守状況・違反判定は行いません。</span>
+                    </div>
+                    <h3 className="mm-prop-subheading">CONFIGURED RULE COMPARISON（設定値比較）</h3>
+                    <div className="mm-prop-compliance-grid">
+                        {survival.propCompliance.rows.map((row) => (
+                            <AuthorityCard
+                                key={row.label}
+                                label={row.label}
+                                labelJa={row.note ?? "現在値・Authority"}
+                                value={row.value}
                             />
                         ))}
                     </div>
-                </details>
-                <p className="mm-current-field__meta">
-                    CONTRACT RULE SOURCE {draft.contractRuleSource ?? "UNKNOWN"} · RUNTIME NOT_CONNECTED
-                </p>
-            </PropSection>
+                    <details className="mm-prop-detail-disclosure" data-support-details>
+                        <summary>PROVIDER / CHALLENGE SUPPORT（対応状況）</summary>
+                        <div className="mm-prop-support-groups">
+                            <div>
+                                <h3>PROVIDERS</h3>
+                                {model.providerMatrix.map((entry) => (
+                                    <SupportDetails entry={entry} key={entry.provider} labelKey="provider" />
+                                ))}
+                            </div>
+                            <div>
+                                <h3>CHALLENGES</h3>
+                                {model.challengeMatrix.map((entry) => (
+                                    <SupportDetails entry={entry} key={entry.challenge} labelKey="challenge" />
+                                ))}
+                            </div>
+                        </div>
+                    </details>
+                    <details className="mm-prop-detail-disclosure" data-audit-details>
+                        <summary>VIEW DETAILS（注意事項・監査説明）</summary>
+                        <ul className="mm-prop-notes">
+                            {model.notes.map((note) => <li key={note}>{note}</li>)}
+                            <li>ブラウザ内保存はサーバー保存ではなく、Runtime適用済みでもありません。</li>
+                            <li>UNKNOWNの実測値は0へ変換せず、算出不能な値はNOT CALCULABLEとして表示します。</li>
+                        </ul>
+                    </details>
+                </PropSection>
 
-            <PropSection
-                className="mm-dual-config-section--authority"
-                number="04"
-                status={model.authority.availability}
-                title="PROP CONTRACT AUTHORITY"
-                titleJa="契約ルール権限"
-            >
-                <p className="mm-prop-section-intro">
-                    Authorityは「誰の値が取引判断へ採用されるか」を示します。このLocal PreviewはRuntime・MM・Executionへ接続されません。
-                </p>
-                <div className="mm-prop-authority-grid" role="status">
-                    <AuthorityCard
-                        label="Rule Authority"
-                        labelJa="ルール権限"
-                        value={model.authority.ruleAuthority}
-                    />
-                    <AuthorityCard
-                        label="Rule Source"
-                        labelJa="ルールソース"
-                        source={model.ruleSource}
-                        value={model.ruleSource}
-                    />
-                    <AuthorityCard
-                        label="Adopted Rule Values"
-                        labelJa="採用済みルール値"
-                        value={model.authority.adoptedRuleValues ? "YES" : "NO (0)"}
-                    />
-                    <AuthorityCard
-                        label="Connected to MM / Execution"
-                        labelJa="MM・注文権限への接続"
-                        value={model.authority.connectedToMmOrExecution ? "YES" : "NO"}
-                    />
-                </div>
-                <details className="mm-prop-detail-disclosure">
-                    <summary>VIEW AUTHORITY BOUNDARY（Authority境界を確認）</summary>
-                    <div className="mm-operation-notice mm-operation-notice--danger">
-                        <strong>NOT CONNECTED / NOT A TRADING AUTHORITY</strong>
-                        <p>
-                            この画面で入力・保存した値はブラウザ内のプレビュー設定であり、PROP Runtime Authorityではありません。
-                            未確認の契約値を推測・採用せず、取引権限を変更しません。
-                        </p>
-                    </div>
-                </details>
-            </PropSection>
-
-            <PropSection
-                number="05"
-                status="READ ONLY"
-                title="CONTRACT COMPLIANCE & DETAILS"
-                titleJa="契約準拠・詳細"
-            >
-                <div className="mm-prop-compliance-boundary" role="note">
-                    <strong>CONFIGURATION COMPARISON ONLY</strong>
-                    <span>設定値同士の比較です。Runtime未接続のため実際の契約遵守状況・違反判定は行いません。</span>
-                </div>
-                <h3 className="mm-prop-subheading">CONFIGURED RULE COMPARISON（設定値比較）</h3>
-                <div className="mm-prop-compliance-grid">
-                    {survival.propCompliance.rows.map((row) => (
-                        <AuthorityCard
-                            key={row.label}
-                            label={row.label}
-                            labelJa={row.note ?? "現在値・Authority"}
-                            value={row.value}
+                <PropSection
+                    number="07"
+                    status="READ ONLY"
+                    title="MM STATUS SUMMARY"
+                    titleJa="状態サマリー（設定と適用は別状態）"
+                    zone="VERIFICATION"
+                >
+                    <div className="mm-prop-status-summary" role="status">
+                        <StatusRow
+                            label="SELECTED PROFILE"
+                            labelJa="選択中のPROPプロフィール"
+                            value={`${provider} / ${challenge} / ${phase}`}
                         />
-                    ))}
-                </div>
-                <details className="mm-prop-detail-disclosure" data-support-details>
-                    <summary>PROVIDER / CHALLENGE SUPPORT（対応状況）</summary>
-                    <div className="mm-prop-support-groups">
-                        <div>
-                            <h3>PROVIDERS</h3>
-                            {model.providerMatrix.map((entry) => (
-                                <SupportDetails entry={entry} key={entry.provider} labelKey="provider" />
-                            ))}
-                        </div>
-                        <div>
-                            <h3>CHALLENGES</h3>
-                            {model.challengeMatrix.map((entry) => (
-                                <SupportDetails entry={entry} key={entry.challenge} labelKey="challenge" />
-                            ))}
-                        </div>
+                        <StatusRow
+                            label="CONFIGURATION"
+                            labelJa="設定状態"
+                            note="CONFIGURED ≠ EFFECTIVE"
+                            state={dirty ? "UNSAVED" : "SAVED"}
+                            value={configurationState}
+                        />
+                        <StatusRow
+                            label="PERSISTENCE"
+                            labelJa="保存先"
+                            value={storageAvailable ? "BROWSER LOCAL" : "LOCAL STORAGE UNAVAILABLE"}
+                        />
+                        <StatusRow
+                            label="RUNTIME CONNECTION"
+                            labelJa="Runtime接続状態"
+                            state="NOT_CONNECTED"
+                            value="NOT CONNECTED"
+                        />
+                        <StatusRow
+                            label="EFFECTIVE MM"
+                            labelJa="実際の適用状態"
+                            note="NOT CONNECTED ≠ DISABLED / UNKNOWN ≠ SAFE"
+                            value="UNKNOWN"
+                        />
+                        <StatusRow
+                            label="WARNINGS"
+                            labelJa="検証警告件数"
+                            value={`${fieldErrorCount}`}
+                        />
+                        <StatusRow
+                            label="BLOCKERS"
+                            labelJa="設定上のブロッカー"
+                            note="Runtime・契約遵守の判定ではありません。"
+                            value={blockers}
+                        />
                     </div>
-                </details>
-                <details className="mm-prop-detail-disclosure" data-audit-details>
-                    <summary>VIEW DETAILS（注意事項・監査説明）</summary>
-                    <ul className="mm-prop-notes">
-                        {model.notes.map((note) => <li key={note}>{note}</li>)}
-                        <li>ブラウザ内保存はサーバー保存ではなく、Runtime適用済みでもありません。</li>
-                        <li>UNKNOWNの実測値は0へ変換せず、算出不能な値はNOT CALCULABLEとして表示します。</li>
-                    </ul>
-                </details>
-            </PropSection>
-        </>
+                    <p className="mm-current-field__meta">
+                        SAVED ≠ RUNTIME APPLIED · LOCAL PREVIEW ≠ LIVE TRADING · USER ENTERED ≠ OFFICIALLY VERIFIED
+                    </p>
+                </PropSection>
+            </ZoneShell>
+        </div>
     );
 }
 
@@ -366,77 +600,12 @@ export default function MoneyManagementPropChallengeWorkspace({
             className="mm-prop-workspace mm-dual-config-workspace"
             data-runtime-application="NOT_CONNECTED"
         >
-            <PropSection
-                number="01"
-                status="LOCAL PREVIEW"
-                title="PROP PROFILE SELECTION"
-                titleJa="プロップ契約プロフィール選択"
-            >
-                <div className="mm-prop-controls">
-                    <label className="mm-configuration-field">
-                        <span>Provider（プロバイダー）</span>
-                        <select
-                            aria-label="PROP Provider"
-                            onChange={(event) => setProvider(event.target.value)}
-                            value={provider}
-                        >
-                            {PROP_PROFILE_OPTIONS.providers.map((value) => (
-                                <option key={value} value={value}>{value}</option>
-                            ))}
-                        </select>
-                    </label>
-                    <label className="mm-configuration-field">
-                        <span>Challenge（チャレンジ）</span>
-                        <select
-                            aria-label="PROP Challenge"
-                            onChange={(event) => setChallenge(event.target.value)}
-                            value={challenge}
-                        >
-                            {PROP_PROFILE_OPTIONS.challenges.map((value) => (
-                                <option key={value} value={value}>{value}</option>
-                            ))}
-                        </select>
-                    </label>
-                    <label className="mm-configuration-field">
-                        <span>Phase（フェーズ）</span>
-                        <select
-                            aria-label="PROP Phase"
-                            onChange={(event) => setPhase(event.target.value)}
-                            value={phase}
-                        >
-                            {PROP_PROFILE_OPTIONS.phases.map((value) => (
-                                <option key={value} value={value}>{value}</option>
-                            ))}
-                        </select>
-                    </label>
-                </div>
-                <div className="mm-prop-profile-summary" role="status">
-                    <div>
-                        <span>SELECTED PROFILE（選択中）</span>
-                        <strong>{provider} / {challenge} / {phase}</strong>
-                    </div>
-                    <div>
-                        <span>PROFILE STATUS（表示状態）</span>
-                        <strong>LOCAL PREVIEW</strong>
-                    </div>
-                    <div>
-                        <span>PERSISTENCE（保存先）</span>
-                        <strong>BROWSER LOCAL</strong>
-                    </div>
-                    <div>
-                        <span>RUNTIME（実行時接続）</span>
-                        <strong data-state="NOT_CONNECTED">NOT CONNECTED</strong>
-                    </div>
-                </div>
-                <p className="mm-current-field__note">
-                    {provider} / {challenge} / {phase} の設定はProvider・Challenge・Phase別に分離して保存します。
-                    NORMAL TRADING設定の読込・上書き・流用は行いません。この画面からRuntime・Execution・注文へは接続しません。
-                </p>
-            </PropSection>
-
             <PropProfileConfiguration
                 challenge={challenge}
                 key={`${provider}::${challenge}::${phase}`}
+                onChallengeChange={setChallenge}
+                onPhaseChange={setPhase}
+                onProviderChange={setProvider}
                 phase={phase}
                 provider={provider}
                 survival={survival}

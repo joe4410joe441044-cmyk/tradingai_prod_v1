@@ -176,7 +176,7 @@ function BeforeAfter({ draft, preview }) {
         <div className="mm-prop-before-after" data-impact-tone={impact.tone}>
             <div className="mm-prop-before-after__head">
                 <div>
-                    <h3>RISK IMPACT PREVIEW</h3>
+                    <h3>BEFORE / AFTER RISK DETAILS</h3>
                     <p>設定変更による想定リスク差分。実損失・Runtime判定ではありません。</p>
                 </div>
                 <MoneyManagementZoneBadge label={preview.valid ? "VALID PREVIEW" : "VALIDATION BLOCKED"} zone={preview.valid ? "UNKNOWN" : "DANGER_ZONE"} />
@@ -265,6 +265,43 @@ function ScenarioPanels({ preview }) {
     );
 }
 
+export function MoneyManagementPropCompactRiskChange({ preview }) {
+    const impact = riskImpact(preview);
+    return (
+        <div className="mm-prop-compact-risk" data-impact-tone={impact.tone} role="status">
+            <div className="mm-prop-compact-risk__head">
+                <strong>COMPACT RISK CHANGE INDICATOR</strong>
+                <span>PREVIEW ONLY · 実取引リスクは変更されません</span>
+            </div>
+            <div className="mm-prop-compact-risk__flow">
+                <div>
+                    <span>BEFORE RISK / TRADE</span>
+                    <strong>{preview.beforeRisk}<small> USDT</small></strong>
+                </div>
+                <span aria-hidden="true" className="mm-prop-compact-risk__arrow">{impact.arrow}</span>
+                <div>
+                    <span>AFTER RISK / TRADE</span>
+                    <strong>{preview.afterRisk}<small> USDT</small></strong>
+                </div>
+                <div data-emphasis="difference">
+                    <span>DIFFERENCE</span>
+                    <strong>{preview.riskDifference}<small> USDT</small></strong>
+                </div>
+            </div>
+            <small className="mm-prop-compact-risk__note">{impact.summary}。詳細はMONITORING &amp; VERIFICATIONで確認してください。</small>
+        </div>
+    );
+}
+
+export function MoneyManagementPropRiskPreview({ draft, preview }) {
+    return (
+        <div className="mm-prop-risk-preview">
+            <BeforeAfter draft={draft} preview={preview} />
+            <ScenarioPanels preview={preview} />
+        </div>
+    );
+}
+
 export default function MoneyManagementPropSurvivalEditor({
     draft,
     fieldErrors,
@@ -283,9 +320,6 @@ export default function MoneyManagementPropSurvivalEditor({
     };
     return (
         <div className="mm-prop-survival-editor">
-            <BeforeAfter draft={draft} preview={preview} />
-            <ScenarioPanels preview={preview} />
-
             <div className="mm-prop-group-list">
                 {groups.map((group) => {
                     const summary = groupSummary(group, draft, preview, fieldErrors);

@@ -136,21 +136,31 @@ test("configuration dual-profile refinement keeps seven independent NORMAL cards
     }
 });
 
-test("PROP challenge is an independent five-section interactive configuration", async () => {
+test("PROP challenge splits settings and verification into two zones", async () => {
     const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
-    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 5);
+    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 7);
     for (const section of [
         "PROP PROFILE SELECTION",
         "ACCOUNT SURVIVAL MM",
         "PROP CONTRACT RULES",
+        "RISK IMPACT PREVIEW",
         "PROP CONTRACT AUTHORITY",
         "CONTRACT COMPLIANCE & DETAILS",
+        "MM STATUS SUMMARY",
     ]) {
         assert.match(source, new RegExp(section.replace("&", "&")));
     }
-    for (const number of ["01", "02", "03", "04", "05"]) {
+    for (const number of ["01", "02", "03", "04", "05", "06", "07"]) {
         assert.match(source, new RegExp(`number="${number}"`));
     }
+    assert.match(source, /PROP CHALLENGE SETTINGS/);
+    assert.match(source, /設定・変更エリア/);
+    assert.match(source, /PROP MM MONITORING & VERIFICATION/);
+    assert.match(source, /設定結果・リスク確認エリア/);
+    assert.match(source, /data-prop-zone=\{zone\}/);
+    assert.match(source, /data-prop-section-zone=\{zone\}/);
+    assert.match(source, /zone="SETTINGS"/);
+    assert.match(source, /zone="VERIFICATION"/);
     assert.match(source, /mm-prop-profile-summary/);
     assert.match(source, /PERSISTENCE（保存先）/);
     assert.match(source, /data-state="NOT_CONNECTED"/);
@@ -159,7 +169,36 @@ test("PROP challenge is an independent five-section interactive configuration", 
     assert.match(source, /model\.providerMatrix/);
     assert.match(source, /model\.challengeMatrix/);
     assert.match(source, /survival\.propCompliance\.rows/);
+    assert.match(source, /MoneyManagementPropCompactRiskChange/);
+    assert.match(source, /MoneyManagementPropRiskPreview/);
+    for (const summary of [
+        "SELECTED PROFILE",
+        "CONFIGURATION",
+        "PERSISTENCE",
+        "RUNTIME CONNECTION",
+        "EFFECTIVE MM",
+        "WARNINGS",
+        "BLOCKERS",
+        "CONFIGURED ≠ EFFECTIVE",
+        "NOT CONNECTED ≠ DISABLED",
+        "UNKNOWN ≠ SAFE",
+    ]) {
+        assert.match(source, new RegExp(summary));
+    }
     assert.doesNotMatch(source, /placeOrder|createOrder|submitOrder/);
+});
+
+test("PROP compact risk indicator reuses the shared preview values", async () => {
+    const source = await readSource("MoneyManagementPropSurvivalEditor.jsx");
+    assert.match(source, /MoneyManagementPropCompactRiskChange/);
+    assert.match(source, /BEFORE RISK \/ TRADE/);
+    assert.match(source, /AFTER RISK \/ TRADE/);
+    assert.match(source, /DIFFERENCE/);
+    assert.match(source, /PREVIEW ONLY/);
+    assert.match(source, /preview\.beforeRisk/);
+    assert.match(source, /preview\.afterRisk/);
+    assert.match(source, /preview\.riskDifference/);
+    assert.match(source, /MoneyManagementPropRiskPreview/);
 });
 
 test("PROP survival editor renders numeric inputs, sliders, before/after, and collapsible explanations", async () => {
@@ -168,7 +207,7 @@ test("PROP survival editor renders numeric inputs, sliders, before/after, and co
         readSource("MoneyManagementPropConfigurationField.jsx"),
     ]);
     for (const expected of [
-        "RISK IMPACT PREVIEW",
+        "BEFORE / AFTER RISK DETAILS",
         "BEFORE / Risk Per Trade",
         "AFTER / Risk Per Trade",
         "Budget Utilization",
