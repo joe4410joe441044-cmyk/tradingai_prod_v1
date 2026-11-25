@@ -18,6 +18,10 @@ test("NORMAL configuration workspace exposes all seven MM cards", async () => {
     ]) {
         assert.match(source, new RegExp(title));
     }
+    for (const group of ["ACTIVE MONEY MANAGEMENT", "CAPITAL &amp; SIZING", "ANALYTICS / FUTURE"]) {
+        assert.match(source, new RegExp(group));
+    }
+    assert.match(source, /RUNTIME EFFECTIVE（実行時適用）[\s\S]*?UNKNOWN/);
     assert.match(source, /CONFIGURED ≠ EFFECTIVE/);
     assert.match(source, /NOT AVAILABLE/);
 });
@@ -43,7 +47,7 @@ test("PROP workspace is an interactive local-preview configuration with no execu
         "createPropRiskImpactPreview",
         "MoneyManagementPropSurvivalEditor",
         "ACCOUNT SURVIVAL MM",
-        "LOCAL PREVIEW · USER CONFIGURED · NOT RUNTIME APPLIED",
+        "LOCAL PREVIEW · NOT RUNTIME APPLIED",
         "USER_ENTERED_UNVERIFIED",
         "LOCAL SAVED",
         "NOT RUNTIME APPLIED",
@@ -147,6 +151,9 @@ test("PROP challenge is an independent five-section interactive configuration", 
     for (const number of ["01", "02", "03", "04", "05"]) {
         assert.match(source, new RegExp(`number="${number}"`));
     }
+    assert.match(source, /mm-prop-profile-summary/);
+    assert.match(source, /PERSISTENCE（保存先）/);
+    assert.match(source, /data-state="NOT_CONNECTED"/);
     assert.match(source, /<PropProfileConfiguration/);
     assert.match(source, /key=\{`\$\{provider\}::\$\{challenge\}::\$\{phase\}`\}/);
     assert.match(source, /model\.providerMatrix/);

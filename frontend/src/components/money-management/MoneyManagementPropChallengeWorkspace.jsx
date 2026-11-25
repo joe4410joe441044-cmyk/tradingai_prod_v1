@@ -181,13 +181,13 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
         <>
             <PropSection
                 number="02"
-                status="LOCAL PREVIEW"
+                status="NOT CONNECTED"
                 title="ACCOUNT SURVIVAL MM"
                 titleJa="口座存続マネーマネジメント（主要設定）"
             >
                 <div className="mm-prop-status-banner" role="status">
                     <div>
-                        <strong>LOCAL PREVIEW · USER CONFIGURED · NOT RUNTIME APPLIED</strong>
+                        <strong>LOCAL PREVIEW · NOT RUNTIME APPLIED</strong>
                         <span>{statusText}</span>
                     </div>
                     <div className="mm-prop-status-banner__badges">
@@ -196,7 +196,7 @@ function PropProfileConfiguration({ challenge, phase, provider, survival }) {
                     </div>
                 </div>
                 <div className="mm-prop-safety-strip">
-                    <strong>NOT SERVER PERSISTED</strong>
+                    <strong>BROWSER LOCAL</strong>
                     <span>ブラウザ内保存のみ。端末間同期・Runtime適用・注文権限の変更は行いません。</span>
                 </div>
 
@@ -409,6 +409,24 @@ export default function MoneyManagementPropChallengeWorkspace({
                             ))}
                         </select>
                     </label>
+                </div>
+                <div className="mm-prop-profile-summary" role="status">
+                    <div>
+                        <span>SELECTED PROFILE（選択中）</span>
+                        <strong>{provider} / {challenge} / {phase}</strong>
+                    </div>
+                    <div>
+                        <span>PROFILE STATUS（表示状態）</span>
+                        <strong>LOCAL PREVIEW</strong>
+                    </div>
+                    <div>
+                        <span>PERSISTENCE（保存先）</span>
+                        <strong>BROWSER LOCAL</strong>
+                    </div>
+                    <div>
+                        <span>RUNTIME（実行時接続）</span>
+                        <strong data-state="NOT_CONNECTED">NOT CONNECTED</strong>
+                    </div>
                 </div>
                 <p className="mm-current-field__note">
                     {provider} / {challenge} / {phase} の設定はProvider・Challenge・Phase別に分離して保存します。

@@ -116,6 +116,37 @@ export default function MoneyManagementConfigurationWorkspace({
             aria-label="NORMAL TRADING Money Management configuration"
             className="mm-config-workspace"
         >
+            <div className="mm-normal-config-status" role="status">
+                <div>
+                    <span>CONFIGURATION TARGET（設定対象）</span>
+                    <strong>NORMAL TRADING</strong>
+                </div>
+                <div>
+                    <span>SAVE STATUS（保存状態）</span>
+                    <strong data-state={dirty ? "UNSAVED" : "SAVED"}>{dirty ? "UNSAVED" : "SAVED"} · REV {interaction.configuration.revision}</strong>
+                </div>
+                <div>
+                    <span>RUNTIME EFFECTIVE（実行時適用）</span>
+                    <strong data-state="UNKNOWN">UNKNOWN</strong>
+                </div>
+                <div>
+                    <span>EDITING AUTHORITY（編集権限）</span>
+                    <strong>{moneyManagement.isReadOnlyPreview ? "READ ONLY PREVIEW" : "BACKEND AUTHORITY"}</strong>
+                </div>
+                <div>
+                    <span>RISK STATE（リスク状態）</span>
+                    <strong data-state={status?.riskState ?? "UNKNOWN"}>{status?.riskState ?? "UNKNOWN"}</strong>
+                </div>
+            </div>
+
+            <div className="mm-config-group-heading" data-config-group-heading="active">
+                <div>
+                    <span>GROUP 1</span>
+                    <h2>ACTIVE MONEY MANAGEMENT</h2>
+                </div>
+                <p>日常運用の基本設定、少額口座保護、口座存続機能</p>
+            </div>
+
             <AccordionCard
                 cardId="basic-mm"
                 icon="01"
@@ -136,6 +167,14 @@ export default function MoneyManagementConfigurationWorkspace({
                     title="BASIC MM" titleJa="基本資金管理"
                 />
             </AccordionCard>
+
+            <div className="mm-config-group-heading" data-config-group-heading="capital">
+                <div>
+                    <span>GROUP 2</span>
+                    <h2>CAPITAL &amp; SIZING</h2>
+                </div>
+                <p>資本基準、ポジション上限、高度設定</p>
+            </div>
 
             <AccordionCard
                 cardId="small-account-mm"
@@ -181,6 +220,14 @@ export default function MoneyManagementConfigurationWorkspace({
                     ここでは設定上限とRuntimeの推奨値をREAD-ONLYで表示します。
                 </p>
             </AccordionCard>
+
+            <div className="mm-config-group-heading" data-config-group-heading="analytics">
+                <div>
+                    <span>GROUP 3</span>
+                    <h2>ANALYTICS / FUTURE</h2>
+                </div>
+                <p>未実装の分析機能。現在はREAD ONLY / NOT IMPLEMENTED</p>
+            </div>
 
             <AccordionCard cardId="kelly-criterion" icon="04" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="KELLY CRITERION" titleJa="ケリー基準">
                 <UnavailableFeature
