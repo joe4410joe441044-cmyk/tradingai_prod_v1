@@ -16,6 +16,7 @@ from pathlib import Path
 import signal
 import sys
 from unittest.mock import Mock, patch
+import uuid
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -240,18 +241,70 @@ class NormalBotManagerDriver:
         return status
 
 
+def _json_default(value):
+    """Serialize evidence values without ever emitting a partial state file."""
+
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(
+        f"Object of type {type(value).__name__} is not JSON serializable"
+    )
+
+
+def _fsync_directory(directory: Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _write_owner_state(payload):
     directory = REPO_ROOT / "tmp" / "chatgpt_reviews"
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
-    path = directory / (
-        f"cc_hyro_bounded_trial_run_{EXECUTION_ID}_{stamp}.json"
+    base = f"cc_hyro_bounded_trial_run_{EXECUTION_ID}_{stamp}"
+    # Serialize fully before touching the filesystem.  A Decimal in the
+    # containment payload used to raise mid-write and leave a truncated
+    # owner-state file at the final path.
+    body = (
+        json.dumps(payload, sort_keys=True, default=_json_default) + "\n"
+    ).encode("utf-8")
+    temporary = directory / f".{base}.{uuid.uuid4().hex}.tmp"
+    descriptor = os.open(
+        temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600,
     )
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, sort_keys=True)
-        handle.write("\n")
-    return path
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(body)
+            handle.flush()
+            os.fsync(handle.fileno())
+        suffix = 0
+        while True:
+            name = f"{base}{'' if suffix == 0 else f'_{suffix}'}.json"
+            path = directory / name
+            if not path.exists():
+                try:
+                    # Publish atomically without overwriting an existing report.
+                    os.link(temporary, path)
+                except FileExistsError:
+                    suffix += 1
+                    continue
+                try:
+                    _fsync_directory(directory)
+                except OSError:
+                    pass
+                return path
+            suffix += 1
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
 
 
 SCOPE_CONFIRMATION_PHRASE = "APPROVE ONE BOUNDED ORDER"
@@ -318,6 +371,11 @@ def _failure_payload(
         "fillState": "UNKNOWN",
         "lifecycleStatus": diagnostics.get("lifecycleStatus"),
         "lifecycleStates": list(diagnostics.get("lifecycleStates", ())),
+        "reconciliationErrorCode": diagnostics.get("reconciliationErrorCode"),
+        "reconciliationFailureStage": diagnostics.get(
+            "reconciliationFailureStage",
+        ),
+        "resendAllowed": False,
         "closeState": diagnostics.get("closeState"),
         "observedQuantity": diagnostics.get("observedQuantity"),
         "clientOrderId": diagnostics.get("clientOrderId"),
@@ -333,10 +391,40 @@ def _failure_payload(
 def _persist_and_report(payload) -> Path | None:
     try:
         path = _write_owner_state(payload)
-    except Exception:
+    except Exception as error:
+        # The mutation may already have happened.  Keep the safe diagnostics
+        # visible, state that persistence is unconfirmed, and never imply that
+        # a failed save permits a resend.
+        safe = {
+            "status": "STATE_UNCONFIRMED",
+            "statePersisted": False,
+            "resendAllowed": False,
+            "failureStage": payload.get("failureStage"),
+            "safeErrorCode": payload.get("safeErrorCode"),
+            "sendAttemptState": payload.get("sendAttemptState"),
+            "attemptCounters": payload.get("attemptCounters"),
+            "mutationCounts": payload.get("mutationCounts"),
+            "orderAcceptance": payload.get("orderAcceptance"),
+            "closeState": payload.get("closeState"),
+            "lifecycleStatus": payload.get("lifecycleStatus"),
+            "reconciliationErrorCode": payload.get("reconciliationErrorCode"),
+            "reconciliationFailureStage": payload.get(
+                "reconciliationFailureStage",
+            ),
+            "executionId": payload.get("executionId"),
+            "targetBindingKey": payload.get("targetBindingKey"),
+            "attemptJournalPath": payload.get("attemptJournalPath"),
+            "closeJournalPath": payload.get("closeJournalPath"),
+            "rawResponseStored": False,
+            "ownerStateWriteError": type(error).__name__,
+        }
+        print(
+            json.dumps(safe, sort_keys=True, default=_json_default),
+            file=sys.stderr,
+        )
         print("OWNER_STATE_PATH=WRITE_FAILED", file=sys.stderr)
         return None
-    print(json.dumps(payload, sort_keys=True))
+    print(json.dumps(payload, sort_keys=True, default=_json_default))
     print(f"OWNER_STATE_PATH={path}")
     return path
 
@@ -412,6 +500,13 @@ def main() -> int:
             "fillState": "UNKNOWN",
             "lifecycleStatus": result.get("lifecycleStatus"),
             "lifecycleStates": list(result.get("lifecycleStates", ())),
+            "reconciliationErrorCode": result.get(
+                "reconciliationErrorCode",
+            ),
+            "reconciliationFailureStage": result.get(
+                "reconciliationFailureStage",
+            ),
+            "resendAllowed": False,
             "closeState": diagnostics.get("closeState"),
             "observedQuantity": diagnostics.get("observedQuantity"),
             "clientOrderId": diagnostics.get("clientOrderId"),

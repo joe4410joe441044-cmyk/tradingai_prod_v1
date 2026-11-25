@@ -836,17 +836,27 @@ class AttemptJournal:
             outcome_client_id = outcome.get("clientOrderId")
             attempt_unknown = result.get("sendAttemptState") in (
                 SEND_ATTEMPT_SEND_STARTED, SEND_ATTEMPT_OUTCOME_UNKNOWN,
+                SEND_ATTEMPT_PREVIOUS_RECORDED,
+            )
+            # Once SEND_STARTED exists, the send boundary was crossed.  A resume
+            # must not rewrite that fact to false, and an accepted identity is
+            # monotonic evidence that is never downgraded by a later read.
+            order_attempted = (
+                True
+                if attempt_unknown or existing.get("orderAttempted") is True
+                else bool(outcome.get("orderAttempted"))
+            )
+            order_accepted = (
+                bool(outcome.get("orderAccepted"))
+                or existing.get("orderAccepted") is True
             )
             existing.update({
                 "version": ATTEMPT_JOURNAL_VERSION,
                 "phase": "SEND_RESULT_RECORDED",
                 "executionId": result.get("executionId", existing.get("executionId")),
                 "targetKey": result.get("targetBindingKey", existing.get("targetKey")),
-                "orderAttempted": (
-                    True if attempt_unknown
-                    else bool(outcome.get("orderAttempted"))
-                ),
-                "orderAccepted": bool(outcome.get("orderAccepted")),
+                "orderAttempted": order_attempted,
+                "orderAccepted": order_accepted,
                 "sendAttemptState": result.get("sendAttemptState"),
                 "clientOrderId": (
                     outcome_client_id
@@ -906,6 +916,10 @@ class BoundedTrialCoordinator:
         self.safe_error_code: str | None = None
         self.close_state = CLOSE_STATE_NOT_STARTED
         self.reconciliation_state = RECONCILIATION_UNKNOWN
+        # A post-send reconciliation failure must remain inspectable even when
+        # the one-shot run technically reaches its COMPLETE return path.
+        self.reconciliation_error_code: str | None = None
+        self.reconciliation_failure_stage: str | None = None
         self.lifecycle_states: list[str] = []
         self.observed_quantity: Decimal | None = None
         self.client_order_id: str | None = None
@@ -950,6 +964,8 @@ class BoundedTrialCoordinator:
             "mutationCounts": dict(self.mutations),
             "lifecycleStates": list(self.lifecycle_states),
             "lifecycleStatus": self.reconciliation_state,
+            "reconciliationErrorCode": self.reconciliation_error_code,
+            "reconciliationFailureStage": self.reconciliation_failure_stage,
             "closeState": self.close_state,
             "observedQuantity": (
                 str(self.observed_quantity)
@@ -1459,19 +1475,44 @@ class BoundedTrialCoordinator:
         except Exception:
             return None
 
-    def _read_open_orders(self) -> tuple[list[Mapping[str, Any]] | None, bool]:
+    def _read_open_orders(
+        self,
+    ) -> tuple[list[Mapping[str, Any]] | None, bool, str | None]:
         try:
             rows, _pages = self._all_open_orders_paged()
-            return rows, True
-        except Exception:
-            return None, False
+            return rows, True, None
+        except Exception as error:
+            return None, False, _reason_code(
+                error, "HYRO_READ_OPEN_ORDERS_FAILED",
+            )
 
-    def _read_positions(self) -> tuple[list[Mapping[str, Any]] | None, bool]:
+    def _read_positions(
+        self,
+    ) -> tuple[list[Mapping[str, Any]] | None, bool, str | None]:
         try:
             rows, _pages = self._all_positions_paged()
-            return rows, True
-        except Exception:
-            return None, False
+            return rows, True, None
+        except Exception as error:
+            return None, False, _reason_code(
+                error, "HYRO_READ_POSITIONS_FAILED",
+            )
+
+    def _mark_reconciliation(
+        self,
+        state: dict[str, Any],
+        outcome: str,
+        code: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist a reconciliation outcome and its safe reason code."""
+
+        state["reconciliationState"] = outcome
+        if code is not None:
+            state["reconciliationErrorCode"] = code
+            self.reconciliation_error_code = code
+        self.reconciliation_state = outcome
+        if outcome != RECONCILIATION_FLAT:
+            self.reconciliation_failure_stage = FAILURE_STAGE_POST_RESPONSE
+        return state
 
     @staticmethod
     def _exposure_assessment(
@@ -1521,6 +1562,8 @@ class BoundedTrialCoordinator:
         residual/unknown instead of guessed at.
         """
 
+        self.reconciliation_error_code = None
+        self.reconciliation_failure_stage = None
         stop_confirmed = True
         try:
             driver.stop_new_entries()
@@ -1532,8 +1575,8 @@ class BoundedTrialCoordinator:
             self._read_loss_threshold(baseline_loss, stage_id=stage_id)
             if stage_confirmed else None
         )
-        opens, orders_complete = self._read_open_orders()
-        positions, positions_complete = self._read_positions()
+        opens, orders_complete, orders_error = self._read_open_orders()
+        positions, positions_complete, positions_error = self._read_positions()
 
         state: dict[str, Any] = {
             "contained": False,
@@ -1545,18 +1588,23 @@ class BoundedTrialCoordinator:
             "fillState": "UNKNOWN",
             "lossThresholdReached": loss_threshold_reached,
             "reconciliationState": RECONCILIATION_UNKNOWN,
+            "reconciliationErrorCode": None,
             "closeState": self.close_state,
             "stageConfirmed": stage_confirmed,
             "stagePublicId": stage_id,
             "ordersComplete": orders_complete,
             "positionsComplete": positions_complete,
+            "ordersReadErrorCode": orders_error,
+            "positionsReadErrorCode": positions_error,
             "openOrderCount": len(opens) if opens is not None else None,
             "positionRowCount": len(positions) if positions is not None else None,
         }
         if not stage_confirmed:
             # A different target/stage must never receive this cycle's close.
-            self.reconciliation_state = RECONCILIATION_UNKNOWN
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                "HYRO_RECONCILIATION_STAGE_UNCONFIRMED",
+            )
 
         # At most one same-order cancel.  Only an order whose persisted client
         # correlation id matches is eligible; no other order is touched.
@@ -1569,8 +1617,10 @@ class BoundedTrialCoordinator:
                 == client_order_id
             ]
             if len(matching) > 1:
-                state["reconciliationState"] = RECONCILIATION_UNKNOWN
-                return state
+                return self._mark_reconciliation(
+                    state, RECONCILIATION_UNKNOWN,
+                    "HYRO_OPEN_ORDER_IDENTITY_AMBIGUOUS",
+                )
             if len(matching) == 1 and self.attempts["cancel"] == 0:
                 cancel_attempted = True
                 self.attempts["cancel"] += 1
@@ -1586,26 +1636,35 @@ class BoundedTrialCoordinator:
 
         if cancel_attempted:
             # Cancellation is never assumed; the refreshed read decides.
-            opens, orders_complete = self._read_open_orders()
+            opens, orders_complete, orders_error = self._read_open_orders()
             state["ordersComplete"] = orders_complete
+            state["ordersReadErrorCode"] = orders_error
             state["openOrderCount"] = len(opens) if opens is not None else None
 
         if not positions_complete:
-            state["reconciliationState"] = RECONCILIATION_UNKNOWN
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                positions_error or "HYRO_RECONCILIATION_POSITIONS_INCOMPLETE",
+            )
 
         on_symbol, other_symbols, size_confirmed = self._observe_position_on_expected_symbol(positions)
         if not size_confirmed:
-            state["reconciliationState"] = RECONCILIATION_UNKNOWN
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                "HYRO_POSITION_SIZE_UNCONFIRMED",
+            )
         if other_symbols:
             # Unexpected exposure outside the approved symbol is never closed
             # by this cycle's bounded authority.
-            state["reconciliationState"] = RECONCILIATION_UNKNOWN
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                "HYRO_UNEXPECTED_EXPOSURE_OTHER_SYMBOL",
+            )
         if len(on_symbol) > 1:
-            state["reconciliationState"] = RECONCILIATION_RESIDUAL
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_RESIDUAL,
+                "HYRO_MULTIPLE_POSITIONS_OBSERVED",
+            )
 
         if not on_symbol:
             state["positionsFlat"] = True
@@ -1615,11 +1674,20 @@ class BoundedTrialCoordinator:
                 and state["openOrdersClear"]
                 and positions_complete
             )
-            state["reconciliationState"] = (
-                RECONCILIATION_FLAT if state["contained"] else RECONCILIATION_RESIDUAL
+            if state["contained"]:
+                return self._mark_reconciliation(
+                    state, RECONCILIATION_FLAT,
+                )
+            if orders_complete:
+                return self._mark_reconciliation(
+                    state, RECONCILIATION_RESIDUAL,
+                    None if stop_confirmed else "HYRO_STOP_UNCONFIRMED",
+                )
+            # An incomplete order read is UNKNOWN, never an assumed residual.
+            return self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                orders_error or "HYRO_RECONCILIATION_ORDERS_INCOMPLETE",
             )
-            self.reconciliation_state = state["reconciliationState"]
-            return state
 
         row = on_symbol[0]
         self._enter(LIFECYCLE_POSITION_OBSERVED)
@@ -1630,17 +1698,25 @@ class BoundedTrialCoordinator:
         state["observedQuantity"] = quantity
         self.observed_quantity = quantity
         if side is None or side.strip().lower() not in {"buy", "long"}:
-            state["reconciliationState"] = RECONCILIATION_UNKNOWN
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                "HYRO_POSITION_SIDE_UNCONFIRMED",
+            )
         if index != 0:
-            state["reconciliationState"] = RECONCILIATION_UNKNOWN
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                "HYRO_POSITION_MODE_UNCONFIRMED",
+            )
         if quantity is None or quantity <= 0:
-            state["reconciliationState"] = RECONCILIATION_UNKNOWN
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                "HYRO_POSITION_QUANTITY_UNCONFIRMED",
+            )
         if expected_quantity is not None and quantity > expected_quantity:
-            state["reconciliationState"] = RECONCILIATION_RESIDUAL
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_RESIDUAL,
+                "HYRO_OBSERVED_QUANTITY_EXCEEDS_PLANNED",
+            )
 
         if self.close_journal is not None and self.close_journal.has_attempt():
             recorded_close_execution = self.close_journal.read().get("executionId")
@@ -1657,9 +1733,10 @@ class BoundedTrialCoordinator:
         ):
             self.close_state = CLOSE_STATE_NOT_RESENT
             state["closeState"] = self.close_state
-            state["reconciliationState"] = RECONCILIATION_RESIDUAL
-            self.reconciliation_state = state["reconciliationState"]
-            return state
+            return self._mark_reconciliation(
+                state, RECONCILIATION_RESIDUAL,
+                "HYRO_CLOSE_NOT_RESENT",
+            )
 
         # The durable marker is written before the sole close call.
         if self.close_journal is not None:
@@ -1693,11 +1770,17 @@ class BoundedTrialCoordinator:
         final_opens: list[Mapping[str, Any]] | None = opens
         final_positions_complete = positions_complete
         final_orders_complete = orders_complete
+        final_orders_error: str | None = None
+        final_positions_error: str | None = None
         for attempt in range(self.confirmation_attempts):
             if attempt and self.confirmation_delay:
                 self.sleeper(self.confirmation_delay)
-            final_opens, final_orders_complete = self._read_open_orders()
-            final_positions, final_positions_complete = self._read_positions()
+            final_opens, final_orders_complete, final_orders_error = (
+                self._read_open_orders()
+            )
+            final_positions, final_positions_complete, final_positions_error = (
+                self._read_positions()
+            )
             if final_positions_complete:
                 final_exposed, _other, final_size_confirmed = (
                     self._observe_position_on_expected_symbol(final_positions)
@@ -1715,6 +1798,8 @@ class BoundedTrialCoordinator:
 
         state["ordersComplete"] = bool(final_orders_complete)
         state["positionsComplete"] = bool(final_positions_complete)
+        state["ordersReadErrorCode"] = final_orders_error
+        state["positionsReadErrorCode"] = final_positions_error
         state["openOrderCount"] = (
             len(final_opens) if final_opens is not None else None
         )
@@ -1726,13 +1811,22 @@ class BoundedTrialCoordinator:
             and state["openOrdersClear"]
         )
         if state["contained"]:
-            state["reconciliationState"] = RECONCILIATION_FLAT
+            self._mark_reconciliation(state, RECONCILIATION_FLAT)
         elif not (final_positions_complete and final_orders_complete):
-            state["reconciliationState"] = RECONCILIATION_UNKNOWN
+            self._mark_reconciliation(
+                state, RECONCILIATION_UNKNOWN,
+                final_positions_error or final_orders_error
+                or "HYRO_RECONCILIATION_INCOMPLETE",
+            )
+        elif not stop_confirmed:
+            self._mark_reconciliation(
+                state, RECONCILIATION_RESIDUAL, "HYRO_STOP_UNCONFIRMED",
+            )
         else:
-            state["reconciliationState"] = RECONCILIATION_RESIDUAL
+            self._mark_reconciliation(
+                state, RECONCILIATION_RESIDUAL, "HYRO_RESIDUAL_EXPOSURE",
+            )
         state["closeErrorCode"] = close_error
-        self.reconciliation_state = state["reconciliationState"]
 
         if self.close_journal is not None:
             self.close_journal.record_result(
@@ -1780,6 +1874,8 @@ class BoundedTrialCoordinator:
             self._enter(LIFECYCLE_RECONCILIATION_UNKNOWN)
             state = RECONCILIATION_UNKNOWN
         self.reconciliation_state = state
+        if state != RECONCILIATION_FLAT and self.reconciliation_failure_stage is None:
+            self.reconciliation_failure_stage = FAILURE_STAGE_POST_RESPONSE
         return state
 
     def _build_result(
@@ -1791,6 +1887,25 @@ class BoundedTrialCoordinator:
         submit_error_code: str | None = None,
     ) -> dict[str, Any]:
         lifecycle_status = self._finalize_state(containment)
+        if resumed:
+            order_acceptance: bool | str = "UNKNOWN"
+        elif outcome.get("orderAccepted") is True:
+            order_acceptance = True
+        elif outcome.get("orderAttempted") is True or self.send_attempt_state in (
+            SEND_ATTEMPT_SEND_STARTED, SEND_ATTEMPT_OUTCOME_UNKNOWN,
+        ):
+            # An attempted send whose acceptance was never confirmed is not a
+            # rejection.  Only an explicit pre-send rejection is False.
+            order_acceptance = "UNKNOWN"
+        else:
+            order_acceptance = False
+        if (
+            not containment.get("contained")
+            and submit_error_code is None
+        ):
+            submit_error_code = (
+                self.reconciliation_error_code or "HYRO_RECONCILIATION_UNKNOWN"
+            )
         return {
             "executionId": self.execution_id,
             "targetBindingKey": target_binding_key(self.trial_public_id),
@@ -1799,9 +1914,7 @@ class BoundedTrialCoordinator:
                 if self.approved_quantity is not None else None
             ),
             "preflight": "PREVIOUS_ATTEMPT_RECORDED" if resumed else "PASS",
-            "orderAcceptance": (
-                "UNKNOWN" if resumed else bool(outcome.get("orderAccepted"))
-            ),
+            "orderAcceptance": order_acceptance,
             "orderIdentity": (
                 "UNKNOWN" if resumed or not outcome.get("orderAccepted")
                 else "CONFIRMED"
@@ -1811,6 +1924,8 @@ class BoundedTrialCoordinator:
             "lifecycleStates": list(self.lifecycle_states),
             "sendAttemptState": self.send_attempt_state,
             "submitErrorCode": submit_error_code,
+            "reconciliationErrorCode": self.reconciliation_error_code,
+            "reconciliationFailureStage": self.reconciliation_failure_stage,
             "containment": dict(containment),
             "mutationCounts": dict(self.mutations),
             "attemptCounters": dict(self.attempts),

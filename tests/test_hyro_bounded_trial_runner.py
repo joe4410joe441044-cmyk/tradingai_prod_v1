@@ -861,6 +861,7 @@ def test_unknown_ack_with_observed_position_closes_once(tmp_path):
     ).run()
     assert result["lifecycleStatus"] == "FLAT_CONFIRMED"
     assert result["containment"]["contained"] is True
+    assert result["orderAcceptance"] == "UNKNOWN"
     assert len([c for c in transport.calls if c[0] == "close_position"]) == 1
 
 
@@ -951,7 +952,25 @@ def test_position_read_failure_after_send_never_claims_flat(tmp_path):
     assert result["lifecycleStatus"] == "RECONCILIATION_UNKNOWN"
     assert result["containment"]["contained"] is False
     assert result["containment"]["positionsFlat"] is False
+    assert result["reconciliationErrorCode"] == "HYRO_READ_POSITIONS_FAILED"
+    assert result["reconciliationFailureStage"] == "POST_RESPONSE"
+    assert result["submitErrorCode"] == "HYRO_READ_POSITIONS_FAILED"
     assert not any(c[0] == "close_position" for c in transport.calls)
+
+
+def test_incomplete_order_read_with_flat_position_is_unknown_not_residual():
+    class OrdersFailTransport(Transport):
+        def call_tool_object(self, name, arguments):
+            submitted = any(call[0] == "driver-submit" for call in self.calls)
+            if name == "list_open_orders" and submitted:
+                raise TimeoutError("open order read timed out")
+            return super().call_tool_object(name, arguments)
+
+    result = subject(OrdersFailTransport()).run()
+    assert result["lifecycleStatus"] == "RECONCILIATION_UNKNOWN"
+    assert result["containment"]["contained"] is False
+    assert result["containment"]["positionsFlat"] is True
+    assert result["reconciliationErrorCode"] == "HYRO_READ_OPEN_ORDERS_FAILED"
 
 
 def test_client_correlation_id_is_journaled_before_submit(tmp_path):
@@ -1273,3 +1292,123 @@ def test_approved_quantity_mismatch_blocks_new_send_and_resume(tmp_path):
     )
     with pytest.raises(BoundedTrialError, match="HYRO_APPROVED_QUANTITY_MISMATCH"):
         resume.run()
+
+
+def test_resume_after_unknown_keeps_attempt_evidence_and_closes_once(tmp_path):
+    send_path = Path(tmp_path) / "send.json"
+    close_path = Path(tmp_path) / "close.json"
+    first_transport = Transport(position_after=True, positions_fail_after=True)
+    first = BoundedTrialCoordinator(
+        transport=first_transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: Driver(first_transport),
+        execution_id=EXEC_TEST_ID,
+        attempt_journal=AttemptJournal(send_path),
+        close_journal=CloseAttemptJournal(close_path),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert first["lifecycleStatus"] == "RECONCILIATION_UNKNOWN"
+    assert first["attemptCounters"] == {"place": 1, "cancel": 0, "close": 0}
+    first_journal = json.loads(send_path.read_text(encoding="utf-8"))
+    assert first_journal["orderAttempted"] is True
+    assert first_journal["orderAccepted"] is True
+    assert close_path.exists() is False
+
+    class ResumedExposureTransport(Transport):
+        def call_tool_object(self, name, arguments):
+            if name == "list_positions":
+                self.calls.append((name, dict(arguments)))
+                size = "0" if self.closed else "0.001"
+                row = {
+                    "symbol": "BTCUSDT", "side": "Buy", "size": size,
+                    "positionIdx": 0, "leverage": "1",
+                }
+                return {"data": [row]}, "X"
+            return super().call_tool_object(name, arguments)
+
+    second_transport = ResumedExposureTransport()
+    resumed = BoundedTrialCoordinator(
+        transport=second_transport, trial_public_id=TRIAL, confirmed_expiry=EXPIRY,
+        clock=lambda: NOW, driver_factory=lambda _: pytest.fail("must not send"),
+        execution_id=EXEC_TEST_ID,
+        attempt_journal=AttemptJournal(send_path),
+        close_journal=CloseAttemptJournal(close_path),
+        sleeper=lambda _seconds: None, confirmation_attempts=1,
+    ).run()
+    assert resumed["preflight"] == "PREVIOUS_ATTEMPT_RECORDED"
+    assert resumed["orderAcceptance"] == "UNKNOWN"
+    assert resumed["lifecycleStatus"] == "FLAT_CONFIRMED"
+    assert resumed["attemptCounters"] == {"place": 0, "cancel": 0, "close": 1}
+    assert resumed["mutationCounts"] == {"place": 0, "cancel": 0, "close": 1}
+    assert not any(c[0] == "driver-submit" for c in second_transport.calls)
+    assert len([c for c in second_transport.calls if c[0] == "close_position"]) == 1
+    resumed_journal = json.loads(send_path.read_text(encoding="utf-8"))
+    # A resume must never rewrite the original send evidence to false.
+    assert resumed_journal["orderAttempted"] is True
+    assert resumed_journal["orderAccepted"] is True
+    assert resumed_journal["sendAttemptState"] == "PREVIOUS_ATTEMPT_RECORDED"
+    close_journal = json.loads(close_path.read_text(encoding="utf-8"))
+    assert close_journal["phase"] == "CLOSE_RESULT_RECORDED"
+    assert close_journal["flat"] is True
+    assert close_journal["closeCallCount"] == 1
+
+
+def test_owner_state_serializes_decimal_and_never_leaves_partial_file(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setattr(runner_script, "REPO_ROOT", tmp_path)
+    path = runner_script._write_owner_state({
+        "status": "COMPLETE",
+        "containment": {"observedQuantity": Decimal("0.001")},
+    })
+    assert path.stat().st_mode & 0o777 == 0o600
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["containment"]["observedQuantity"] == "0.001"
+
+    directory = tmp_path / "tmp" / "chatgpt_reviews"
+    before = set(directory.iterdir())
+    with pytest.raises(TypeError):
+        runner_script._write_owner_state({"bad": object()})
+    assert set(directory.iterdir()) == before
+
+
+def test_owner_state_write_failure_reports_unconfirmed_state(monkeypatch, capsys):
+    def fail(_payload):
+        raise OSError("disk")
+
+    monkeypatch.setattr(runner_script, "_write_owner_state", fail)
+    payload = {
+        "status": "CONTAINMENT_UNCONFIRMED",
+        "failureStage": "COMPLETE",
+        "safeErrorCode": None,
+        "sendAttemptState": "RESULT_RECORDED",
+        "attemptCounters": {"place": 1, "cancel": 0, "close": 1},
+        "mutationCounts": {"place": 1, "cancel": 0, "close": 1},
+        "orderAcceptance": "UNKNOWN",
+        "closeState": "ACKNOWLEDGED",
+        "lifecycleStatus": "RECONCILIATION_UNKNOWN",
+        "reconciliationErrorCode": "HYRO_READ_POSITIONS_FAILED",
+        "reconciliationFailureStage": "POST_RESPONSE",
+        "executionId": EXEC_TEST_ID,
+        "targetBindingKey": "b" * 32,
+        "attemptJournalPath": "/tmp/attempt.json",
+        "closeJournalPath": "/tmp/close.json",
+        "rawResponseStored": False,
+    }
+    assert runner_script._persist_and_report(payload) is None
+    captured = capsys.readouterr()
+    assert "OWNER_STATE_PATH=WRITE_FAILED" in captured.err
+    diagnostic = next(
+        json.loads(line) for line in captured.err.splitlines()
+        if line.startswith("{")
+    )
+    assert diagnostic["status"] == "STATE_UNCONFIRMED"
+    assert diagnostic["statePersisted"] is False
+    assert diagnostic["resendAllowed"] is False
+    assert diagnostic["failureStage"] == "COMPLETE"
+    assert diagnostic["safeErrorCode"] is None
+    assert diagnostic["reconciliationErrorCode"] == "HYRO_READ_POSITIONS_FAILED"
+    assert diagnostic["reconciliationFailureStage"] == "POST_RESPONSE"
+    assert diagnostic["attemptJournalPath"] == "/tmp/attempt.json"
+    assert diagnostic["closeJournalPath"] == "/tmp/close.json"
+    assert diagnostic["rawResponseStored"] is False
+    assert diagnostic["ownerStateWriteError"] == "OSError"
