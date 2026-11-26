@@ -41,22 +41,56 @@ function initialDraft(profile) {
     return loadPropDraft(storage, profile) ?? loadPropConfiguration(storage, profile);
 }
 
-function ZoneShell({ badge = null, children, number, subtitle, title, tone, zone }) {
+function ZoneShell({
+    badge = null,
+    children,
+    defaultExpanded = false,
+    number,
+    subtitle,
+    summary = null,
+    title,
+    tone,
+    zone,
+}) {
+    const [expanded, setExpanded] = useState(defaultExpanded);
+    const bodyId = `mm-prop-zone-body-${zone.toLowerCase()}`;
     return (
         <section
             aria-label={title}
-            className={`mm-prop-zone mm-prop-zone--${tone}`}
+            className={`mm-prop-zone mm-prop-zone--${tone} ${expanded ? "is-expanded" : "is-collapsed"}`}
+            data-expanded={expanded ? "true" : "false"}
             data-prop-zone={zone}
         >
             <header className="mm-prop-zone__header">
-                <span aria-hidden="true" className="mm-prop-zone__number">{number}</span>
-                <div className="mm-prop-zone__heading">
-                    <h2>{title}</h2>
-                    <p>{subtitle}</p>
-                </div>
-                {badge}
+                <button
+                    aria-controls={bodyId}
+                    aria-expanded={expanded}
+                    className="mm-prop-zone__toggle"
+                    onClick={() => setExpanded((current) => !current)}
+                    type="button"
+                >
+                    <span aria-hidden="true" className="mm-prop-zone__number">{number}</span>
+                    <span className="mm-prop-zone__heading">
+                        <span aria-level="2" className="mm-prop-zone__title" role="heading">{title}</span>
+                        <span className="mm-prop-zone__subtitle">{subtitle}</span>
+                    </span>
+                    {badge}
+                    <span aria-hidden="true" className="mm-prop-zone__indicator">
+                        {expanded ? "−" : "+"}
+                    </span>
+                    <span className="mm-prop-zone__toggle-label">
+                        {expanded ? "COLLAPSE（閉じる）" : "EXPAND（開く）"}
+                    </span>
+                </button>
             </header>
-            <div className="mm-prop-zone__body">{children}</div>
+            {!expanded && summary && (
+                <div className="mm-prop-zone__summary" data-prop-zone-summary={zone}>
+                    {summary}
+                </div>
+            )}
+            <div className="mm-prop-zone__body" hidden={!expanded} id={bodyId}>
+                {children}
+            </div>
         </section>
     );
 }
@@ -186,18 +220,13 @@ function PropProfileSelection({
                     <strong>{provider} / {challenge} / {phase}</strong>
                 </div>
                 <div>
-                    <span>PROFILE STATUS（表示状態）</span>
-                    <strong>LOCAL PREVIEW</strong>
-                </div>
-                <div>
                     <span>PERSISTENCE（保存先）</span>
-                    <strong>BROWSER LOCAL</strong>
-                </div>
-                <div>
-                    <span>RUNTIME（実行時接続）</span>
-                    <strong data-state="NOT_CONNECTED">NOT CONNECTED</strong>
+                    <strong>LOCAL PREVIEW · BROWSER LOCAL</strong>
                 </div>
             </div>
+            <p className="mm-current-field__note" data-state="NOT_CONNECTED">
+                RUNTIME NOT CONNECTED · この設定はブラウザローカルです。実行時状態と適用状態は② MONITORINGで確認してください。
+            </p>
             <p className="mm-current-field__note">
                 {provider} / {challenge} / {phase} の設定はProvider・Challenge・Phase別に分離して保存します。
                 NORMAL TRADING設定の読込・上書き・流用は行いません。この画面からRuntime・Execution・注文へは接続しません。
@@ -320,6 +349,34 @@ function PropProfileConfiguration({
                 badge={<MoneyManagementZoneBadge label="EDITABLE · LOCAL PREVIEW" zone="UNKNOWN" />}
                 number="①"
                 subtitle="設定・変更エリア"
+                summary={(
+                    <div className="mm-prop-zone__summary-grid">
+                        <div>
+                            <small>SELECTED PROFILE</small>
+                            <strong>{provider} / {challenge} / {phase}</strong>
+                        </div>
+                        <div>
+                            <small>PREVIEW</small>
+                            <strong>LOCAL PREVIEW</strong>
+                        </div>
+                        <div>
+                            <small>PERSISTENCE</small>
+                            <strong>{storageAvailable ? "BROWSER LOCAL" : "LOCAL STORAGE UNAVAILABLE"}</strong>
+                        </div>
+                        {dirty && (
+                            <div data-state="unsaved">
+                                <small>CHANGES</small>
+                                <strong>UNSAVED CHANGES</strong>
+                            </div>
+                        )}
+                        {fieldErrorCount > 0 && (
+                            <div data-state="error">
+                                <small>VALIDATION</small>
+                                <strong>{fieldErrorCount} ERROR</strong>
+                            </div>
+                        )}
+                    </div>
+                )}
                 title="PROP CHALLENGE SETTINGS"
                 tone="settings"
                 zone="SETTINGS"
@@ -420,6 +477,26 @@ function PropProfileConfiguration({
                 badge={<MoneyManagementZoneBadge label="READ ONLY · VERIFICATION" zone="UNKNOWN" />}
                 number="②"
                 subtitle="設定結果・リスク確認エリア"
+                summary={(
+                    <div className="mm-prop-zone__summary-grid">
+                        <div>
+                            <small>RUNTIME</small>
+                            <strong data-state="NOT_CONNECTED">NOT CONNECTED</strong>
+                        </div>
+                        <div>
+                            <small>EFFECTIVE MM</small>
+                            <strong>UNKNOWN</strong>
+                        </div>
+                        <div data-state={fieldErrorCount > 0 ? "error" : "ok"}>
+                            <small>WARNINGS</small>
+                            <strong>{fieldErrorCount}</strong>
+                        </div>
+                        <div data-state={blockers === "NONE DETECTED" ? "ok" : "error"}>
+                            <small>BLOCKERS</small>
+                            <strong>{blockers}</strong>
+                        </div>
+                    </div>
+                )}
                 title="PROP MM MONITORING & VERIFICATION"
                 tone="verification"
                 zone="VERIFICATION"

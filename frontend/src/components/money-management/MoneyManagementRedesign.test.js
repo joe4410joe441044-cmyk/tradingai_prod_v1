@@ -229,6 +229,48 @@ test("PROP survival editor renders numeric inputs, sliders, before/after, and co
     assert.doesNotMatch(field, /placeOrder|createOrder|submitOrder/);
 });
 
+test("PROP challenge zones collapse by default and expose accessible toggles", async () => {
+    const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
+    assert.equal([...source.matchAll(/<ZoneShell\b/g)].length, 2);
+    assert.match(source, /defaultExpanded = false/);
+    assert.doesNotMatch(source, /defaultExpanded=\{true\}/);
+    assert.match(source, /useState\(defaultExpanded\)/);
+    assert.match(source, /aria-controls=\{bodyId\}/);
+    assert.match(source, /aria-expanded=\{expanded\}/);
+    assert.match(source, /data-expanded=\{expanded \? "true" : "false"\}/);
+    assert.match(source, /mm-prop-zone__toggle/);
+    assert.match(source, /mm-prop-zone__indicator/);
+    assert.match(source, /hidden=\{!expanded\}/);
+    assert.match(source, /data-prop-zone-summary=\{zone\}/);
+    assert.match(source, /COLLAPSE（閉じる）/);
+    assert.match(source, /EXPAND（開く）/);
+});
+
+test("PROP collapsed summaries consolidate profile, preview, runtime and effective state", async () => {
+    const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
+    assert.match(source, /SELECTED PROFILE[\s\S]*?provider\} \/ \{challenge\} \/ \{phase\}/);
+    assert.match(source, /PERSISTENCE[\s\S]*?BROWSER LOCAL/);
+    assert.match(source, /RUNTIME[\s\S]*?NOT CONNECTED/);
+    assert.match(source, /EFFECTIVE MM[\s\S]*?UNKNOWN/);
+    assert.match(source, /WARNINGS[\s\S]*?fieldErrorCount/);
+    assert.match(source, /BLOCKERS[\s\S]*?blockers/);
+    assert.match(source, /UNSAVED CHANGES/);
+    assert.match(source, /CONFIGURED ≠ EFFECTIVE/);
+    assert.match(source, /NOT CONNECTED ≠ DISABLED/);
+    assert.match(source, /UNKNOWN ≠ SAFE/);
+    assert.doesNotMatch(source, /<PropProfileSelection[\s\S]*?RUNTIME（実行時接続）[\s\S]*?<\/PropProfileSelection>/);
+});
+
+test("PROP collapse CSS hides closed bodies and keeps responsive summaries", async () => {
+    const css = await readFile(new URL("../../styles/money-management.css", import.meta.url), "utf8");
+    assert.match(css, /\.mm-prop-zone__body\[hidden\] \{\s*display: none;/);
+    assert.match(css, /\.mm-prop-zone__toggle:focus-visible/);
+    assert.match(css, /\.mm-prop-zone__indicator/);
+    assert.match(css, /\.mm-prop-zone__summary-grid/);
+    assert.match(css, /\.mm-prop-zone\.is-collapsed/);
+    assert.match(css, /mm-prop-zone__summary-grid \{ grid-template-columns:repeat\(2/);
+});
+
 test("configuration refinement CSS defines desktop, tablet, and mobile layouts", async () => {
     const css = await readFile(new URL("../../styles/money-management.css", import.meta.url), "utf8");
     assert.match(css, /Configuration dual-profile refinement V2/);
