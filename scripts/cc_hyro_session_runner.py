@@ -257,6 +257,16 @@ def _mode_from_argv(argv: list[str]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    # The strategy-driven candidate is dispatched from this same session CLI.
+    # It never changes the default fixed-BUY session path below.
+    if any(
+        value == "--strategy-mode" or value.startswith("--strategy-mode=")
+        or value == "--session-mode" or value.startswith("--session-mode=")
+        for value in argv
+    ):
+        from scripts.cc_hyro_strategy_session_runner import main as strategy_main
+
+        return strategy_main(argv)
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         print("FAILED_SAFE_CODE=TTY_REQUIRED", file=sys.stderr)
         return 2

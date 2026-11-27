@@ -36,6 +36,11 @@ from backend.auto_market_selection.market_scanner import (
     ScannerCycleResult,
     ScannerStatus,
 )
+from backend.execution.hyro_read_payload import (
+    instrument_constraints as _instrument_constraints,
+    next_cursor as _next_cursor,
+    rows as _payload_rows,
+)
 from backend.market.kucoin_futures_public import FuturesContractMetadata
 from backend.money_management.position_risk import (
     PositionSizingInput,
@@ -78,6 +83,21 @@ SLIPPAGE_RESERVE_PERCENT = Decimal("0.05")
 DEFAULT_MAX_FEATURE_AGE_SECONDS = 5
 DEFAULT_MAX_CONTRACT_AGE_SECONDS = 900
 DEFAULT_MAX_ACCOUNT_AGE_SECONDS = 90
+
+UNIVERSE_FULL = "FULL_PROVIDER_SNAPSHOT"
+UNIVERSE_RESTRICTED = "RESTRICTED_REGISTERED_UNIVERSE"
+UNIVERSE_PARTIAL = "PARTIAL_UNIVERSE"
+UNIVERSE_UNKNOWN = "UNKNOWN_UNIVERSE"
+
+UNIVERSE_SCOPE_REGISTERED = "REGISTERED_ALLOWLIST"
+UNIVERSE_SCOPE_PROVIDER = "PROVIDER_LIST"
+
+PRODUCER_SYNTHETIC = "SYNTHETIC"
+PRODUCER_SAVED_REPLAY = "SAVED_REPLAY"
+PRODUCER_LIVE_OBSERVATION = "LIVE_OBSERVATION"
+PRODUCER_KINDS = (
+    PRODUCER_SYNTHETIC, PRODUCER_SAVED_REPLAY, PRODUCER_LIVE_OBSERVATION,
+)
 
 
 def _utc(value: datetime) -> datetime:
@@ -211,6 +231,11 @@ class MarketObservation:
     sequence: int | None = None
     capital_eligible: bool = True
     max_feature_age_seconds: int = DEFAULT_MAX_FEATURE_AGE_SECONDS
+    # The market-data source is deliberately a different attribute from the
+    # order destination.  ``venue`` is the execution venue; ``data_venue`` is
+    # where the book/trade snapshot came from.  They are never assumed equal.
+    data_venue: str = "UNKNOWN"
+    producer_kind: str = "UNKNOWN"
 
     def spread(self) -> Decimal | None:
         if self.best_bid is None or self.best_ask is None:
@@ -286,6 +311,468 @@ class ExecutableSelection:
             },
             "rankingStatus": self.ranking_status,
         })
+
+
+def _text(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _row_text(row: Mapping[str, Any], names: Sequence[str]) -> str | None:
+    for name in names:
+        text = _text(row.get(name))
+        if text is not None:
+            return text
+    return None
+
+
+def _row_decimal(row: Mapping[str, Any], names: Sequence[str]) -> Decimal | None:
+    for name in names:
+        value = _decimal(row.get(name))
+        if value is not None:
+            return value
+    return None
+
+
+def instrument_contract_from_row(
+    row: Mapping[str, Any], *, observed_at: datetime, leverage: Decimal | None = None,
+) -> InstrumentContract:
+    """Normalise one official row without inventing missing fields."""
+
+    constraints = _instrument_constraints(row)
+    return InstrumentContract(
+        symbol=str(row.get("symbol") or "").strip().upper(),
+        exchange_symbol=str(row.get("symbol") or "").strip().upper(),
+        venue="HYRO_MCP",
+        category=_row_text(row, ("category",)),
+        contract_type=_row_text(row, ("contractType", "contract_type")),
+        qty_unit=None,
+        qty_step=constraints.qty_step,
+        min_qty=constraints.min_order_qty,
+        max_qty=constraints.max_order_qty,
+        tick_size=constraints.tick_size,
+        min_notional=constraints.min_notional,
+        contract_multiplier=_row_decimal(
+            row, ("contractMultiplier", "multiplier", "contract_multiplier"),
+        ),
+        max_leverage=_row_decimal(
+            row, ("maxLeverage", "maximumLeverage", "max_leverage"),
+        ),
+        taker_fee=_row_decimal(row, ("takerFee", "takerFeeRate", "taker_fee")),
+        leverage=leverage,
+        observed_at=_utc(observed_at),
+        source="HYRO_MCP:get_instruments",
+    )
+
+
+@dataclass(frozen=True)
+class UniverseSnapshot:
+    """The exact set of symbols the selection step may evaluate.
+
+    ``RESTRICTED_REGISTERED_UNIVERSE`` is not a full provider list: it is the
+    explicit allowlist whose contracts were observed and registered.  A
+    paginated provider list is only ``FULL_PROVIDER_SNAPSHOT`` when the caller
+    has confirmed the provider-wide listing contract.
+    """
+
+    status: str
+    scope: str
+    source: str
+    account_scope: str
+    observed_at: datetime | None
+    complete: bool
+    provider_complete: bool
+    instruments: Tuple[InstrumentContract, ...]
+    rejections: Mapping[str, Tuple[str, ...]]
+    pages: int
+    notes: Tuple[str, ...] = ()
+
+    def is_fresh(self, now: datetime, *, max_age_seconds: int) -> bool:
+        if self.observed_at is None:
+            return False
+        age = (_utc(now) - _utc(self.observed_at)).total_seconds()
+        return 0 <= age <= max_age_seconds
+
+    @property
+    def execution_symbols(self) -> Tuple[str, ...]:
+        return tuple(
+            contract.symbol
+            for contract in self.instruments
+            if not contract.missing_fields()
+        )
+
+    @property
+    def symbols(self) -> Tuple[str, ...]:
+        return tuple(contract.symbol for contract in self.instruments)
+
+    def to_dict(self) -> dict[str, Any]:
+        return _encoded({
+            "status": self.status,
+            "scope": self.scope,
+            "source": self.source,
+            "accountScope": self.account_scope,
+            "observedAt": self.observed_at,
+            "complete": self.complete,
+            "providerComplete": self.provider_complete,
+            "symbols": list(self.symbols),
+            "executionSymbols": list(self.execution_symbols),
+            "instruments": [contract.to_dict() for contract in self.instruments],
+            "rejections": {
+                key: list(value) for key, value in self.rejections.items()
+            },
+            "pages": self.pages,
+            "notes": list(self.notes),
+        })
+
+
+class HyroUniverseProvider:
+    """Read-only Hyro instrument universe reader with explicit coverage."""
+
+    def __init__(
+        self,
+        transport: Any,
+        *,
+        trial_public_id: str,
+        clock: Any,
+        allowlist: Sequence[str] | None = None,
+        scope: str = UNIVERSE_SCOPE_REGISTERED,
+        max_pages: int = 10,
+        leverage: Decimal | None = None,
+        registered_contracts: Mapping[str, InstrumentContract] | None = None,
+    ) -> None:
+        if not isinstance(trial_public_id, str) or not trial_public_id.strip():
+            raise ValueError("trial_public_id required")
+        if scope not in (UNIVERSE_SCOPE_REGISTERED, UNIVERSE_SCOPE_PROVIDER):
+            raise ValueError("unknown universe scope")
+        self.transport = transport
+        self.trial_public_id = trial_public_id
+        self.clock = clock
+        self.allowlist = tuple(
+            str(symbol).strip().upper() for symbol in (allowlist or ())
+        )
+        self.scope = scope
+        self.max_pages = max(1, int(max_pages))
+        self.leverage = leverage
+        self.registered_contracts = dict(registered_contracts or {})
+
+    def _read_pages(self, symbol: str | None) -> tuple[list[Mapping[str, Any]] | None, int, str]:
+        collected: list[Mapping[str, Any]] = []
+        cursor: str | None = None
+        seen: set[str] = set()
+        pages = 0
+        while pages < self.max_pages:
+            arguments: dict[str, Any] = {
+                "challengePublicId": self.trial_public_id,
+            }
+            if symbol is not None:
+                arguments["symbol"] = symbol
+            if cursor is not None:
+                arguments["cursor"] = cursor
+            payload, _format = self.transport.call_tool_object(
+                "get_instruments", arguments,
+            )
+            if not isinstance(payload, Mapping) or "nextPageCursor" not in payload:
+                return None, pages, "UNIVERSE_PAGING_UNCONFIRMED"
+            page = _payload_rows(payload)
+            if page is None:
+                return None, pages, "UNIVERSE_CONTAINER_UNCONFIRMED"
+            pages += 1
+            collected.extend(page)
+            following = _next_cursor(payload)
+            if following in (None, ""):
+                return collected, pages, "CONFIRMED"
+            following_text = str(following)
+            if following_text in seen:
+                return None, pages, "UNIVERSE_PAGING_UNCONFIRMED"
+            seen.add(following_text)
+            cursor = following_text
+        return None, pages, "UNIVERSE_PAGE_LIMIT_EXCEEDED"
+
+    def _contracts_for_rows(
+        self, rows: Sequence[Mapping[str, Any]], *, now: datetime,
+    ) -> tuple[list[InstrumentContract], dict[str, Tuple[str, ...]]]:
+        grouped: dict[str, list[InstrumentContract]] = {}
+        rejections: dict[str, Tuple[str, ...]] = {}
+        for row in rows:
+            symbol = _row_text(row, ("symbol", "exchangeSymbol"))
+            if symbol is None:
+                continue
+            symbol = symbol.upper()
+            contract = instrument_contract_from_row(
+                row, observed_at=now, leverage=self.leverage,
+            )
+            grouped.setdefault(symbol, []).append(contract)
+        instruments: list[InstrumentContract] = []
+        for symbol, contracts in grouped.items():
+            fingerprints = {
+                tuple(sorted(
+                    (name, str(value))
+                    for name, value in contract.to_dict().items()
+                    if name not in ("observedAt", "source", "leverage")
+                ))
+                for contract in contracts
+            }
+            if len(fingerprints) > 1:
+                rejections[symbol] = ("UNIVERSE_CONFLICTING_INSTRUMENT_ROWS",)
+                continue
+            contract = contracts[0]
+            status = next(
+                (str(row.get("status") or "").strip().lower()
+                 for row in rows
+                 if str(row.get("symbol") or "").strip().upper() == symbol
+                 and row.get("status") is not None),
+                "",
+            )
+            if status != "trading":
+                rejections[symbol] = ("UNIVERSE_STATUS_NOT_TRADING",)
+                continue
+            contract_type = str(contract.contract_type or "").strip().lower()
+            if contract_type not in ("linearperpetual", "perpetual"):
+                rejections[symbol] = ("UNIVERSE_CONTRACT_TYPE_UNRECOGNISED",)
+                continue
+            if symbol in self.registered_contracts:
+                registered = self.registered_contracts[symbol]
+                if registered.missing_fields():
+                    rejections[symbol] = ("UNIVERSE_REGISTERED_CONTRACT_INCOMPLETE",)
+                    continue
+                instruments.append(registered)
+                continue
+            instruments.append(contract)
+        return instruments, rejections
+
+    def fetch(self, *, now: datetime | None = None) -> UniverseSnapshot:
+        now = _utc(now or self.clock())
+        rejections: dict[str, Tuple[str, ...]] = {}
+        instruments: list[InstrumentContract] = []
+        pages = 0
+        notes: list[str] = []
+        provider_complete = False
+        if self.scope == UNIVERSE_SCOPE_PROVIDER:
+            rows = None
+            try:
+                rows, pages, reason = self._read_pages(None)
+            except Exception:
+                reason = "UNIVERSE_READ_FAILED"
+            if rows is None:
+                return UniverseSnapshot(
+                    status=UNIVERSE_UNKNOWN,
+                    scope=self.scope,
+                    source="HYRO_MCP:get_instruments",
+                    account_scope="ACCOUNT_TRIAL_SCOPED",
+                    observed_at=now,
+                    complete=False,
+                    provider_complete=False,
+                    instruments=(),
+                    rejections={},
+                    pages=pages,
+                    notes=(reason, "PROVIDER_WIDE_LIST_NOT_CONFIRMED"),
+                )
+            instruments, rejections = self._contracts_for_rows(rows, now=now)
+            notes.append("PROVIDER_WIDE_LIST_NOT_CONFIRMED")
+            return UniverseSnapshot(
+                status=UNIVERSE_PARTIAL,
+                scope=self.scope,
+                source="HYRO_MCP:get_instruments",
+                account_scope="ACCOUNT_TRIAL_SCOPED",
+                observed_at=now,
+                complete=True,
+                provider_complete=False,
+                instruments=tuple(instruments),
+                rejections=rejections,
+                pages=pages,
+                notes=tuple(notes),
+            )
+
+        requested = self.allowlist
+        if not requested:
+            return UniverseSnapshot(
+                status=UNIVERSE_UNKNOWN,
+                scope=self.scope,
+                source="HYRO_MCP:get_instruments",
+                account_scope="ACCOUNT_TRIAL_SCOPED",
+                observed_at=now,
+                complete=False,
+                provider_complete=False,
+                instruments=(),
+                rejections={},
+                pages=0,
+                notes=("REGISTERED_ALLOWLIST_EMPTY",),
+            )
+        missing: list[str] = []
+        failures: list[str] = []
+        for symbol in requested:
+            try:
+                rows, symbol_pages, reason = self._read_pages(symbol)
+            except Exception:
+                rows, symbol_pages, reason = None, 0, "UNIVERSE_READ_FAILED"
+            pages += symbol_pages
+            if rows is None:
+                failures.append(symbol)
+                rejections[symbol] = (reason,)
+                continue
+            matched = [
+                row for row in rows
+                if str(row.get("symbol") or "").strip().upper() == symbol
+            ]
+            if not matched:
+                missing.append(symbol)
+                rejections[symbol] = ("UNIVERSE_SYMBOL_NOT_RETURNED",)
+                continue
+            symbol_contracts, symbol_rejections = self._contracts_for_rows(
+                matched, now=now,
+            )
+            if symbol_rejections:
+                rejections.update(symbol_rejections)
+                continue
+            if len(symbol_contracts) != 1:
+                rejections[symbol] = ("UNIVERSE_SYMBOL_AMBIGUOUS",)
+                continue
+            instruments.append(symbol_contracts[0])
+        complete = not failures and not missing and len(instruments) == len(requested)
+        if not instruments:
+            status = UNIVERSE_UNKNOWN
+        elif complete:
+            status = UNIVERSE_RESTRICTED
+        else:
+            status = UNIVERSE_PARTIAL
+        notes.append("ACCOUNT_SCOPED_BY_CHALLENGE_PUBLIC_ID")
+        notes.append("PROVIDER_WIDE_LIST_NOT_CONFIRMED")
+        if status == UNIVERSE_RESTRICTED:
+            notes.append("RESTRICTED_TO_REGISTERED_ALLOWLIST")
+        return UniverseSnapshot(
+            status=status,
+            scope=self.scope,
+            source="HYRO_MCP:get_instruments",
+            account_scope="ACCOUNT_TRIAL_SCOPED",
+            observed_at=now,
+            complete=complete,
+            provider_complete=provider_complete,
+            instruments=tuple(instruments),
+            rejections=rejections,
+            pages=pages,
+            notes=tuple(notes),
+        )
+
+
+def filter_observations_to_universe(
+    observations: Sequence[MarketObservation], universe: UniverseSnapshot,
+) -> Tuple[MarketObservation, ...]:
+    """Keep only observations whose symbol and venue the universe authorised."""
+
+    allowed = {
+        symbol: contract
+        for symbol, contract in zip(universe.symbols, universe.instruments)
+    }
+    kept: list[MarketObservation] = []
+    for observation in observations:
+        symbol = observation.symbol.upper()
+        if symbol not in allowed:
+            continue
+        contract = observation.contract
+        if contract is None:
+            continue
+        if str(contract.venue) != "HYRO_MCP":
+            continue
+        if str(contract.symbol).upper() != symbol:
+            continue
+        kept.append(observation)
+    return tuple(kept)
+
+
+class MarketDataProducer(Protocol):
+    """Explicit market-data boundary; never implied by the execution venue."""
+
+    producer_kind: str
+    data_venue: str
+
+    def produce(
+        self, symbols: Sequence[str], *, now: datetime,
+    ) -> Mapping[str, MarketObservation]: ...
+
+
+class SyntheticMarketDataProducer:
+    producer_kind = PRODUCER_SYNTHETIC
+    data_venue = "SYNTHETIC_FIXTURE"
+
+    def __init__(self, observations: Sequence[MarketObservation]) -> None:
+        self._observations = {
+            observation.symbol.upper(): observation for observation in observations
+        }
+
+    def produce(
+        self, symbols: Sequence[str], *, now: datetime,
+    ) -> Mapping[str, MarketObservation]:
+        produced: dict[str, MarketObservation] = {}
+        for symbol in symbols:
+            observation = self._observations.get(symbol.upper())
+            if observation is None:
+                continue
+            produced[symbol.upper()] = MarketObservation(
+                **{
+                    **observation.__dict__,
+                    "data_venue": self.data_venue,
+                    "producer_kind": self.producer_kind,
+                }
+            )
+        return produced
+
+
+class ReplayMarketDataProducer(SyntheticMarketDataProducer):
+    """Replay saved observations with their original timestamps intact."""
+
+    producer_kind = PRODUCER_SAVED_REPLAY
+    data_venue = "SAVED_REPLAY_FIXTURE"
+
+
+def validate_market_provenance(
+    observation: MarketObservation,
+    *,
+    now: datetime,
+    allowed_producer_kinds: Sequence[str],
+    previous_sequence: int | None = None,
+    execution_reference_price: Decimal | None = None,
+    max_price_divergence_percent: Decimal | None = None,
+) -> Tuple[str, ...]:
+    """Venue/unit/time/sequence checks that never rewrite the source time."""
+
+    blockers: list[str] = []
+    if observation.producer_kind not in allowed_producer_kinds:
+        blockers.append("MARKET_PRODUCER_KIND_NOT_ALLOWED")
+    if not isinstance(observation.data_venue, str) or not observation.data_venue.strip():
+        blockers.append("MARKET_DATA_VENUE_UNKNOWN")
+    if str(observation.venue) != "HYRO_MCP":
+        blockers.append("MARKET_EXECUTION_VENUE_MISMATCH")
+    if observation.contract is None:
+        blockers.append("MARKET_CONTRACT_MISSING")
+    else:
+        if str(observation.contract.venue) != "HYRO_MCP":
+            blockers.append("MARKET_CONTRACT_VENUE_MISMATCH")
+        if (
+            observation.producer_kind == PRODUCER_LIVE_OBSERVATION
+            and observation.contract.qty_unit is None
+        ):
+            # A live external book has no confirmed quantity/price unit
+            # equivalence with the Hyro execution contract yet.
+            blockers.append("MARKET_UNIT_EQUIVALENCE_UNCONFIRMED")
+    age = (_utc(now) - _utc(observation.observed_at)).total_seconds()
+    if age < 0:
+        blockers.append("MARKET_SOURCE_TIME_IN_FUTURE")
+    if observation.sequence is not None and previous_sequence is not None:
+        if observation.sequence < previous_sequence:
+            blockers.append("MARKET_SEQUENCE_REGRESSION")
+    if execution_reference_price is not None and max_price_divergence_percent is not None:
+        price = observation.reference_price()
+        if price is None or execution_reference_price <= 0:
+            blockers.append("MARKET_PRICE_DIVERGENCE_UNKNOWN")
+        else:
+            divergence = (
+                abs(price - execution_reference_price)
+                / execution_reference_price * Decimal("100")
+            )
+            if divergence > max_price_divergence_percent:
+                blockers.append("MARKET_PRICE_DIVERGENCE_EXCEEDED")
+    return tuple(dict.fromkeys(blockers))
 
 
 @dataclass(frozen=True)
@@ -1012,6 +1499,7 @@ class StrategyCycleReport:
     quantity: Decimal | None = None
     submission: SubmissionView | None = None
     exit: ExitDecisionView | None = None
+    safety_exit: str | None = None
     flat: bool | None = None
     open_order_count: int | None = None
     realized_net_pnl: Decimal | None = None
@@ -1046,6 +1534,7 @@ class StrategyCycleReport:
                     "side": self.exit.side,
                 } if self.exit else None
             ),
+            "safetyExit": self.safety_exit,
             "flat": self.flat,
             "openOrderCount": self.open_order_count,
             "realizedNetPnl": self.realized_net_pnl,
@@ -1066,6 +1555,7 @@ def run_strategy_cycle(
     max_monitor_iterations: int = 1,
     loss_budget_remaining: Decimal | None = None,
     risk_budget_remaining: Decimal | None = None,
+    safety_exit_reason: str | None = None,
 ) -> StrategyCycleReport:
     """One connected cycle: select -> decide -> send -> reconcile -> exit -> flat.
 
@@ -1119,7 +1609,12 @@ def run_strategy_cycle(
             symbol=position.symbol, side=position.side, exit=exit_view,
         )
         if exit_view.decision != "EXIT":
-            return report
+            if safety_exit_reason is None:
+                return report
+            # A session safety exit is not a strategy EXIT.  It is reported in
+            # its own field so the two causes are never conflated.
+            report.reason = safety_exit_reason
+            report.safety_exit = safety_exit_reason
         close = ports.close_position(position.symbol)
         report.mutations["close"] = 1
         if close.status != "SUCCEEDED":
@@ -1134,7 +1629,8 @@ def run_strategy_cycle(
             report.reason = "FLAT_NOT_CONFIRMED"
             return report
         report.status = CYCLE_EXITED
-        report.reason = exit_view.reason or "EXITED"
+        if report.safety_exit is None:
+            report.reason = exit_view.reason or "EXITED"
         return report
 
     decision = plan_entry_decision(
@@ -1249,9 +1745,11 @@ def run_strategy_cycle(
         )
         report.exit = exit_view
     if exit_view.decision != "EXIT":
-        report.status = CYCLE_HELD
-        report.reason = exit_view.reason or "HOLD"
-        return report
+        if safety_exit_reason is None:
+            report.status = CYCLE_HELD
+            report.reason = exit_view.reason or "HOLD"
+            return report
+        report.safety_exit = safety_exit_reason
 
     close = ports.close_position(position.symbol)
     report.mutations["close"] = 1
@@ -1267,5 +1765,8 @@ def run_strategy_cycle(
         report.reason = "FLAT_NOT_CONFIRMED"
         return report
     report.status = CYCLE_COMPLETED
-    report.reason = exit_view.reason or "EXITED_FLAT"
+    if report.safety_exit is not None:
+        report.reason = report.safety_exit
+    else:
+        report.reason = exit_view.reason or "EXITED_FLAT"
     return report

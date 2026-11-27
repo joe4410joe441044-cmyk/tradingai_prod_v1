@@ -934,20 +934,23 @@ class SessionCoordinator:
         if state.get("status") != SESSION_STATUS_ACTIVE:
             return False, "HYRO_SESSION_NOT_ACTIVE"
         counters = state.get("counters") or {}
-        if int(counters.get("cyclesAttempted", 0)) >= self.policy.max_cycles:
-            return False, "HYRO_SESSION_MAX_CYCLES"
         if int(counters.get("cyclesCompleted", 0)) >= self.policy.max_cycles:
             return False, "HYRO_SESSION_MAX_CYCLES"
-        if state.get("pendingCycleId") is not None:
-            return False, "HYRO_SESSION_PENDING_CYCLE"
-        remaining = self._budget_remaining(state)
-        if remaining is None:
-            return False, "HYRO_SESSION_LOSS_BUDGET_UNKNOWN"
-        if remaining <= 0:
-            return False, "HYRO_SESSION_LOSS_BUDGET_EXHAUSTED"
-        if self._deadline_reached(state, now):
-            return False, "HYRO_SESSION_TIME_LIMIT"
-        return True, "CONTINUE"
+        # The continuation rules live in one shared function so the strategy
+        # session layer cannot drift from the fixed-BUY session.
+        from backend.prop_trading.hyro_market_strategy_cycle import (
+            can_start_next_cycle,
+        )
+
+        return can_start_next_cycle(
+            loss=state.get("loss") or {},
+            pending_cycle=state.get("pendingCycleId") is not None,
+            cycles_attempted=int(counters.get("cyclesAttempted", 0)),
+            max_cycles=self.policy.max_cycles,
+            now=now,
+            deadline_at=_parse_time(state.get("deadlineAt")),
+            max_monitor_seconds=self.policy.max_monitor_seconds,
+        )
 
     # -- observation -------------------------------------------------------
     def _collect(self, *, include_preview: bool) -> ReadSnapshot:
