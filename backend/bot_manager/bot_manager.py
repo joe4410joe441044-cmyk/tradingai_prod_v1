@@ -236,6 +236,64 @@ SYMBOL_AUTHORITY_UNAVAILABLE = "SYMBOL_AUTHORITY_UNAVAILABLE"
 # BOT MANAGER
 # =========================
 
+# Work FF shared-observation ownership.  The canonical read-only selection
+# observer and the live read-model refresh write disjoint key sets into one
+# coherent snapshot.  Neither producer may erase the other's current evidence.
+AMS_CANONICAL_OBSERVATION_KEYS = frozenset({
+    "scannerResult", "rankingResult", "auditEvent", "selectionProposal",
+    "switchResult", "executionSelection", "selectionObservation",
+    "autoSelectionCycle", "evaluationContext",
+})
+AMS_READ_MODEL_OBSERVATION_KEYS = frozenset({
+    "liveObservation", "liveAccountAuthority", "paperAccountAuthority",
+    "capitalEligibility", "executabilitySettings",
+    "capitalEligibilityContract", "productionIntegration",
+    "observationAuthority",
+})
+
+
+def _ams_observation_time(value):
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc) if value.tzinfo else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo else None
+
+
+def _ams_context_key(context):
+    """Normalize an observation context for cross-owner comparison.
+
+    Canonical publications use ``AUTO_PAPER``/``AUTO_LIVE`` while the read
+    model uses ``paper``/``live``; both carry the authoritative
+    ``accountContext``.  The account context is the safety-relevant axis.
+    """
+    if not isinstance(context, dict):
+        return None
+    mode = str(context.get("mode") or "").strip().lower()
+    if mode == "auto_paper":
+        mode = "paper"
+    elif mode == "auto_live":
+        mode = "live"
+    account = str(context.get("accountContext") or "").strip().upper()
+    if not mode and not account:
+        return None
+    return (mode or None, account or None)
+
+
+def _ams_contexts_match(left, right):
+    left_key = _ams_context_key(left)
+    right_key = _ams_context_key(right)
+    if left_key is None or right_key is None:
+        return False
+    if left_key[1] and right_key[1]:
+        return left_key[1] == right_key[1]
+    return left_key == right_key
+
+
 class BotManager:
 
     _publication_init_lock = threading.Lock()
@@ -351,6 +409,8 @@ class BotManager:
         self.selection_mode = "MANUAL"
         self._note_selection_determined()
         self.auto_market_selection_observation = None
+        self.auto_market_selection_observation_lock = threading.RLock()
+        self.auto_market_selection_observation_generation = 0
         self.production_ams_mm_config_provider = None
         self.money_management_config_provider = None
         self.production_ams_observation_ttl = 30
@@ -5214,11 +5274,169 @@ class BotManager:
             "reason": SYMBOL_AUTHORITY_UNAVAILABLE,
         }
 
+    def _auto_market_selection_observation_guard(self):
+        lock = getattr(self, "auto_market_selection_observation_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self.auto_market_selection_observation_lock = lock
+        return lock
+
+    def _ams_authoritative_context(self):
+        """Return the installed runtime account context.
+
+        Publication context is only authoritative when it matches the installed
+        runtime mode; a publication may not create a new context by carrying a
+        different mode or account identifier.
+        """
+        config = getattr(self, "config", None)
+        if not isinstance(config, dict):
+            return None
+        raw = config.get("mode", config.get("tradeMode"))
+        mode = str(raw).strip().lower() if raw is not None else ""
+        if mode == "paper":
+            return {"mode": "paper", "accountContext": "PAPER"}
+        if mode == "live":
+            return {"mode": "live", "accountContext": "REAL"}
+        return None
+
     def set_auto_market_selection_observation(self, observation):
         """Internal observation publication; never changes trading authority."""
-        self.auto_market_selection_observation = (
-            deepcopy(observation) if isinstance(observation, dict) else None
-        )
+        with self._auto_market_selection_observation_guard():
+            self.auto_market_selection_observation = (
+                deepcopy(observation) if isinstance(observation, dict) else None
+            )
+            self.auto_market_selection_observation_generation = (
+                int(getattr(
+                    self, "auto_market_selection_observation_generation", 0
+                )) + 1
+            )
+
+    def publish_auto_market_selection_observation(
+        self, update, *, clear=(), owner, evaluated_at=None,
+    ):
+        """Publish owned keys atomically into the shared observation.
+
+        The canonical observer owns selection/audit/execution evidence while
+        the live read model owns account/public-scan evidence.  A producer only
+        clears or writes its own keys, so an unrelated refresh can never erase
+        valid current execution evidence.  An older evaluation from the same
+        owner is rejected rather than overwriting newer evidence.
+
+        Publication context is bound to the installed runtime context.  An
+        explicit context that does not match the installed mode/account is a
+        delayed publication from a previous context and is rejected; it may
+        not claim authority by merely carrying a different identifier.  A
+        context transition also invalidates the other owner's incompatible
+        evidence so PAPER and REAL evidence never coexist as current.
+        """
+        if not isinstance(update, dict):
+            raise TypeError("observation update mapping required")
+        if owner == "CANONICAL":
+            owned = AMS_CANONICAL_OBSERVATION_KEYS
+            other_owner = "READ_MODEL"
+            other_owned = AMS_READ_MODEL_OBSERVATION_KEYS
+        elif owner == "READ_MODEL":
+            owned = AMS_READ_MODEL_OBSERVATION_KEYS
+            other_owner = "CANONICAL"
+            other_owned = AMS_CANONICAL_OBSERVATION_KEYS
+        else:
+            raise ValueError("unknown observation owner")
+        observed = _ams_observation_time(evaluated_at)
+        authoritative = self._ams_authoritative_context()
+        with self._auto_market_selection_observation_guard():
+            current = getattr(self, "auto_market_selection_observation", None)
+            observation = deepcopy(current) if isinstance(current, dict) else {}
+            scopes = observation.get("evaluationScopes")
+            scopes = dict(scopes) if isinstance(scopes, dict) else {}
+            effective_context = None
+            if observed is not None:
+                context = None
+                for key in ("observationAuthority", "evaluationContext"):
+                    value = update.get(key)
+                    if isinstance(value, dict):
+                        context = {
+                            "mode": value.get("mode"),
+                            "accountContext": value.get("accountContext"),
+                        }
+                        break
+                prior = scopes.get(owner)
+                prior_context = (
+                    {
+                        "mode": prior.get("mode"),
+                        "accountContext": prior.get("accountContext"),
+                    }
+                    if isinstance(prior, dict) else None
+                )
+                prior_at = (
+                    _ams_observation_time(prior.get("evaluatedAt"))
+                    if isinstance(prior, dict) else None
+                )
+                if context is not None:
+                    # An explicit context is accepted only when it matches the
+                    # installed runtime context.  Otherwise this is a delayed
+                    # evaluation from a previous account/mode.
+                    if (
+                        authoritative is not None
+                        and not _ams_contexts_match(context, authoritative)
+                    ):
+                        return deepcopy(observation)
+                    effective_context = context
+                elif prior_context is not None:
+                    # Completion publications may omit context.  Inherit the
+                    # owner's last known context instead of blanking it.
+                    effective_context = prior_context
+                    if (
+                        authoritative is not None
+                        and not _ams_contexts_match(
+                            effective_context, authoritative
+                        )
+                    ):
+                        # The publication cannot be bound to the newly active
+                        # context.  Fail closed rather than let unlabeled
+                        # evidence replace current authority evidence.
+                        return deepcopy(observation)
+                else:
+                    effective_context = authoritative
+                same_context = bool(
+                    prior_context is not None
+                    and _ams_contexts_match(prior_context, effective_context)
+                )
+                if prior_at is not None and observed < prior_at and same_context:
+                    # A late publication from an older evaluation must never
+                    # replace newer evidence.
+                    return deepcopy(observation)
+                scopes[owner] = {
+                    "evaluatedAt": observed.isoformat().replace("+00:00", "Z"),
+                    "mode": (effective_context or {}).get("mode"),
+                    "accountContext": (
+                        (effective_context or {}).get("accountContext")
+                    ),
+                }
+                # An authorized context transition invalidates the other
+                # owner's evidence when it belongs to a different context.
+                other_scope = scopes.get(other_owner)
+                if (
+                    isinstance(other_scope, dict)
+                    and effective_context is not None
+                    and not _ams_contexts_match(other_scope, effective_context)
+                ):
+                    for key in other_owned:
+                        observation.pop(key, None)
+                    scopes.pop(other_owner, None)
+            for key in clear:
+                if key in owned:
+                    observation.pop(key, None)
+            for key, value in update.items():
+                if key in owned:
+                    observation[key] = value
+            observation["evaluationScopes"] = scopes
+            self.auto_market_selection_observation = observation
+            self.auto_market_selection_observation_generation = (
+                int(getattr(
+                    self, "auto_market_selection_observation_generation", 0
+                )) + 1
+            )
+            return deepcopy(observation)
 
     def configure_production_ams_read_model(self, mm_config_provider):
         """Attach the production read-only authority chain; no action boundary."""
@@ -5470,9 +5688,59 @@ class BotManager:
                 self.paper_account_state,
                 config=config,
                 policy_version="money-management-config/v1",
+                # The canonical PAPER account is read now.  The persisted
+                # updatedAt is preserved as sourceUpdatedAt; it is not reused
+                # as the evaluation timestamp that the freshness gate checks.
+                mm_evaluated_at=datetime.now(timezone.utc),
             )
         except Exception:
             return None
+
+    def _paper_observation_account(self, capital):
+        """Read-only PAPER account identity for the shared observation."""
+        state = self.paper_account_state if isinstance(
+            self.paper_account_state, dict
+        ) else {}
+        position_state = str(state.get("positionState") or "UNKNOWN").upper()
+        pending = state.get("pendingOrder")
+        if position_state not in {"FLAT", "OPEN"}:
+            position_state = "UNKNOWN"
+        pending_state = (
+            "EXISTS" if pending is True
+            else "NONE" if pending is False
+            else "UNKNOWN"
+        )
+        evaluated_at = capital.evaluated_at.isoformat().replace("+00:00", "Z")
+        source_updated_at = (
+            capital.source_updated_at.isoformat().replace("+00:00", "Z")
+            if capital.source_updated_at is not None else None
+        )
+        return {
+            "capitalAuthority": capital.capital_authority,
+            "capitalSource": capital.capital_source,
+            "sourceAuthority": capital.input_authority,
+            "accountContext": "PAPER",
+            "equity": format(capital.equity, "f") if capital.equity is not None else None,
+            "availableCapital": (
+                format(capital.available_capital, "f")
+                if capital.available_capital is not None else None
+            ),
+            "openPositionState": position_state,
+            "pendingOrderState": pending_state,
+            "evaluatedAt": evaluated_at,
+            "authorityEvaluatedAt": evaluated_at,
+            "sourceUpdatedAt": source_updated_at,
+            "freshnessBasis": capital.freshness_basis,
+            "authorityFresh": capital.authority_fresh,
+            "accountFresh": capital.authority_fresh,
+            "positionFresh": capital.authority_fresh,
+            "pendingOrdersFresh": capital.authority_fresh,
+            "snapshotConsistent": True,
+            "reasonCodes": (
+                [] if capital.authority_fresh
+                else ["PAPER_ACCOUNT_AUTHORITY_UNAVAILABLE"]
+            ),
+        }
 
     def _production_ams_safety_state(
         self, *, requested_mode=None, requested_dry_run=None,
@@ -5539,11 +5807,45 @@ class BotManager:
         provider = self.production_ams_mm_config_provider
         if not callable(provider):
             return None
+        config = self.config if isinstance(self.config, dict) else {}
+        configured_mode = str(config.get("mode", "paper")).strip().lower()
+        if (
+            requested_mode is not None
+            and str(requested_mode).strip().lower() != configured_mode
+        ):
+            # A requested context that does not match the installed runtime
+            # mode must never borrow the other account's capital authority.
+            published = self.publish_auto_market_selection_observation(
+                {
+                    "productionIntegration": {
+                        "status": "BLOCKED",
+                        "reasonCodes": ["ACCOUNT_MODE_MISMATCH"],
+                        "evaluatedAt": datetime.now(timezone.utc).isoformat(),
+                        "readOnly": True,
+                    },
+                },
+                owner="READ_MODEL",
+                evaluated_at=datetime.now(timezone.utc),
+            )
+            self.production_ams_last_observed_at = time.time()
+            return published
         now = time.time()
-        if (not force and self.auto_market_selection_observation
+        cached = self.auto_market_selection_observation
+        cached_authority = (
+            cached.get("observationAuthority")
+            if isinstance(cached, dict) else None
+        )
+        cached_mode = (
+            str(cached_authority.get("mode") or "").strip().lower()
+            if isinstance(cached_authority, dict) else ""
+        )
+        cached_mode_matches = (
+            not cached_mode or cached_mode == configured_mode
+        )
+        if (not force and cached and cached_mode_matches
                 and now - self.production_ams_last_observed_at
                 < self.production_ams_observation_ttl):
-            return deepcopy(self.auto_market_selection_observation)
+            return deepcopy(cached)
         if not self.production_ams_observation_lock.acquire(blocking=False):
             return deepcopy(self.auto_market_selection_observation)
         try:
@@ -5551,45 +5853,84 @@ class BotManager:
                 ExistingKucoinLiveAccountAuthority, LiveReadOnlyValidation,
             )
             from backend.market.kucoin_futures_public import KucoinFuturesPublicClient
-
-            if not KucoinTradeClient.credentials_present():
-                raise RuntimeError("KUCOIN_CREDENTIALS_MISSING")
-            client = self.account_read_client or KucoinTradeClient()
-            self.account_read_client = client
-            self.account_read_client_exchange = self.exchange_name
-            authority = ExistingKucoinLiveAccountAuthority(
-                client,
-                safety_provider=lambda: self._production_ams_safety_state(
-                    requested_mode=requested_mode,
-                    requested_dry_run=requested_dry_run,
-                ),
+            from backend.money_management.capital_eligibility import (
+                CapitalEligibilityContract,
             )
-            account = authority.read()
-            capital = authority.build_capital_eligibility(
-                account, policy=provider(),
+
+            effective_mode = configured_mode
+            safety_state = self._production_ams_safety_state(
+                requested_mode=requested_mode,
+                requested_dry_run=requested_dry_run,
             )
             executability = self._production_ams_executability_settings()
+            paper_mode = effective_mode == "paper"
+            account = None
+            if paper_mode:
+                # PAPER evaluation must consume PAPER authority.  REAL capital
+                # may never be substituted merely to obtain an executable
+                # candidate, and this path performs no exchange account read.
+                capital = self._build_paper_capital_authority()
+                if not isinstance(capital, CapitalEligibilityContract):
+                    raise RuntimeError("PAPER_MM_AUTHORITY_UNAVAILABLE")
+                paper_state = (
+                    self.paper_account_state
+                    if isinstance(self.paper_account_state, dict) else {}
+                )
+
+                def _paper_position():
+                    value = str(
+                        paper_state.get("positionState") or "UNKNOWN"
+                    ).upper()
+                    return value if value in {"FLAT", "OPEN"} else "UNKNOWN"
+
+                def _paper_pending():
+                    pending = paper_state.get("pendingOrder")
+                    if not isinstance(pending, bool):
+                        return {"known": False, "pending": None}
+                    return {"known": True, "pending": pending}
+
+                position_provider = _paper_position
+                pending_provider = _paper_pending
+                observation_clock = lambda: capital.evaluated_at  # noqa: E731
+            else:
+                if not KucoinTradeClient.credentials_present():
+                    raise RuntimeError("KUCOIN_CREDENTIALS_MISSING")
+                client = self.account_read_client or KucoinTradeClient()
+                self.account_read_client = client
+                self.account_read_client_exchange = self.exchange_name
+                authority = ExistingKucoinLiveAccountAuthority(
+                    client,
+                    safety_provider=lambda: self._production_ams_safety_state(
+                        requested_mode=requested_mode,
+                        requested_dry_run=requested_dry_run,
+                    ),
+                )
+                account = authority.read()
+                capital = authority.build_capital_eligibility(
+                    account, policy=provider(),
+                )
+                position_provider = lambda: account.open_position_state
+                pending_provider = lambda: account.pending_order_state
+                observation_clock = lambda: account.evaluated_at
+
             validation = LiveReadOnlyValidation(
                 KucoinFuturesPublicClient(), capital_provider=lambda: capital,
                 active_symbol_provider=lambda: self.activeSymbol,
-                safety_provider=lambda: self._production_ams_safety_state(
-                    requested_mode=requested_mode,
-                    requested_dry_run=requested_dry_run,
-                ),
-                position_provider=lambda: account.open_position_state,
-                pending_order_provider=lambda: account.pending_order_state,
+                safety_provider=lambda: safety_state,
+                position_provider=position_provider,
+                pending_order_provider=pending_provider,
                 emergency_provider=lambda: not bool(
                     governance_state.get("emergency_stop", False)
                 ),
                 risk_percent=executability["risk_percent"],
                 stop_loss_percent=executability["stop_loss_percent"],
                 effective_leverage=executability["effective_leverage"],
-                clock=lambda: account.evaluated_at,
+                clock=observation_clock,
             )
             live = validation.observe()
+            account_context = "PAPER" if paper_mode else "REAL"
             observation = {
                 "liveObservation": live.to_dict(),
-                "liveAccountAuthority": account.to_dict(),
                 "capitalEligibility": capital.to_dict(),
                 "executabilitySettings": {
                     "riskPercent": format(executability["risk_percent"], "f"),
@@ -5604,23 +5945,61 @@ class BotManager:
                 "capitalEligibilityContract": capital,
                 "productionIntegration": {
                     "status": "READY", "evaluatedAt": live.timestamp,
-                    "readOnly": True,
+                    "readOnly": True, "mode": effective_mode,
+                    "accountContext": account_context,
+                    "capitalSource": capital.capital_source,
+                },
+                "observationAuthority": {
+                    "mode": effective_mode,
+                    "observationMode": (
+                        "PAPER_READ_ONLY" if paper_mode else "LIVE_READ_ONLY"
+                    ),
+                    "accountContext": account_context,
+                    "capitalAuthority": capital.capital_authority,
+                    "capitalSource": capital.capital_source,
+                    "inputAuthority": capital.input_authority,
+                    "evaluatedAt": live.timestamp,
+                    "sourceUpdatedAt": (
+                        capital.source_updated_at.isoformat().replace(
+                            "+00:00", "Z"
+                        ) if capital.source_updated_at is not None else None
+                    ),
+                    "freshnessBasis": capital.freshness_basis,
+                    "authorityFresh": capital.authority_fresh,
                 },
             }
-            self.set_auto_market_selection_observation(observation)
+            if paper_mode:
+                observation["paperAccountAuthority"] = (
+                    self._paper_observation_account(capital)
+                )
+            else:
+                observation["liveAccountAuthority"] = account.to_dict()
+            published = self.publish_auto_market_selection_observation(
+                observation,
+                clear=(
+                    ("liveAccountAuthority",) if paper_mode
+                    else ("paperAccountAuthority",)
+                ),
+                owner="READ_MODEL",
+                evaluated_at=capital.evaluated_at,
+            )
             self.production_ams_last_observed_at = now
-            return deepcopy(observation)
+            return published
         except Exception as error:
             reason = str(error) if str(error).isupper() else type(error).__name__.upper()
-            observation = deepcopy(self.auto_market_selection_observation) or {}
-            observation["productionIntegration"] = {
-                "status": "BLOCKED", "reasonCodes": [reason],
-                "evaluatedAt": datetime.now(timezone.utc).isoformat(),
-                "readOnly": True,
-            }
-            self.set_auto_market_selection_observation(observation)
+            published = self.publish_auto_market_selection_observation(
+                {
+                    "productionIntegration": {
+                        "status": "BLOCKED", "reasonCodes": [reason],
+                        "evaluatedAt": datetime.now(timezone.utc).isoformat(),
+                        "readOnly": True,
+                    },
+                },
+                owner="READ_MODEL",
+                evaluated_at=datetime.now(timezone.utc),
+            )
             self.production_ams_last_observed_at = now
-            return deepcopy(observation)
+            return published
         finally:
             self.production_ams_observation_lock.release()
 
@@ -15102,6 +15481,12 @@ class BotManager:
             production_integration=observation.get("productionIntegration"),
             executability_settings=observation.get("executabilitySettings"),
             execution_selection=observation.get("executionSelection"),
+            scanner_result=observation.get("scannerResult"),
+            ranking_result=observation.get("rankingResult"),
+            observation_context=(
+                observation.get("evaluationContext")
+                or observation.get("observationAuthority")
+            ),
             live_auto_runtime=self.live_auto_selection_runtime.get_status(),
         )
 

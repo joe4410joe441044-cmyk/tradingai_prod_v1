@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from hashlib import sha256
+from inspect import signature
 import json
 import threading
 from typing import Optional, Tuple
@@ -211,12 +212,20 @@ class AutoMarketSelectionRuntime:
             safety_reason = self._safety_reason()
             if safety_reason:
                 self._fresh_snapshot = None
+                # Fail closed: do not leave previously published selection
+                # evidence looking current when this cycle could not run.
+                self._publish_observation({}, clear=(
+                    "scannerResult", "rankingResult", "auditEvent",
+                    "executionSelection", "selectionObservation",
+                    "selectionProposal", "switchResult", "autoSelectionCycle",
+                    "evaluationContext",
+                ))
                 return {"accepted": False, "reasonCodes": [safety_reason],
                         "topCandidateSymbol": None, "evaluatedAt": None}
             universe = self.universe_provider()
             ticker = self.ticker_provider()
             capital = self.capital_provider()
-            eligibility = self.eligibility_provider(universe, capital)
+            eligibility = self._eligibility(universe, capital, ticker)
             evaluated = _utc(self.clock())
             scanner_result = self.scanner.scan(ScannerInput(
                 universe=universe, ticker_snapshot=ticker, capital=capital,
@@ -230,18 +239,23 @@ class AutoMarketSelectionRuntime:
                     "topCandidateSymbol": None,
                     "readOnly": True,
                 },
+                "evaluationContext": self._evaluation_context(
+                    capital, scanner_result, evaluated=evaluated,
+                ),
             }
             self._fresh_snapshot = None
             clear_keys = []
-            if scanner_result.status is ScannerStatus.CANDIDATES_AVAILABLE:
+            # A completed scan/ranking cycle always publishes coherent audit and
+            # execution evidence, even when zero markets are eligible.  That
+            # lets the dashboard distinguish an evaluated zero from missing
+            # evidence without mixing cycles, while still clearing stale action
+            # authority (proposal/switch) when nothing is executable.
+            if universe is not None:
                 ranking = self._rank(
                     scanner_result, evaluated_at=evaluated,
                     excluded_symbols=self.active_temporary_skips(now=evaluated),
                 )
                 update["rankingResult"] = ranking.to_dict()
-                # Publish fresh audit evidence even when no symbol is
-                # executable, so the UI never mixes a new cycle with stale
-                # candidates from a previous observation.
                 audit = build_selection_audit_event(
                     universe, capital, scanner_result, ranking,
                 )
@@ -315,16 +329,72 @@ class AutoMarketSelectionRuntime:
                 "reasonCodes": list(observation.get("reasonCodes") or []),
                 "skippedSymbol": skipped, "runtime": self.get_status(), "result": None}
 
+    def _eligibility(self, universe, capital, ticker):
+        """Call the eligibility provider without requiring a 3-arg signature."""
+        provider = self.eligibility_provider
+        try:
+            parameters = signature(provider).parameters.values()
+            accepts_ticker = any(
+                item.kind is item.VAR_POSITIONAL for item in parameters
+            ) or len(tuple(parameters)) >= 3
+        except (TypeError, ValueError):
+            accepts_ticker = False
+        if accepts_ticker:
+            return provider(universe, capital, ticker)
+        return provider(universe, capital)
+
+    def _evaluation_context(self, capital, scanner_result, *, evaluated):
+        source = str(getattr(capital, "capital_source", "") or "")
+        if source == "PAPER_ACCOUNT":
+            account_context = "PAPER"
+        elif "LIVE_ACCOUNT" in source or source == "REAL_LIVE_ACCOUNT":
+            account_context = "REAL"
+        else:
+            account_context = "UNKNOWN"
+        return {
+            "owner": "CANONICAL",
+            "mode": self._auto_mode().value,
+            "accountContext": account_context,
+            "capitalAuthority": getattr(capital, "capital_authority", None),
+            "capitalSource": source or None,
+            "inputAuthority": getattr(capital, "input_authority", None),
+            "evaluatedAt": _time(evaluated),
+            "capitalEvaluatedAt": _time(getattr(capital, "evaluated_at", None)),
+            "sourceUpdatedAt": _time(
+                getattr(capital, "source_updated_at", None)
+            ),
+            "freshnessBasis": getattr(capital, "freshness_basis", None),
+            "authorityFresh": getattr(capital, "authority_fresh", None),
+            "scannerCycleId": scanner_result.scanner_cycle_id,
+            "scannerStatus": scanner_result.status.value,
+            "universeCount": scanner_result.universe_count,
+            "evaluatedCount": scanner_result.evaluated_count,
+            "eligibleCount": scanner_result.eligible_count,
+            "rejectedCount": scanner_result.rejected_count,
+            "readOnly": True,
+        }
+
     def _publish_observation(self, update, *, clear=()):
+        publisher = getattr(
+            self.manager, "publish_auto_market_selection_observation", None
+        )
+        if callable(publisher):
+            publisher(
+                update, clear=clear, owner="CANONICAL",
+                evaluated_at=update.get("evaluationContext", {}).get(
+                    "evaluatedAt"
+                ),
+            )
+            return
         observation = deepcopy(
             getattr(self.manager, "auto_market_selection_observation", None)
         ) or {}
         for key in clear:
             observation.pop(key, None)
         observation.update(update)
-        publisher = getattr(self.manager, "set_auto_market_selection_observation", None)
-        if callable(publisher):
-            publisher(observation)
+        setter = getattr(self.manager, "set_auto_market_selection_observation", None)
+        if callable(setter):
+            setter(observation)
 
     def run_cycle(self, *, started_at=None, excluded_symbols=None, reuse_snapshot=True):
         started = _utc(started_at or self.clock())
@@ -371,7 +441,7 @@ class AutoMarketSelectionRuntime:
         universe = self.universe_provider()
         ticker = self.ticker_provider()
         capital = self.capital_provider()
-        eligibility = self.eligibility_provider(universe, capital)
+        eligibility = self._eligibility(universe, capital, ticker)
         evaluated = _utc(self.clock())
         scanner_result = self.scanner.scan(ScannerInput(
             universe=universe, ticker_snapshot=ticker, capital=capital,
@@ -621,23 +691,35 @@ class AutoMarketSelectionRuntime:
         # Lock serialization makes this the newest completed cycle; rejected
         # concurrent callers never enter this publication path.
         self._last_result = result
-        observation = deepcopy(
-            getattr(self.manager, "auto_market_selection_observation", None)
-        ) or {}
-        for key in clear:
-            observation.pop(key, None)
-        observation["autoSelectionCycle"] = result.to_dict()
         names = {
             "scanner": "scannerResult", "ranking": "rankingResult",
             "audit": "auditEvent", "proposal": "selectionProposal",
             "switch": "switchResult", "execution": "executionSelection",
         }
+        update = {"autoSelectionCycle": result.to_dict()}
         for key, value in contracts.items():
             if value is not None:
-                observation[names[key]] = value.to_dict()
-        publisher = getattr(self.manager, "set_auto_market_selection_observation", None)
+                update[names[key]] = value.to_dict()
+        publisher = getattr(
+            self.manager, "publish_auto_market_selection_observation", None
+        )
         if callable(publisher):
-            publisher(observation)
+            publisher(
+                update, clear=clear, owner="CANONICAL",
+                evaluated_at=result.evaluated_at,
+            )
+        else:
+            observation = deepcopy(
+                getattr(self.manager, "auto_market_selection_observation", None)
+            ) or {}
+            for key in clear:
+                observation.pop(key, None)
+            observation.update(update)
+            setter = getattr(
+                self.manager, "set_auto_market_selection_observation", None
+            )
+            if callable(setter):
+                setter(observation)
 
         # WORK I Phase A (observational): record the finalized AMS cycle result.
         # Never re-selects a market, never raises and never alters the result.

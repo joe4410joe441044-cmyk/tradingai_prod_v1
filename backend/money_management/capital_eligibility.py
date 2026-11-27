@@ -49,6 +49,14 @@ class CapitalEligibilityContract:
     capital_basis: Optional[Decimal] = None
     single_symbol_exposure_percent: Optional[Decimal] = None
     max_single_symbol_exposure: Optional[Decimal] = None
+    # Work FF freshness authority separation. ``evaluated_at``/``observed_at``
+    # describe when this eligibility was computed from the authoritative source.
+    # ``source_updated_at`` preserves the underlying persisted mutation time so
+    # an old durable account state is never silently relabelled as freshly
+    # updated market evidence.
+    observed_at: Optional[datetime] = None
+    source_updated_at: Optional[datetime] = None
+    freshness_basis: str = "UNSPECIFIED"
 
     def to_dict(self):
         return {
@@ -76,6 +84,9 @@ class CapitalEligibilityContract:
             "compoundingEnabled": self.compounding_enabled,
             "policyVersion": self.policy_version,
             "evaluatedAt": _value(self.evaluated_at),
+            "observedAt": _value(self.observed_at),
+            "sourceUpdatedAt": _value(self.source_updated_at),
+            "freshnessBasis": self.freshness_basis,
             "authorityFresh": self.authority_fresh,
             "executionEntryAllowed": self.execution_entry_allowed,
         }
@@ -88,6 +99,7 @@ def build_capital_eligibility_contract(
     execution_entry_allowed=True, capital_source="UNSPECIFIED",
     input_authority="UNSPECIFIED", compounding_enabled=False,
     capital_basis=None, single_symbol_exposure_percent=None,
+    observed_at=None, source_updated_at=None, freshness_basis="UNSPECIFIED",
 ):
     if type(compounding_enabled) is not bool:
         raise TypeError("compounding_enabled must be bool")
@@ -127,6 +139,7 @@ def build_capital_eligibility_contract(
         bool(execution_entry_allowed and authority_fresh),
         capital_source, input_authority, capital_basis,
         single_symbol_exposure_percent, max_single_symbol,
+        observed_at, source_updated_at, freshness_basis,
     )
 
 
