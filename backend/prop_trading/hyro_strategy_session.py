@@ -776,6 +776,7 @@ def run_strategy_session(
             max_observations if max_observations is not None else policy.max_cycles
         )
         last_sequence: dict[str, int] = {}
+        last_symbol: str | None = None
         while True:
             now = clock()
             counters = state["counters"]
@@ -857,12 +858,17 @@ def run_strategy_session(
             else:
                 result = run_strategy_cycle(
                     ports=ports, observations=observations, now=now,
-                    policy=policy, previous_symbol=cycle.get("symbol"),
+                    policy=policy,
+                    previous_symbol=(
+                        cycle.get("symbol") if position_open else last_symbol
+                    ),
                     loss_budget_remaining=remaining,
                     risk_budget_remaining=risk_budget_remaining,
                     safety_exit_reason=safety_reason,
                 )
             after = ports.read_account()
+            if result.symbol is not None:
+                last_symbol = result.symbol
             _record_cycle(state, cycle, result, completed_at=clock())
             cycle["producerRejections"] = {
                 key: list(value) for key, value in producer_rejections.items()
