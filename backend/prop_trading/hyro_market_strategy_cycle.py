@@ -1064,6 +1064,8 @@ def run_strategy_cycle(
     client_order_id: str | None = None,
     previous_symbol: str | None = None,
     max_monitor_iterations: int = 1,
+    loss_budget_remaining: Decimal | None = None,
+    risk_budget_remaining: Decimal | None = None,
 ) -> StrategyCycleReport:
     """One connected cycle: select -> decide -> send -> reconcile -> exit -> flat.
 
@@ -1142,6 +1144,8 @@ def run_strategy_cycle(
         policy=policy,
         strategy=engine,
         excluded_symbols=(),
+        loss_budget_remaining=loss_budget_remaining,
+        risk_budget_remaining=risk_budget_remaining,
     )
     report = StrategyCycleReport(
         status=CYCLE_NO_EXECUTABLE_SYMBOL,
