@@ -152,8 +152,16 @@ def _strategy_state():
 
 
 class NormalBotManagerDriver:
-    def __init__(self, *, preflight: Preflight, transport, trial_id: str) -> None:
+    def __init__(
+        self, *, preflight: Preflight, transport, trial_id: str,
+        entry_guard=None, mm_config_provider=None,
+    ) -> None:
         self.preflight = preflight
+        # Defaults preserve the historical one-cycle acceptance behaviour.  A
+        # session caller may inject a precomputed MM admission and an isolated
+        # sizing config instead of the always-allow stand-in.
+        self._entry_guard = entry_guard or _allow_entry
+        self._mm_config_provider = mm_config_provider or self._mm_config
         self.manager = BotManager()
         self.service = HyroAutomationService(
             adapter=HyroMcpTradingAdapter(
@@ -179,7 +187,9 @@ class NormalBotManagerDriver:
         client_order_id: str | None = None,
     ):
         notional = quantity * reference_price
-        self.manager.configure_money_management_config_provider(self._mm_config)
+        self.manager.configure_money_management_config_provider(
+            self._mm_config_provider
+        )
         ws = Mock(connected=False, MARKET_TYPE="spot")
         ws.start = Mock()
         ws.stop = Mock()
@@ -200,7 +210,7 @@ class NormalBotManagerDriver:
 
         engine = self.manager.engine
         engine.price_manager = _PriceManager(reference_price)
-        engine.sizing_policy_provider = self._mm_config
+        engine.sizing_policy_provider = self._mm_config_provider
         engine.sizing_contract_provider = lambda _symbol: {
             "symbol": "XBTUSDTM", "status": "Open", "isInverse": False,
             "settle_currency": "USDT", "quote_currency": "USDT",
@@ -209,7 +219,7 @@ class NormalBotManagerDriver:
             "max_leverage": Decimal("1"), "taker_fee_rate": Decimal("0"),
             "tick_size": Decimal("0.01"),
         }
-        engine.set_execution_entry_guard(_allow_entry)
+        engine.set_execution_entry_guard(self._entry_guard)
         engine.on_price(SYMBOL, float(reference_price))
         self.service.start(manager=self.manager, client_order_id=client_order_id)
 

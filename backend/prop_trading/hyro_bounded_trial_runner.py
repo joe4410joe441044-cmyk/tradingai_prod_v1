@@ -889,6 +889,7 @@ class BoundedTrialCoordinator:
         confirmation_attempts: int = CLOSE_CONFIRMATION_ATTEMPTS,
         confirmation_delay: float = CLOSE_CONFIRMATION_DELAY_SECONDS,
         monitor_deadline_seconds: int = MAX_MONITOR_SECONDS,
+        pre_send_gate: Callable[[Preflight], None] | None = None,
     ) -> None:
         if execution_id is not None:
             validate_execution_id(execution_id)
@@ -905,6 +906,10 @@ class BoundedTrialCoordinator:
         self.confirmation_attempts = max(1, confirmation_attempts)
         self.confirmation_delay = max(0.0, confirmation_delay)
         self.monitor_deadline_seconds = max(1, monitor_deadline_seconds)
+        # Optional last-moment gate evaluated after the fresh official preflight
+        # and before the durable send marker.  It lets a session layer add MM
+        # admission without a second preview or any mutation.
+        self.pre_send_gate = pre_send_gate
         self.mutations = {"place": 0, "cancel": 0, "close": 0}
         # Send-attempt counters are incremented at the mutation boundary itself
         # (before the provider call), so a timeout or exception still records
@@ -2020,6 +2025,10 @@ class BoundedTrialCoordinator:
                 and preflight.instrument.quantity != self.approved_quantity
             ):
                 raise BoundedTrialError("HYRO_APPROVED_QUANTITY_MISMATCH")
+            # The session MM gate runs against the freshly confirmed official
+            # state and instrument, strictly before the send marker is written.
+            if self.pre_send_gate is not None:
+                self.pre_send_gate(preflight)
             self._enter(LIFECYCLE_PREFLIGHT)
             driver = self.driver_factory(preflight)
             self.client_order_id = cycle_client_order_id(
