@@ -251,3 +251,40 @@
     .hyro-trial-actions button { width: 100%; }
     .hyro-trial-runtime { align-items: flex-start; flex-direction: column; }
 }
+
+/* Read-only saved-observation snapshot panel (separate from synthetic sample). */
+.hyro-observation { background: rgba(8, 26, 40, .55); border: 1px solid rgba(102, 205, 255, .28); border-radius: 10px; margin: 14px 0; padding: 16px; }
+.hyro-observation__header { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; }
+.hyro-observation__badge { background: rgba(38, 176, 120, .16); border: 1px solid rgba(72, 214, 150, .45); border-radius: 999px; color: #9bf0c6; display: inline-block; font-size: 11px; letter-spacing: .06em; margin-bottom: 6px; padding: 3px 10px; }
+.hyro-observation h3 { color: #e7f5ff; font-size: 17px; margin: 0 0 6px; }
+.hyro-observation h4 { color: #bfe2f5; font-size: 13px; margin: 0 0 10px; }
+.hyro-observation__disclaimer { color: #ffd68b; font-size: 12px; margin: 0; max-width: 620px; }
+.hyro-observation__actions { align-items: flex-end; display: flex; flex-direction: column; gap: 4px; }
+.hyro-observation__actions button { background: #0e3b56; border: 1px solid #4f9fc7; border-radius: 6px; color: #dff4ff; cursor: pointer; min-height: 36px; padding: 7px 14px; }
+.hyro-observation__actions button:disabled { cursor: default; opacity: .6; }
+.hyro-observation__actions small { color: #8eaabc; font-size: 11px; }
+.hyro-observation__freshness { align-items: center; background: rgba(255, 255, 255, .04); border: 1px solid rgba(135, 178, 205, .2); display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 14px 0; padding: 10px 12px; }
+.hyro-observation__freshness.is-stale { border-color: rgba(246, 174, 54, .5); }
+.hyro-observation__freshness.is-fresh { border-color: rgba(72, 214, 150, .45); }
+.hyro-observation__freshness strong { color: #9bf0c6; }
+.hyro-observation__freshness.is-stale strong { color: #ffd68b; }
+.hyro-observation__freshness span { color: #cfe7f5; font-size: 12px; }
+.hyro-observation__grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hyro-observation__card { background: rgba(16, 40, 59, .45); border: 1px solid rgba(117, 180, 220, .22); padding: 12px; }
+.hyro-observation__metrics { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 10px; }
+.hyro-observation__metrics > div { background: rgba(255, 255, 255, .035); border: 1px solid rgba(135, 178, 205, .16); padding: 8px; }
+.hyro-observation__metrics span { color: #8eaabc; display: block; font-size: 11px; margin-bottom: 3px; }
+.hyro-observation__metrics strong { color: #e7f5ff; overflow-wrap: anywhere; }
+.hyro-observation__note { color: #9fc3d8; font-size: 12px; margin: 8px 0 0; }
+.hyro-observation__warn { color: #ffd68b; font-size: 12px; margin: 8px 0 0; }
+.hyro-observation__error { background: rgba(255, 92, 92, .12); border: 1px solid rgba(255, 120, 120, .45); color: #ffb3b3; margin: 12px 0; padding: 10px; }
+.hyro-observation__blockers { color: #ffc77a; font-size: 12px; margin: 8px 0 0; padding-left: 18px; }
+.hyro-observation__endpoint { color: #6f93a8; font-size: 11px; margin: 12px 0 0; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+    .hyro-observation__grid,
+    .hyro-observation__metrics { grid-template-columns: 1fr; }
+    .hyro-observation__header { flex-direction: column; }
+    .hyro-observation__actions { align-items: stretch; }
+    .hyro-observation__actions button { width: 100%; }
+}

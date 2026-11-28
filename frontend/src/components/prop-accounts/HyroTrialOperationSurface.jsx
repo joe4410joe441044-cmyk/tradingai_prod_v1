@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { useHyroTrialOperator } from "../../state/hyro-trial/HyroTrialOperatorContext.jsx";
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
+import HyroObservationSnapshotPanel from "./HyroObservationSnapshotPanel.jsx";
 import "./prop-accounts.css";
 
 const shown = (value) => value || "未確認";
@@ -179,6 +180,7 @@ function HyroTrialPanel() {
     return (
         <div className="terminal-panel operation-console hyro-trial-console" data-testid="hyro-trial-operator-panel">
             <header className="hyro-trial-hero"><span>FEATURE-GATED · SAMPLE SIMULATION ONLY</span><h2>HyroTrader 無料トライアル発行前シミュレーション</h2><p>この画面は架空データ専用です。実口座、公式ルール、MCP再照会、取引権限へ接続しません。</p></header>
+            <HyroObservationSnapshotPanel />
             <div className="hyro-trial-grid">
                 <ChallengeSelection operator={operator} />
                 <Settings operator={operator} />
