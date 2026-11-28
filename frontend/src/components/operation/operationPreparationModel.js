@@ -399,10 +399,26 @@ export const resolveOperationDisplaySymbol = (botStatus = {}) => {
 // request that the polled status already satisfies. It never fabricates
 // values and never mutates either source.
 export const resolveEffectiveMmConfiguration = (standalone, polled) => {
-    if (standalone && typeof standalone === "object" && !Array.isArray(standalone)) {
+    const valid = (value) => value && typeof value === "object" && !Array.isArray(value);
+    if (valid(standalone) && valid(polled)) {
+        // The polled status carries the live SAVED revision. Prefer it when it
+        // is at least as new as the one-shot configuration so an MM-tab save is
+        // reflected without a Dashboard reload.
+        const standaloneRevision = Number(standalone.revision);
+        const polledRevision = Number(polled.revision);
+        if (
+            Number.isFinite(standaloneRevision)
+            && Number.isFinite(polledRevision)
+            && polledRevision >= standaloneRevision
+        ) {
+            return polled;
+        }
         return standalone;
     }
-    if (polled && typeof polled === "object" && !Array.isArray(polled)) {
+    if (valid(standalone)) {
+        return standalone;
+    }
+    if (valid(polled)) {
         return polled;
     }
     return null;

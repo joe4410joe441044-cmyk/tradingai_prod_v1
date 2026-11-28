@@ -64,6 +64,7 @@ export function useMoneyManagement({
   enabled = true,
   timeoutMs = 10000,
   client = DEFAULT_CLIENT,
+  allowDraftPersistence = true,
 } = {}) {
   const [state, dispatch] = useReducer(
     moneyManagementReducer,
@@ -318,7 +319,9 @@ export function useMoneyManagement({
   // Defined after saveConfiguration so the dependency array never references
   // a const that is still in the temporal dead zone (a black-screen crash).
   useEffect(() => {
-    if (!enabled || IS_READ_ONLY_PREVIEW) return undefined;
+    if (!enabled || IS_READ_ONLY_PREVIEW || !allowDraftPersistence) {
+      return undefined;
+    }
     const config = state.configuration;
     const draft = state.configurationDraft;
     if (!config || !draft) return undefined;
@@ -359,6 +362,7 @@ export function useMoneyManagement({
     }, 600);
     return () => clearTimeout(timer);
   }, [
+    allowDraftPersistence,
     enabled,
     saveConfiguration,
     state.configuration,

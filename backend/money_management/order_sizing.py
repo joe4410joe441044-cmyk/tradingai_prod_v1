@@ -5,6 +5,7 @@ are independent limits. All quantities are normalized downward in contracts.
 """
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN
+from typing import Optional
 
 
 class SizingRejected(ValueError):
@@ -94,6 +95,9 @@ class OrderSizingAuthority:
     mm_position_cap_enabled: bool = True
     mm_symbol_capacity_enabled: bool = True
     mm_total_capacity_enabled: bool = True
+    # Effective Capital Basis actually used by sizing (SAVED -> global authority
+    # -> compounding rule). Traceability only; it never grants execution.
+    capital_basis: Optional[Decimal] = None
 
     def __post_init__(self):
         if not isinstance(self.symbol, str) or not self.symbol:
@@ -288,6 +292,10 @@ class OrderSizingAuthority:
                 "configured_position_size": float(self.fixed_notional),
                 "risk_budget": float(self.risk_budget), "sl_risk": float(notional * self.sl_percent / 100),
                 "totalEstimatedLoss": float(risk), "riskBudgetUsdt": float(self.risk_budget),
+                "capitalBasis": (
+                    float(self.capital_basis)
+                    if self.capital_basis is not None else None
+                ),
                 **self._risk_breakdown(notional),
                 **self._normal_budget_disclosure(risk),
                 "sizing_mode": "fixed_position_size" if self.fixed_notional else "risk_percent",
@@ -338,6 +346,10 @@ class OrderSizingAuthority:
                 "configured_position_size": float(self.fixed_notional), "risk_budget": float(self.risk_budget),
                 "sl_risk": float(notional * self.sl_percent / 100),
                 "totalEstimatedLoss": float(risk), "riskBudgetUsdt": float(self.risk_budget),
+                "capitalBasis": (
+                    float(self.capital_basis)
+                    if self.capital_basis is not None else None
+                ),
                 **self._risk_breakdown(notional),
                 **self._normal_budget_disclosure(risk),
                 **self._small_cap_disclosure(risk),

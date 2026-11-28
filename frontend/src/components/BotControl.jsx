@@ -465,17 +465,16 @@ export default function BotControl({
     const {
         status: mmStatus,
         configuration: mmConfiguration,
-        configurationDraft: mmDraft,
         configurationDraftInvalid: mmDraftInvalid,
-        isUpdatingConfiguration: mmUpdating,
         isInitialLoading: mmLoading,
         configurationError: mmConfigurationError,
-        updateError: mmUpdateError,
-        configurationConflict: mmConflict,
-        updateConfigurationDraft,
-        saveConfiguration,
-        resetConfigurationDraft,
-    } = useMoneyManagement({ enabled: moneyManagementEnabled });
+    } = useMoneyManagement({
+        enabled: moneyManagementEnabled,
+        // The Dashboard is a READ-ONLY MM consumer. Only the Money Management
+        // tab may persist MM configuration, so no draft auto-save is allowed
+        // from this instance.
+        allowDraftPersistence: false,
+    });
     const lifecycleState = mmStatus?.lifecycleState;
     const capitalAuthorityStatus = mmStatus?.capitalAuthorityStatus;
     const executionEntryAllowed = mmStatus?.executionEntryAllowed;
@@ -483,10 +482,6 @@ export default function BotControl({
     const riskState = mmStatus?.riskState;
     const mmBlockReasons = mmStatus?.blockReasons ?? [];
     const mmRecoveryRequired = mmStatus?.recoveryRequired === true;
-
-    const handleMmDraftChange = (patch) => updateConfigurationDraft(patch);
-    const handleMmSave = () => saveConfiguration();
-    const handleMmReset = () => resetConfigurationDraft();
 
     /* =======================================================
        STATUS
@@ -1028,41 +1023,6 @@ export default function BotControl({
         let apiStartCallAttempted = false;
         let apiStartResponseObserved = false;
         try {
-            // Problem 1/9: flush any pending VALID MM draft so the START
-            // payload uses the authoritative saved configuration the user
-            // sees in Final Preparation. An invalid draft is never sent;
-            // START fails closed rather than diverging from the saved config.
-            const authoritativeConfig = effectiveMmConfiguration;
-            if (mmDraft && authoritativeConfig) {
-                const mmFieldsDirty = (
-                    String(mmDraft.riskPerTradePercent)
-                    !== String(authoritativeConfig.riskPerTradePercent)
-                    || String(mmDraft.maximumDrawdownPercent)
-                    !== String(authoritativeConfig.maximumDrawdownPercent)
-                );
-                if (
-                    mmFieldsDirty
-                    && !mmDraftInvalid
-                    && typeof saveConfiguration === "function"
-                ) {
-                    const saveResult = await handleMmSave();
-                    if (saveResult?.result?.configuration) {
-                        const fresh = saveResult.result.configuration;
-                        riskPercentValue = Number(fresh.riskPerTradePercent);
-                        maxDrawdownValue = Number(fresh.maximumDrawdownPercent);
-                    } else if (saveResult?.ok === false && !saveResult?.inProgress) {
-                        // A genuine persistence failure: START must not
-                        // silently diverge from the authoritative config.
-                        setBotError("START failed: authoritative Money Management configuration could not be persisted.");
-                        botPendingRef.current = false;
-                        setBotPending(false);
-                        return;
-                    }
-                    // in-progress: fall back to the current authoritative saved
-                    // configuration already captured above (safe, non-divergent).
-                }
-            }
-
             emitStartDiagnostic(START_CHAIN_EVENTS.API_START_CALL, {
                 isLiveMode,
                 outcome: "CALLED",
@@ -1825,19 +1785,13 @@ export default function BotControl({
                 manualTradeNotice={manualTradeNotice}
                 handleManualTrade={handleManualTrade}
                 activeSymbol={activeSymbol}
-                mmDraft={mmDraft}
                 mmConfiguration={effectiveMmConfiguration}
-                mmDraftInvalid={mmDraftInvalid}
+                mmProvenance={mmStatus?.provenance ?? null}
+                smallAccountAuthority={mmStatus?.smallAccountAuthority ?? null}
                 capitalBasis={capitalBasis}
                 leverageAuthority={config?.leverageAuthority}
-                mmUpdating={mmUpdating}
                 mmLoading={mmLoading}
                 mmConfigurationError={mmConfigurationError}
-                mmUpdateError={mmUpdateError}
-                mmConflict={mmConflict}
-                onMmDraftChange={handleMmDraftChange}
-                onMmSave={handleMmSave}
-                onMmReset={handleMmReset}
                 mmRuntime={lifecycleState || "UNKNOWN"}
                 lifecycleState={lifecycleState}
                 capitalAuthorityStatus={capitalAuthorityStatus}

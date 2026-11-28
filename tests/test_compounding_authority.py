@@ -140,3 +140,111 @@ def test_compounding_policy_does_not_contain_real_order_authority():
     on = authority(config(True), D("1000")).to_dict()
     assert "realOrderAllowed" not in off
     assert "realOrderAllowed" not in on
+
+
+from backend.money_management.authority import (
+    ALL_RULE_KEYS,
+    MoneyManagementAuthoritySource,
+    RULE_COMPOUNDING,
+    build_authority,
+    build_legacy_authority,
+)
+from backend.money_management.capital_eligibility import (
+    resolve_authority_capital_basis,
+)
+
+
+def explicit(global_enabled, *, compounding=True):
+    rules = {key: True for key in ALL_RULE_KEYS}
+    rules[RULE_COMPOUNDING] = compounding
+    return build_authority(
+        global_enabled=global_enabled,
+        rules=rules,
+        source=MoneyManagementAuthoritySource.PERSISTED,
+    )
+
+
+def test_authority_global_off_never_imposes_reference_capital():
+    basis, applied = resolve_authority_capital_basis(
+        config(True), D("1200"), authority=explicit(False)
+    )
+    assert basis == D("1200")
+    assert applied is False
+
+
+def test_authority_global_on_compounding_on_uses_current_capital():
+    basis, applied = resolve_authority_capital_basis(
+        config(False), D("1200"), authority=explicit(True, compounding=True)
+    )
+    assert basis == D("1200")
+    assert applied is True
+
+
+def test_authority_global_on_compounding_off_uses_initial_reference():
+    basis, applied = resolve_authority_capital_basis(
+        config(True), D("1200"), authority=explicit(True, compounding=False)
+    )
+    assert basis == D("1000")
+    assert applied is False
+
+
+def test_unknown_authority_never_invents_compounding():
+    basis, applied = resolve_authority_capital_basis(
+        config(False), D("1200"), authority=build_legacy_authority(True)
+    )
+    assert basis == D("1000")
+    assert applied is False
+
+
+def test_unknown_authority_honours_only_the_persisted_flag():
+    basis, applied = resolve_authority_capital_basis(
+        config(True), D("1200"), authority=build_legacy_authority(True)
+    )
+    assert basis == D("1200")
+    assert applied is True
+
+
+def test_authority_compounding_on_invalid_capital_fails_closed():
+    basis, applied = resolve_authority_capital_basis(
+        config(True), None, authority=explicit(True, compounding=True)
+    )
+    assert basis is None
+    assert applied is True
+
+
+def test_paper_capital_provider_uses_authority_compounding_basis():
+    from backend.money_management.paper_capital_authority import (
+        build_paper_capital_eligibility,
+    )
+
+    paper_state = {
+        "equity": "1200",
+        "availableBalance": "1200",
+        "positionState": "FLAT",
+        "pendingOrder": False,
+        "updatedAt": NOW.timestamp(),
+    }
+    off = build_paper_capital_eligibility(
+        paper_state,
+        config=config(True),
+        policy_version="test/v1",
+        authority=explicit(True, compounding=False),
+    )
+    on = build_paper_capital_eligibility(
+        paper_state,
+        config=config(False),
+        policy_version="test/v1",
+        authority=explicit(True, compounding=True),
+    )
+    global_off = build_paper_capital_eligibility(
+        paper_state,
+        config=config(False),
+        policy_version="test/v1",
+        authority=explicit(False, compounding=False),
+    )
+    assert off.capital_basis == D("1000")
+    assert off.compounding_enabled is False
+    assert on.capital_basis == D("1200")
+    assert on.compounding_enabled is True
+    assert global_off.capital_basis == D("1200")
+    assert global_off.compounding_enabled is False

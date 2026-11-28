@@ -40,7 +40,11 @@ test("isolated read-only preview blocks all configuration persistence", async ()
   assert.match(source, /VITE_MM_PREVIEW_READ_ONLY/);
   assert.match(source, /if \(IS_READ_ONLY_PREVIEW\) \{/);
   assert.match(source, /readOnlyPreview: true/);
-  assert.match(source, /if \(!enabled \|\| IS_READ_ONLY_PREVIEW\) return undefined/);
+  assert.match(
+    source,
+    /if \(!enabled \|\| IS_READ_ONLY_PREVIEW \|\| !allowDraftPersistence\) \{/,
+  );
+  assert.match(source, /allowDraftPersistence = true/);
 });
 
 test("configuration and recovery await controlled refreshes", async () => {

@@ -78,7 +78,7 @@ from .position_risk import (
 from .capital_eligibility import (
     CapitalEligibilityContract,
     build_capital_eligibility_contract,
-    resolve_compounding_capital_basis,
+    resolve_authority_capital_basis,
 )
 from .simulation import (
     MAX_SIMULATION_TRADES,
@@ -1123,11 +1123,12 @@ class MoneyManagementHttpBoundary:
                 "Risk percent exceeds active configuration.",
             )
         capital = metrics.available_balance
-        capital_basis = (
-            metrics.equity
-            if metrics.accounting_authority_source == "REAL_LIVE_ACCOUNT_EQUITY"
-            else resolve_compounding_capital_basis(config, capital)
-        )
+        if metrics.accounting_authority_source == "REAL_LIVE_ACCOUNT_EQUITY":
+            capital_basis = metrics.equity
+        else:
+            capital_basis, _ = resolve_authority_capital_basis(
+                config, capital, authority=self._authority
+            )
         exposure = metrics.open_exposure
         risk_budget = calculate_risk_budget(
             capital_basis,
@@ -1739,7 +1740,6 @@ class MoneyManagementHttpBoundary:
         if metrics_response.open_position_state == "UNKNOWN":
             diagnostics.append("POSITION_STATE_UNAVAILABLE")
         ineffective_rules = set()
-        capital_config = base_config
         if (
             self._authority.is_explicitly_enabled
             and base_config is not None
@@ -1748,35 +1748,24 @@ class MoneyManagementHttpBoundary:
                 self._authority.rule_saved_enabled(RULE_COMPOUNDING)
                 != bool(base_config.compounding_enabled)
             ):
-                # The runtime capital basis still follows the persisted
-                # compounding flag, so a diverging saved switch is not
-                # presented as effective.
+                # The persisted compounding flag and the explicit rule switch
+                # diverge; the saved switch is not presented as effective.
                 ineffective_rules.add(RULE_COMPOUNDING)
             if self._authority.rule_saved_enabled(RULE_SMALL_ACCOUNT):
                 if not base_config.small_account_minimum_contract_mode:
                     ineffective_rules.add(RULE_SMALL_ACCOUNT)
                 if actual_runtime_mode is not TradingMode.LIVE:
                     ineffective_rules.add(RULE_SMALL_ACCOUNT)
-            # Apply the explicit compounding switch to this status projection
-            # so the reported capital basis matches the saved authority.
-            capital_config = replace(
-                base_config,
-                compounding_enabled=self._authority.rule_enabled(
-                    RULE_COMPOUNDING
-                ),
-            )
-        elif base_config is not None and self._authority.is_explicitly_disabled:
-            # MM OFF must not introduce an MM reference-capital limit.
-            capital_config = replace(
-                base_config, compounding_enabled=True
-            )
-        capital_basis = resolve_compounding_capital_basis(
-            capital_config,
+        capital_basis, compounding_applied = resolve_authority_capital_basis(
+            base_config,
             metrics.available_balance
             if isinstance(metrics, LossRuntimeMetrics)
             else None,
+            authority=self._authority,
         )
         if actual_runtime_mode is TradingMode.LIVE:
+            # REAL LIVE capital is the real account equity; PAPER capital is
+            # never substituted for it.
             capital_basis = metrics.equity if isinstance(metrics, LossRuntimeMetrics) else None
         risk_budget = calculate_risk_budget(
             capital_basis,
@@ -1814,10 +1803,7 @@ class MoneyManagementHttpBoundary:
                 metrics.available_balance if isinstance(metrics, LossRuntimeMetrics) else None
             ),
             capital_basis=capital_basis,
-            compounding_enabled=(
-                capital_config.compounding_enabled
-                if capital_config is not None else False
-            ),
+            compounding_enabled=compounding_applied,
             risk_budget=risk_budget.risk_budget_remaining,
             max_position_notional=(
                 base_config.maximum_position_notional if base_config is not None else None

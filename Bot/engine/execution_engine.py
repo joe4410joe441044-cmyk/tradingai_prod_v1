@@ -2946,6 +2946,11 @@ class ExecutionEngine:
             "reason": (
                 preview.get("reason") if isinstance(preview, dict) else None
             ),
+            "capitalBasis": (
+                preview.get("capitalBasis")
+                if isinstance(preview, dict)
+                else None
+            ),
             "valid": bool(
                 isinstance(preview, dict) and preview.get("valid") is True
             ),
@@ -4230,14 +4235,31 @@ class ExecutionEngine:
             raise SizingRejected("SIZING_TICK_SIZE_UNAVAILABLE")
         context = authority_context if isinstance(authority_context, dict) else getattr(self, "_manual_sizing_authority_context", None)
         context = context if isinstance(context, dict) else {}
+        # EFFECTIVE CAPITAL BASIS: SAVED config -> global MM authority ->
+        # compounding rule authority. LIVE sizing always uses the real account
+        # equity; PAPER uses the authority-resolved basis. Legacy callers with
+        # no authority provider keep the current-capital behaviour.
+        if live or authority is None:
+            capital_basis = equity
+        else:
+            from backend.money_management.capital_eligibility import (
+                resolve_authority_capital_basis,
+            )
+            capital_basis, _ = resolve_authority_capital_basis(
+                policy, equity, authority=authority
+            )
+            if capital_basis is None:
+                raise SizingRejected("SIZING_CAPITAL_BASIS_UNAVAILABLE")
+            capital_basis = number(capital_basis)
         return OrderSizingAuthority(
-            symbol=symbol, price=price, equity=equity, available=available,
+            symbol=symbol, price=price, equity=capital_basis, available=available,
             risk_percent=min(number(self.config.get("risk_percent")), policy.risk_per_trade_pct),
             sl_percent=self.config.get("sl_percent"), leverage=leverage,
             fixed_notional=self.config.get("position_size"),
             position_cap=policy.maximum_position_notional,
-            symbol_capacity=equity * policy.single_symbol_exposure_pct / 100,
-            total_capacity=equity * policy.total_exposure_pct / 100,
+            symbol_capacity=capital_basis * policy.single_symbol_exposure_pct / 100,
+            total_capacity=capital_basis * policy.total_exposure_pct / 100,
+            capital_basis=capital_basis,
             multiplier=rules.get("multiplier"), minimum=rules.get("min_size"),
             step=rules.get("qty_step"), maximum=rules.get("max_size"),
             cost_percent=number(rules.get("taker_fee_rate"), zero=True) * 200,

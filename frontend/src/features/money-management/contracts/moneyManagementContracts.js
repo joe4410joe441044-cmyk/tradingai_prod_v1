@@ -660,6 +660,17 @@ export function normalizeMoneyManagementStatus(raw) {
     "diagnosticReasons",
     diagnostics,
   );
+  // SAVED / EFFECTIVE provenance and the Small Account authority are
+  // read-only status projections produced by the backend. They are preserved
+  // verbatim so read-only consumers (Dashboard) never re-derive or guess a
+  // runtime state. Missing blocks stay null so the UI can show UNKNOWN.
+  const asReadOnlyObject = (raw) => (
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? Object.freeze({ ...raw })
+      : null
+  );
+  const provenance = asReadOnlyObject(value.provenance);
+  const smallAccountAuthority = asReadOnlyObject(value.smallAccountAuthority);
   return Object.freeze({
     schemaVersion: text(value.schemaVersion, "status.schemaVersion"),
     mode: ["PAPER", "LIVE"].includes(value.mode) ? value.mode : null,
@@ -713,6 +724,8 @@ export function normalizeMoneyManagementStatus(raw) {
     configurationRevision,
     metrics,
     configuration,
+    provenance,
+    smallAccountAuthority,
   });
 }
 

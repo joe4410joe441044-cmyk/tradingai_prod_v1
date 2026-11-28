@@ -5475,11 +5475,18 @@ class BotManager:
             config = provider()
         except Exception:
             return None
+        authority_provider = getattr(
+            self, "money_management_authority_provider", None
+        )
+        authority = (
+            authority_provider() if callable(authority_provider) else None
+        )
         try:
             return build_paper_capital_eligibility(
                 self.paper_account_state,
                 config=config,
                 policy_version="money-management-config/v1",
+                authority=authority,
             )
         except Exception:
             return None

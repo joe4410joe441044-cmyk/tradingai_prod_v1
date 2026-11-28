@@ -11,7 +11,6 @@ import { deriveOperationBlockGuidance } from "./operationPreparationGuidance";
 
 
 const percentage = (value) => `${Number(value).toFixed(2)}%`;
-const wholePercentage = (value) => `${value}%`;
 const leverage = (value) => `${value}x`;
 const authoritativeLeverage = (value) => {
     const parsed = Number(value);
@@ -162,17 +161,12 @@ export default function OperationPreparation({
     riskState,
     mmBlockReasons = [],
     mmRecoveryRequired = false,
-    mmDraft = null,
     mmConfiguration = null,
-    mmDraftInvalid = false,
+    mmProvenance = null,
+    smallAccountAuthority = null,
     leverageAuthority = null,
-    mmUpdating = false,
     mmLoading = false,
     mmConfigurationError = null,
-    mmUpdateError = null,
-    mmConflict = null,
-    onMmDraftChange = () => {},
-    onMmReset = () => {},
     lockedFacts = [],
     actionWarnings = [],
     emergencyPath = "",
@@ -390,11 +384,7 @@ export default function OperationPreparation({
     const summary = operationPreparationSummary(
         savedSettings,
         selectedRuntimeSymbol,
-        // WF: the read-only Final Preparation summary must show the
-        // authoritative saved configuration even when the local unsaved MM
-        // draft was never populated. An existing operator draft still takes
-        // precedence for display (and is never overwritten).
-        mmDraft?.riskPerTradePercent ?? mmConfiguration?.riskPerTradePercent,
+        mmConfiguration?.riskPerTradePercent,
     );
     const maximumLeverage = authoritativeLeverage(mmConfiguration?.maximumLeverage);
     const effectiveLeverage = authoritativeLeverage(
@@ -558,11 +548,6 @@ export default function OperationPreparation({
         setManualConfirmAction(null);
     };
 
-    const mmAvailable = Boolean(mmDraft);
-    const mmRiskValue = mmDraft ? Number(mmDraft.riskPerTradePercent) : undefined;
-    const mmExposureValue = mmDraft ? Number(mmDraft.totalExposurePercent) : undefined;
-    const mmDrawdownValue = mmDraft ? Number(mmDraft.maximumDrawdownPercent) : undefined;
-    const mmCompoundingValue = mmDraft?.compoundingEnabled === true;
     const savedCompounding = typeof mmConfiguration?.compoundingEnabled === "boolean"
         ? mmConfiguration.compoundingEnabled
         : null;
@@ -571,7 +556,56 @@ export default function OperationPreparation({
         : savedCompounding
             ? "ON — CURRENT AVAILABLE CAPITAL"
             : "OFF — INITIAL REFERENCE CAPITAL";
-    const mmControlsDisabled = controlsDisabled || !mmAvailable || mmUpdating;
+
+    // READ-ONLY authority projection. These values come from the backend
+    // SAVED / EFFECTIVE / EXECUTED contract; the Dashboard never edits MM.
+    const provenance = mmProvenance ?? null;
+    const smallAccount = smallAccountAuthority ?? null;
+    const onOffLabel = (value) => (
+        value === true ? "ON" : value === false ? "OFF" : "UNKNOWN"
+    );
+    const savedGlobalLabel = provenance
+        ? onOffLabel(provenance.savedGlobalEnabled)
+        : "UNKNOWN";
+    const effectiveGlobalLabel = provenance
+        ? onOffLabel(provenance.effectiveGlobalEnabled)
+        : "UNKNOWN";
+    const runtimeAuthorityLabel = provenance?.runtimeAuthority ?? "UNKNOWN";
+    const runtimeModeLabel = provenance?.runtimeMode ?? "UNKNOWN";
+    const runtimeAvailableLabel = provenance
+        ? (provenance.runtimeAvailable === true ? "YES" : "NO")
+        : "UNKNOWN";
+    const configRevisionLabel = (
+        provenance?.savedRevision ?? mmConfiguration?.revision ?? "UNKNOWN"
+    );
+    const effectiveRevisionLabel = provenance?.effectiveRevision ?? "UNKNOWN";
+    const effectiveRulesCountLabel = Array.isArray(provenance?.effectiveRules)
+        ? String(provenance.effectiveRules.length)
+        : "UNKNOWN";
+    const effectiveCompoundingLabel = (
+        runtimeAvailableLabel === "YES"
+            ? (Array.isArray(provenance?.effectiveRules)
+                && provenance.effectiveRules.includes("compounding")
+                ? "ON"
+                : "OFF")
+            : "UNKNOWN"
+    );
+    const executionAuthorityLabel = provenance?.executionAuthority ?? "UNKNOWN";
+    const revisionMismatch = (
+        Number.isFinite(Number(configRevisionLabel))
+        && Number.isFinite(Number(effectiveRevisionLabel))
+        && Number(configRevisionLabel) !== Number(effectiveRevisionLabel)
+    );
+    const smallAccountStateLabel = smallAccount?.state ?? "UNKNOWN";
+    const smallAccountReasonLabel = (
+        smallAccount?.reason ?? (smallAccount ? "NONE" : "UNKNOWN")
+    );
+    const smallAccountLastPolicyMode = (
+        smallAccount?.lastSizingPolicyMode ?? "UNKNOWN"
+    );
+    const smallAccountNormalSizingResult = (
+        smallAccount?.lastSizingReason ?? "UNKNOWN"
+    );
 
     // Capital-authority presentation follows the SAVED trading mode. The
     // authoritative values are derived upstream (BotControl) from the
@@ -615,72 +649,6 @@ export default function OperationPreparation({
             : "LIVE ACCOUNT"
     );
 
-    const MM_CONNECTED_FIELDS = [
-        "riskPerTradePercent",
-        "totalExposurePercent",
-        "maximumDrawdownPercent",
-        "compoundingEnabled",
-    ];
-    const mmDirty = mmAvailable
-        && Boolean(mmConfiguration)
-        && MM_CONNECTED_FIELDS.some(
-            (key) => mmDraft[key] !== mmConfiguration[key],
-        );
-
-    const withCurrentOption = (options, value) => {
-        const numeric = Number(value);
-        if (Number.isFinite(numeric) && !options.includes(numeric)) {
-            return [...options, numeric].sort((left, right) => left - right);
-        }
-        return options;
-    };
-
-    const mmRiskOptions = mmAvailable
-        ? withCurrentOption(OPERATION_PREPARATION_OPTIONS.riskPerTrade, mmRiskValue)
-        : OPERATION_PREPARATION_OPTIONS.riskPerTrade;
-    const mmExposureOptions = mmAvailable
-        ? withCurrentOption(OPERATION_PREPARATION_OPTIONS.maxExposure, mmExposureValue)
-        : OPERATION_PREPARATION_OPTIONS.maxExposure;
-    const mmDrawdownOptions = mmAvailable
-        ? withCurrentOption(OPERATION_PREPARATION_OPTIONS.maxDrawdown, mmDrawdownValue)
-        : OPERATION_PREPARATION_OPTIONS.maxDrawdown;
-
-    // Problem 1/9: MM now auto-persists a valid draft (auto-reconcile) so the
-    // operator no longer has to manually Save MM. An invalid draft is never
-    // silently persisted; it is surfaced as an explicit invalid state.
-    // mmDraftInvalid is computed upstream (BotControl) from the authoritative
-    // validation so it stays test-friendly.
-    const mmDraftInvalidState = Boolean(mmDraftInvalid);
-    const mmDraftState = mmUpdating
-        ? "SAVING"
-        : mmConflict
-            ? "CONFLICT"
-            : mmUpdateError
-                ? "SAVE FAILED"
-                : mmDraftInvalidState
-                    ? "INVALID — NOT SAVED"
-                    : mmDirty
-                        ? "PENDING AUTO-SAVE"
-                        : mmAvailable
-                            ? "SAVED"
-                            : mmLoading
-                                ? "LOADING"
-                                : "UNAVAILABLE";
-    const mmSaveDisabled = !mmAvailable
-        || mmUpdating
-        || Boolean(mmConflict)
-        || Boolean(mmConfigurationError)
-        || mmDraftInvalidState;
-
-    // WF-3: Final Preparation must distinguish the UNSAVED MM DRAFT from the
-    // SAVED value that START actually sends. Presentation only.
-    const savedRiskPercent = mmConfiguration
-        ? String(mmConfiguration.riskPerTradePercent)
-        : null;
-    const mmRiskDivergence = mmAvailable
-        && Boolean(mmConfiguration)
-        && String(mmDraft.riskPerTradePercent) !== savedRiskPercent;
-
     // WF-1: explicit block-reason + corrective guidance (pre-start only).
     // Derives EVERY actionable blocker from the authoritative readiness
     // values. On recovery a corrected blocker no longer appears. gated on
@@ -711,7 +679,6 @@ export default function OperationPreparation({
             realOrderAllowed,
             executionEnabled,
             mmConfiguration,
-            mmDraft,
         })
         : null;
 
@@ -738,15 +705,13 @@ export default function OperationPreparation({
     const runtimeLoopValue = botRunning
         ? (loopState ? String(loopState) : (loopChecked ? "ON" : "OFF"))
         : "STOPPED";
-    // WF: read-only Final Preparation exposure/drawdown fall back to the
-    // authoritative effective configuration when the editable draft is
-    // absent. The editable controls below continue to use the draft only, so
-    // an unsaved operator edit is never silently seeded from authority.
+    // READ-ONLY: exposure/drawdown are the saved authoritative configuration.
+    // The Dashboard exposes no MM editor, so there is no draft to reconcile.
     const mmExposureDisplay = displayPercent(
-        mmDraft?.totalExposurePercent ?? mmConfiguration?.totalExposurePercent,
+        mmConfiguration?.totalExposurePercent,
     );
     const mmDrawdownDisplay = displayPercent(
-        mmDraft?.maximumDrawdownPercent ?? mmConfiguration?.maximumDrawdownPercent,
+        mmConfiguration?.maximumDrawdownPercent,
     );
 
     // START GUARDS: presentation-only aggregate over the authoritative
@@ -862,35 +827,37 @@ return (
                     </Section>
 
                     <Section bodyClassName="operation-prep-section__body--dense" number="3" testId="money-management-section" title="MONEY MANAGEMENT（資金管理）">
-                        <SelectField
-                            disabled={mmControlsDisabled}
-                            format={percentage}
-                            id="operation-prep-risk"
-                            label="RISK / Trade（1取引リスク）"
-                            onChange={(value) => onMmDraftChange({ riskPerTradePercent: String(value) })}
-                            options={mmRiskOptions}
-                            value={mmAvailable ? mmRiskValue : ""}
-                        />
+                        <p className="operation-prep-note" data-testid="mm-read-only-note">
+                            READ-ONLY — MM設定はMONEY MANAGEMENTタブでのみ編集できます。この画面からは変更できません。
+                        </p>
+                        <DerivedRow hideSource label="GLOBAL MM (SAVED)" source="MM CONFIG" status value={savedGlobalLabel} />
+                        <DerivedRow hideSource label="GLOBAL MM (EFFECTIVE)" source={runtimeAvailableLabel === "YES" ? "RUNTIME" : "NOT CONNECTED"} status value={effectiveGlobalLabel} />
+                        <DerivedRow hideSource label="RUNTIME AUTHORITY" source="RUNTIME" value={runtimeAuthorityLabel} />
+                        <DerivedRow hideSource label="RUNTIME MODE" source="RUNTIME" value={runtimeModeLabel} />
+                        <DerivedRow hideSource label="RUNTIME AVAILABLE" source="RUNTIME" value={runtimeAvailableLabel} />
+                        <DerivedRow hideSource label="CONFIG REVISION" source="MM CONFIG" value={String(configRevisionLabel)} />
+                        <DerivedRow hideSource label="EFFECTIVE REVISION" source="RUNTIME" value={String(effectiveRevisionLabel)} />
+                        <DerivedRow hideSource label="EFFECTIVE RULES" source="RUNTIME" value={effectiveRulesCountLabel} />
+                        <DerivedRow hideSource label="EXECUTION AUTHORITY" source="RUNTIME" value={executionAuthorityLabel} />
+                        {revisionMismatch && (
+                            <p className="operation-prep-warning" data-testid="mm-revision-mismatch">
+                                CONFIG / EFFECTIVE revision mismatch — the runtime has not applied the saved revision.
+                            </p>
+                        )}
+                        <DerivedRow hideSource label="RISK / Trade（1取引リスク）" source={mmConfiguration ? "MM CONFIG" : "NOT CONNECTED"} value={summary.riskPerTrade} />
                         <small>Standard risk ≤1%; above 1% up to 5% and exposure above 100% up to 500% require explicit leveraged-futures configuration.</small>
                         <DerivedRow hideSource label="CAPITAL AUTHORITY" source={isLiveCapitalMode ? "LIVE ACCOUNT" : "MM RUNTIME"} value={capitalAuthorityDisplay} />
                         <DerivedRow hideSource label="AVAILABLE CAPITAL" source={availableCapitalSource} value={availableCapital !== undefined && availableCapital !== null ? String(availableCapital) : "UNAVAILABLE"} />
                         <DerivedRow hideSource label="COMPOUNDING POLICY" source={savedCompounding === null ? "NOT CONNECTED" : "MM CONFIG"} value={compoundingPolicy} />
-                        <ToggleControl disabled={mmControlsDisabled} label="Compounding" onChange={(value) => onMmDraftChange({ compoundingEnabled: value })} value={mmCompoundingValue} />
+                        <DerivedRow hideSource label="COMPOUNDING (EFFECTIVE)" source={runtimeAvailableLabel === "YES" ? "RUNTIME" : "NOT CONNECTED"} status value={effectiveCompoundingLabel} />
                         <DerivedRow hideSource label={referenceCapitalLabel} source={capitalBasis !== undefined && capitalBasis !== null ? (isLiveCapitalMode ? "MM CONFIG" : "MM RUNTIME") : "NOT CONNECTED"} value={capitalBasis !== undefined && capitalBasis !== null ? String(capitalBasis) : "UNAVAILABLE"} />
-                        <SelectField disabled={mmControlsDisabled} format={wholePercentage} id="operation-prep-exposure" label="MAX Exposure（最大エクスポージャー）" onChange={(value) => onMmDraftChange({ totalExposurePercent: String(value) })} options={mmExposureOptions} value={mmAvailable ? mmExposureValue : ""} />
-                        <SelectField disabled={mmControlsDisabled} format={wholePercentage} id="operation-prep-drawdown" label="MAX Drawdown（最大ドローダウン）" onChange={(value) => onMmDraftChange({ maximumDrawdownPercent: String(value) })} options={mmDrawdownOptions} value={mmAvailable ? mmDrawdownValue : ""} />
+                        <DerivedRow hideSource label="MAX Exposure（最大エクスポージャー）" source={mmConfiguration ? "MM CONFIG" : "NOT CONNECTED"} value={mmExposureDisplay} />
+                        <DerivedRow hideSource label="MAX Drawdown（最大ドローダウン）" source={mmConfiguration ? "MM CONFIG" : "NOT CONNECTED"} value={mmDrawdownDisplay} />
                         <DerivedRow hideSource label={riskBudgetLabel} source={riskBudgetSource} value={riskBudget !== undefined && riskBudget !== null ? String(riskBudget) : "UNAVAILABLE"} />
-                        <div className="operation-prep-mm-save" data-testid="mm-save-controls">
-                            <span className="operation-prep-mm-state" data-testid="mm-save-state">{mmDraftState}</span>
-                            <small className="operation-prep-mm-save__hint">Changes require SAVE TRADE SETTINGS before START.（変更後は SAVE TRADE SETTINGS を押して確定してください）</small>
-                            <button disabled={mmSaveDisabled} onClick={onMmReset} type="button">Reset MM</button>
-                        </div>
-                        {mmUpdateError && <p className="operation-prep-error" role="alert">{mmUpdateError.message ?? "Money Management update failed."}</p>}
                         {mmConfigurationError && <p className="operation-prep-error" role="alert">{mmConfigurationError.message ?? "Money Management configuration unavailable."}</p>}
-                        {mmConflict && <p className="operation-prep-error" role="alert">Configuration conflict. Review before saving.</p>}
                         <DerivedRow hideSource label="SIZING READINESS" source={mmReadinessSource} value={mmEntryReadiness.label} />
                         <DerivedRow hideSource label="MM RUNTIME" source={lifecycleState || mmRuntime || "NOT CONNECTED"} status value={lifecycleState || mmRuntime || "UNKNOWN"} />
-                        <a className="operation-prep-link" href="/money-management">Money Management →</a>
+                        <a className="operation-prep-link" href="/money-management">OPEN MONEY MANAGEMENT →</a>
                     </Section>
                 </div>
 
@@ -1022,31 +989,43 @@ return (
                         </Section>
 
                         <Section number="3" testId="final-prep-money-management" title="MONEY MANAGEMENT">
-                            <DerivedRow label="RISK / Trade（1取引リスク）" source={mmRiskDivergence ? "MM DRAFT" : (mmConfiguration ? "MM CONFIG" : "NOT CONNECTED")} value={mmRiskDivergence ? `${summary.riskPerTrade} DRAFT → START ${savedRiskPercent}%` : summary.riskPerTrade} valueClass="operation-prep-value--setting" />
+                            <DerivedRow label="GLOBAL MM (SAVED)" source="MM CONFIG" status value={savedGlobalLabel} />
+                            <DerivedRow label="GLOBAL MM (EFFECTIVE)" source={runtimeAvailableLabel === "YES" ? "RUNTIME" : "NOT CONNECTED"} status value={effectiveGlobalLabel} />
+                            <DerivedRow label="RUNTIME AUTHORITY" source="RUNTIME" value={runtimeAuthorityLabel} />
+                            <DerivedRow label="RUNTIME MODE" source="RUNTIME" value={runtimeModeLabel} />
+                            <DerivedRow label="RUNTIME AVAILABLE" source="RUNTIME" value={runtimeAvailableLabel} />
+                            <DerivedRow label="CONFIG REVISION" source="MM CONFIG" value={String(configRevisionLabel)} />
+                            <DerivedRow label="EFFECTIVE REVISION" source="RUNTIME" value={String(effectiveRevisionLabel)} />
+                            <DerivedRow label="EXECUTION AUTHORITY" source="RUNTIME" value={executionAuthorityLabel} />
+                            <DerivedRow label="RISK / Trade（1取引リスク）" source={mmConfiguration ? "MM CONFIG" : "NOT CONNECTED"} value={summary.riskPerTrade} valueClass="operation-prep-value--setting" />
                             <DerivedRow label="CAPITAL AUTHORITY" source={isLiveCapitalMode ? "LIVE ACCOUNT" : "MM RUNTIME"} value={capitalAuthorityDisplay} />
                             <DerivedRow label="AVAILABLE CAPITAL" source={availableCapitalSource} value={availableCapital !== undefined && availableCapital !== null ? String(availableCapital) : "UNAVAILABLE"} />
                             <DerivedRow label="COMPOUNDING POLICY" source={savedCompounding === null ? "NOT CONNECTED" : "MM CONFIG"} value={compoundingPolicy} />
+                            <DerivedRow label="COMPOUNDING (EFFECTIVE)" source={runtimeAvailableLabel === "YES" ? "RUNTIME" : "NOT CONNECTED"} status value={effectiveCompoundingLabel} />
                             <DerivedRow label={referenceCapitalLabel} source={capitalBasis !== undefined && capitalBasis !== null ? (isLiveCapitalMode ? "MM CONFIG" : "MM RUNTIME") : "NOT CONNECTED"} value={capitalBasis !== undefined && capitalBasis !== null ? String(capitalBasis) : "UNAVAILABLE"} />
                             <DerivedRow label="MAX EXPOSURE" source={mmConfiguration ? "MM CONFIG" : "NOT CONNECTED"} value={mmExposureDisplay} />
                             <DerivedRow label="MAX DRAWDOWN" source={mmConfiguration ? "MM CONFIG" : "NOT CONNECTED"} value={mmDrawdownDisplay} />
                             <div className="operation-prep-derived-list" data-testid="small-account-policy-display">
                                 <DerivedRow hideSource label="SMALL ACCOUNT CONFIGURED" source="MM CONFIG" value={smallAccountConfiguredLabel} />
-                                <DerivedRow hideSource label="SMALL ACCOUNT EFFECTIVE" source="NOT REPORTED" value="UNKNOWN" />
-                                <DerivedRow hideSource label="SMALL ACCOUNT RUNTIME" source="NOT REPORTED" value="UNKNOWN" />
+                                <DerivedRow hideSource label="SMALL ACCOUNT AUTHORITY" source={smallAccount ? "RUNTIME" : "NOT REPORTED"} value={smallAccountStateLabel} />
+                                <DerivedRow hideSource label="SMALL ACCOUNT REASON" source={smallAccount ? "RUNTIME" : "NOT REPORTED"} value={smallAccountReasonLabel} />
+                                <DerivedRow hideSource label="LAST SIZING POLICY" source={smallAccount ? "RUNTIME" : "NOT REPORTED"} value={smallAccountLastPolicyMode} />
+                                <DerivedRow hideSource label="NORMAL SIZING RESULT" source={smallAccount ? "RUNTIME" : "NOT REPORTED"} value={smallAccountNormalSizingResult} />
                                 <DerivedRow hideSource label="ACCOUNT MODE" source="OPERATOR" value={summary.mode} />
                                 <DerivedRow hideSource label="SELECTED SYMBOL" source="OPERATOR" value={summary.symbol} />
                                 <DerivedRow hideSource label="ALLOWED SYMBOL" source="MM CONFIG" value={reportedSmallAccountValue(mmConfiguration?.smallAccountAllowedSymbol)} />
                                 <DerivedRow hideSource label="MAXIMUM RISK" source="MM CONFIG" value={reportedSmallAccountValue(mmConfiguration?.smallAccountMaxRiskPercent, "%")} />
                                 <DerivedRow hideSource label="ABSOLUTE RISK CAP" source="MM CONFIG" value={reportedSmallAccountValue(mmConfiguration?.smallAccountMaxAbsoluteRiskUsdt, " USDT")} />
                                 <DerivedRow hideSource label="MAXIMUM LEVERAGE" source="MM CONFIG" value={reportedSmallAccountValue(mmConfiguration?.smallAccountMaxLeverage, "x")} />
-                                <DerivedRow hideSource label="BLOCKING REASONS" source="NOT REPORTED" value="NOT REPORTED BY THIS VIEW" />
+                                <DerivedRow hideSource label="BLOCKING REASONS" source={smallAccount ? "RUNTIME" : "NOT REPORTED"} value={smallAccountReasonLabel} />
                             </div>
                             <p className="operation-prep-note" data-testid="small-account-control-note">
-                                ON/OFF is saved in Money Management configuration. This display does not start the bot, arm LIVE, or authorize an order.
+                                ON/OFF is saved in Money Management configuration. EFFECTIVE is only shown when the runtime provides sizing evidence.
                             </p>
                             <DerivedRow label={riskBudgetLabel} source={riskBudgetSource} value={riskBudget !== undefined && riskBudget !== null ? String(riskBudget) : "UNAVAILABLE"} />
                             <DerivedRow label="SIZING READINESS" source={mmReadinessSource} value={mmEntryReadiness.label} />
                             <DerivedRow label="MM RUNTIME" source={lifecycleState || mmRuntime || "NOT CONNECTED"} status value={lifecycleState || mmRuntime || "UNKNOWN"} />
+                            <a className="operation-prep-link" href="/money-management">OPEN MONEY MANAGEMENT →</a>
                         </Section>
                         <section className="operation-prep-section operation-prep-section--final-readiness" data-testid="final-prep-start-readiness">
                             <header><h3>START / READINESS（開始 / 準備状態）</h3></header>
@@ -1116,11 +1095,6 @@ return (
                                     </div>
                                 )}
                             </div>
-                            {mmRiskDivergence && (
-                                <small className="operation-prep-draft-note" data-testid="mm-risk-draft-note">
-                                    RISK shown is the MM DRAFT; START sends the authoritative saved value（表示はMMドラフト。STARTには権威ある保存済み値を送信します）. A valid draft auto-reconciles to the saved configuration.
-                                </small>
-                            )}
                         </section>
 
                         </div>

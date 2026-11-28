@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from .capital_eligibility import (
     build_capital_eligibility_contract,
-    resolve_compounding_capital_basis,
+    resolve_authority_capital_basis,
 )
 from .models import MoneyManagementConfig
 from .position_risk import calculate_risk_budget
@@ -37,6 +37,7 @@ def build_paper_capital_eligibility(
     policy_version,
     mm_evaluated_at=None,
     emergency_safe=True,
+    authority=None,
 ):
     """Use existing MM policy/calculations; unknown PAPER inputs fail closed.
 
@@ -71,7 +72,9 @@ def build_paper_capital_eligibility(
     current_risk = Decimal("0") if position_state == "FLAT" else None
     reserved_risk = Decimal("0") if not pending_order else None
 
-    capital_basis = resolve_compounding_capital_basis(config, available_capital)
+    capital_basis, compounding_applied = resolve_authority_capital_basis(
+        config, available_capital, authority=authority
+    )
     risk = calculate_risk_budget(
         capital_basis,
         config.risk_per_trade_pct,
@@ -99,7 +102,7 @@ def build_paper_capital_eligibility(
         equity=equity,
         available_capital=available_capital,
         capital_basis=capital_basis,
-        compounding_enabled=config.compounding_enabled,
+        compounding_enabled=compounding_applied,
         risk_budget=risk.risk_budget_remaining,
         max_position_notional=config.maximum_position_notional,
         total_exposure_percent=config.total_exposure_pct,

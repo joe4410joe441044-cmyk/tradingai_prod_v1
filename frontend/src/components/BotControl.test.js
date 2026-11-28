@@ -1210,7 +1210,7 @@ test("unsaved MM draft maximum cannot authorize START", async () => {
     }
 });
 
-test("START reconciles a valid changed MM draft risk before sending the payload", async () => {
+test("Dashboard START ignores an unsaved MM draft risk and uses the saved revision", async () => {
     setMmConfiguration({ riskPerTradePercent: "2.00" });
     globalThis.__MM_DRAFT__ = completeMmDraft({ riskPerTradePercent: "3.00" });
     const mock = installFetchMock((url) => {
@@ -1223,8 +1223,8 @@ test("START reconciles a valid changed MM draft risk before sending the payload"
         }));
         await startBot(renderer);
         const payload = JSON.parse(mock.requests[0].options.body);
-        assert.equal(payload.risk_percent, 3);
-        assert.ok(globalThis.__MM_SAVE_CALLS__ >= 1, "valid draft is reconciled before START");
+        assert.equal(payload.risk_percent, 2);
+        assert.equal(globalThis.__MM_SAVE_CALLS__ ?? 0, 0, "Dashboard never persists MM configuration");
     } finally {
         mock.restore();
         clearMmConfiguration();
@@ -1235,7 +1235,7 @@ test("START reconciles a valid changed MM draft risk before sending the payload"
     }
 });
 
-test("START reconciles a valid 0.50→0.75 MM draft risk before sending the payload", async () => {
+test("Dashboard START ignores an unsaved 0.50→0.75 MM draft risk", async () => {
     setMmConfiguration({ riskPerTradePercent: "0.50" });
     globalThis.__MM_DRAFT__ = completeMmDraft({ riskPerTradePercent: "0.75" });
     const mock = installFetchMock((url) => {
@@ -1246,8 +1246,8 @@ test("START reconciles a valid 0.50→0.75 MM draft risk before sending the payl
         const renderer = await renderBotControl(readyStartProps());
         await startBot(renderer);
         const payload = JSON.parse(mock.requests[0].options.body);
-        assert.equal(payload.risk_percent, 0.75);
-        assert.ok(globalThis.__MM_SAVE_CALLS__ >= 1, "valid draft is reconciled before START");
+        assert.equal(payload.risk_percent, 0.5);
+        assert.equal(globalThis.__MM_SAVE_CALLS__ ?? 0, 0, "Dashboard never persists MM configuration");
     } finally {
         mock.restore();
         clearMmConfiguration();
@@ -1351,7 +1351,7 @@ test("START fails closed when saved MM risk is unavailable", async () => {
     }
 });
 
-test("START reconciles a valid changed MM max drawdown before sending the payload", async () => {
+test("Dashboard START ignores an unsaved MM max drawdown draft", async () => {
     setMmConfiguration({ maximumDrawdownPercent: "7.00", riskPerTradePercent: "0.50" });
     globalThis.__MM_DRAFT__ = completeMmDraft({ maximumDrawdownPercent: "10.00" });
     const mock = installFetchMock((url) => {
@@ -1364,8 +1364,8 @@ test("START reconciles a valid changed MM max drawdown before sending the payloa
         }));
         await startBot(renderer);
         const payload = JSON.parse(mock.requests[0].options.body);
-        assert.equal(payload.max_drawdown_pct, 10);
-        assert.ok(globalThis.__MM_SAVE_CALLS__ >= 1, "valid drawdown draft is reconciled before START");
+        assert.equal(payload.max_drawdown_pct, 7);
+        assert.equal(globalThis.__MM_SAVE_CALLS__ ?? 0, 0, "Dashboard never persists MM configuration");
     } finally {
         mock.restore();
         clearMmConfiguration();
@@ -1376,19 +1376,23 @@ test("START reconciles a valid changed MM max drawdown before sending the payloa
     }
 });
 
-test("MM persistence failure fails closed: START sends no request", async () => {
+test("Dashboard never attempts the removed MM persistence path during START", async () => {
     setMmConfiguration({ maximumDrawdownPercent: "5.00", riskPerTradePercent: "0.50" });
     globalThis.__MM_DRAFT__ = completeMmDraft({ maximumDrawdownPercent: "15.00" });
     globalThis.__MM_SAVE_FAIL__ = true;
-    const mock = installFetchMock(() => {
-        throw new Error("No request expected");
+    const mock = installFetchMock((url) => {
+        assert.equal(url, "/api/bot/start");
+        return jsonResponse({ body: { status: "started" } });
     });
     try {
         const renderer = await renderBotControl(readyStartProps({
             config: { selectionMode: "MANUAL", maxDd: 10 },
         }));
         await startBot(renderer);
-        assert.equal(mock.requests.length, 0);
+        assert.equal(mock.requests.length, 1);
+        const payload = JSON.parse(mock.requests[0].options.body);
+        assert.equal(payload.max_drawdown_pct, 5);
+        assert.equal(globalThis.__MM_SAVE_CALLS__ ?? 0, 0);
     } finally {
         mock.restore();
         clearMmConfiguration();
