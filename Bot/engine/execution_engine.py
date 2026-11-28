@@ -219,6 +219,7 @@ class ExecutionEngine:
         self.real_position_state = "NOT_SYNCED"
         self.last_order_blocked_reason = None
         self.last_live_block_reasons = []
+        self.last_sizing_provenance = None
 
         # LIVE close observability.  A natural (non-emergency) LIVE exit must
         # submit a real reduceOnly exchange close and may only move local state
@@ -2370,7 +2371,7 @@ class ExecutionEngine:
     def submit_signal(self, signal):
 
         if not signal:
-            return
+            return self._entry_rejection("SIGNAL_MISSING")
 
         signal_id = signal.get("id")
 
@@ -2380,7 +2381,7 @@ class ExecutionEngine:
 
                 runtime_debug("ExecutionEngine duplicate signal blocked")
 
-                return
+                return self._entry_rejection("DUPLICATE_SIGNAL")
 
             self.last_signal_id = signal_id
 
@@ -2398,7 +2399,7 @@ class ExecutionEngine:
 
             runtime_debug("ExecutionEngine early cooldown blocked signal")
 
-            return
+            return self._entry_rejection("ENTRY_COOLDOWN_ACTIVE")
 
         self.last_signal_time = time.time()
 
@@ -2923,6 +2924,34 @@ class ExecutionEngine:
         preview = self.get_result()["preview"]
 
         runtime_debug("ExecutionEngine preview=%s", preview)
+
+        # Read-only sizing provenance for the SAVED/EFFECTIVE/EXECUTED status
+        # contract. This records what sizing actually evaluated; it never
+        # grants or withholds execution authority by itself.
+        self.last_sizing_provenance = {
+            "sizingPolicyMode": (
+                preview.get("sizingPolicyMode")
+                if isinstance(preview, dict)
+                else None
+            ),
+            "smallAccountExceptionApplied": bool(
+                isinstance(preview, dict)
+                and preview.get("smallAccountExceptionApplied") is True
+            ),
+            "normalSizingResult": (
+                preview.get("normalSizingResult")
+                if isinstance(preview, dict)
+                else None
+            ),
+            "reason": (
+                preview.get("reason") if isinstance(preview, dict) else None
+            ),
+            "valid": bool(
+                isinstance(preview, dict) and preview.get("valid") is True
+            ),
+            "entryAuthority": entry_authority or None,
+            "at": time.time(),
+        }
 
         if entry_authority == "MANUAL":
             # Manual entry binds the exact quantity approved by the Money

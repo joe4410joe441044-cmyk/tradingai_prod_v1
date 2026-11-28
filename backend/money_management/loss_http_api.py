@@ -100,12 +100,20 @@ from .authority import (
     ALL_RULE_KEYS,
     MoneyManagementAuthority,
     MoneyManagementAuthoritySource,
+    RULE_COMPOUNDING,
+    RULE_SMALL_ACCOUNT,
     build_authority,
     build_default_authority,
     build_legacy_authority,
     get_authority,
     rule_evaluation_states,
     set_authority,
+)
+from .authority_provenance import (
+    build_authority_provenance,
+    classify_small_account,
+    evaluated_and_blocked_rules,
+    unused_field_classification,
 )
 
 
@@ -391,6 +399,8 @@ class MoneyManagementStatusResponse:
     baseline_session_id: object = None
     baseline_complete: bool = False
     mode: Optional[str] = None
+    provenance: object = None
+    small_account_authority: object = None
 
     def to_dict(self):
         return {
@@ -424,6 +434,8 @@ class MoneyManagementStatusResponse:
             "runtimeInstanceId": self.runtime_instance_id,
             "baselineSessionId": self.baseline_session_id,
             "baselineComplete": self.baseline_complete,
+            "provenance": self.provenance,
+            "smallAccountAuthority": self.small_account_authority,
         }
 
 
@@ -757,6 +769,9 @@ class MoneyManagementHttpBoundary:
         payload["ruleStates"] = rule_evaluation_states(
             authority, base_config
         )
+        payload["unusedFieldClassification"] = unused_field_classification(
+            authority
+        )
         payload["runtimeEffective"] = "UNKNOWN"
         if authority.is_explicitly_disabled:
             payload["entryEffect"] = "MM_DISABLED"
@@ -851,9 +866,27 @@ class MoneyManagementHttpBoundary:
         # This path deliberately needs no runtime, capital or execution provider.
         response = monitoring_response(store, view_authority, self._now())
         # Provenance separation: saved authority, current runtime (unknown for a
-        # last-known view), and historical decisions are distinct.
-        response["authority"] = self._authority_payload()
+        # last-known view), and historical decisions are distinct. A durable
+        # observation is LAST_KNOWN and never promoted to CURRENT.
+        with self._lock:
+            authority_payload = self._authority_payload()
+            provenance = build_authority_provenance(
+                authority=self._authority,
+                saved_revision=self._configuration_revision,
+                saved_source=self._configuration_source,
+                saved_updated_at=self._configuration_updated_at,
+                runtime_mode=None,
+                runtime_available=False,
+            )
+        response["authority"] = authority_payload
+        response["provenance"] = provenance
+        response["savedAuthority"] = provenance["savedAuthorityState"]
+        response["effectiveAuthority"] = "UNKNOWN"
+        response["executedAuthority"] = "UNKNOWN"
         response["currentRuntime"] = "UNKNOWN"
+        response["lastKnownRuntime"] = (
+            "AVAILABLE" if response.get("snapshot") else "UNAVAILABLE"
+        )
         response["historicalDecision"] = (
             "LAST_KNOWN" if response.get("snapshot") else "UNAVAILABLE"
         )
@@ -1705,8 +1738,40 @@ class MoneyManagementHttpBoundary:
             diagnostics.append("EXPOSURE_METRICS_INCOMPLETE")
         if metrics_response.open_position_state == "UNKNOWN":
             diagnostics.append("POSITION_STATE_UNAVAILABLE")
+        ineffective_rules = set()
+        capital_config = base_config
+        if (
+            self._authority.is_explicitly_enabled
+            and base_config is not None
+        ):
+            if (
+                self._authority.rule_saved_enabled(RULE_COMPOUNDING)
+                != bool(base_config.compounding_enabled)
+            ):
+                # The runtime capital basis still follows the persisted
+                # compounding flag, so a diverging saved switch is not
+                # presented as effective.
+                ineffective_rules.add(RULE_COMPOUNDING)
+            if self._authority.rule_saved_enabled(RULE_SMALL_ACCOUNT):
+                if not base_config.small_account_minimum_contract_mode:
+                    ineffective_rules.add(RULE_SMALL_ACCOUNT)
+                if actual_runtime_mode is not TradingMode.LIVE:
+                    ineffective_rules.add(RULE_SMALL_ACCOUNT)
+            # Apply the explicit compounding switch to this status projection
+            # so the reported capital basis matches the saved authority.
+            capital_config = replace(
+                base_config,
+                compounding_enabled=self._authority.rule_enabled(
+                    RULE_COMPOUNDING
+                ),
+            )
+        elif base_config is not None and self._authority.is_explicitly_disabled:
+            # MM OFF must not introduce an MM reference-capital limit.
+            capital_config = replace(
+                base_config, compounding_enabled=True
+            )
         capital_basis = resolve_compounding_capital_basis(
-            base_config,
+            capital_config,
             metrics.available_balance
             if isinstance(metrics, LossRuntimeMetrics)
             else None,
@@ -1750,8 +1815,8 @@ class MoneyManagementHttpBoundary:
             ),
             capital_basis=capital_basis,
             compounding_enabled=(
-                base_config.compounding_enabled
-                if base_config is not None else False
+                capital_config.compounding_enabled
+                if capital_config is not None else False
             ),
             risk_budget=risk_budget.risk_budget_remaining,
             max_position_notional=(
@@ -1821,6 +1886,131 @@ class MoneyManagementHttpBoundary:
             and metrics.runtime_instance_id == correlation_runtime
             and correlation_baseline == correlation_session
         )
+        runtime_available = bool(
+            registration_ready
+            and lifecycle_running
+            and bot_session_running
+            and hook_registration is not None
+        )
+        evaluated_rules, blocked_rules = evaluated_and_blocked_rules(decision)
+        provenance = build_authority_provenance(
+            authority=self._authority,
+            saved_revision=config_revision,
+            saved_source=config_source,
+            saved_updated_at=config_updated,
+            runtime_mode=(
+                actual_runtime_mode.value
+                if actual_runtime_mode is not None
+                else None
+            ),
+            runtime_available=runtime_available,
+            decision=decision,
+            decision_fresh=runtime_metrics_available,
+            evaluated_rules=evaluated_rules,
+            blocked_rules=blocked_rules,
+            ineffective_rules=ineffective_rules,
+        )
+        engine = getattr(bot_manager, "engine", None)
+        last_sizing = getattr(engine, "last_sizing_provenance", None)
+        if isinstance(last_sizing, dict):
+            sized_at = last_sizing.get("at")
+            if (
+                not isinstance(sized_at, (int, float))
+                or isinstance(sized_at, bool)
+                or now.timestamp() - float(sized_at) > 300
+            ):
+                # A stale sizing observation is not current evidence.
+                last_sizing = None
+        sizing_context = getattr(
+            engine, "_manual_sizing_authority_context", None
+        )
+        sizing_context = (
+            sizing_context if isinstance(sizing_context, dict) else {}
+        )
+        configured_symbol = sizing_context.get("configuredSymbol")
+        if configured_symbol is None:
+            getter = getattr(bot_manager, "get_configured_symbol", None)
+            if callable(getter):
+                try:
+                    configured_symbol = getter()
+                except Exception:
+                    configured_symbol = None
+        loop_state = getattr(bot_manager, "loop_state", None)
+        small_account_authority = classify_small_account(
+            configured=bool(
+                base_config is not None
+                and base_config.small_account_minimum_contract_mode
+            ),
+            runtime_mode=(
+                actual_runtime_mode.value
+                if actual_runtime_mode is not None
+                else None
+            ),
+            runtime_available=runtime_available,
+            entry_authority=(
+                sizing_context.get("entryAuthority")
+                or getattr(bot_manager, "control_authority", None)
+            ),
+            loop_enabled=(
+                sizing_context.get("loopEnabled")
+                if "loopEnabled" in sizing_context
+                else (loop_state == "RUNNING" if loop_state is not None else None)
+            ),
+            position_flat=(
+                sizing_context.get("positionFlat")
+                if "positionFlat" in sizing_context
+                else (
+                    getattr(engine, "actual_position", None) is None
+                    if engine is not None
+                    else None
+                )
+            ),
+            pending_known=(
+                sizing_context.get("pendingKnown")
+                if "pendingKnown" in sizing_context
+                else (True if engine is not None else None)
+            ),
+            pending=(
+                sizing_context.get("pending")
+                if "pending" in sizing_context
+                else (
+                    bool(getattr(engine, "pending_order", False))
+                    if engine is not None
+                    else None
+                )
+            ),
+            margin_mode_known=sizing_context.get("marginModeKnown"),
+            margin_mode=sizing_context.get("actualMarginMode"),
+            margin_mode_compatible=sizing_context.get("marginModeCompatible"),
+            leverage_explicit=(
+                sizing_context.get("leverageExplicit")
+                if "leverageExplicit" in sizing_context
+                else (
+                    isinstance(getattr(engine, "config", None), dict)
+                    and engine.config.get("effective_leverage") is not None
+                    if engine is not None
+                    else None
+                )
+            ),
+            leverage=(
+                getattr(engine, "config", {}).get("effective_leverage")
+                if isinstance(getattr(engine, "config", None), dict)
+                else None
+            ),
+            max_leverage=(
+                base_config.small_account_max_leverage
+                if base_config is not None
+                else None
+            ),
+            symbol=getattr(engine, "symbol", None),
+            allowed_symbol=(
+                base_config.small_account_allowed_symbol
+                if base_config is not None
+                else None
+            ),
+            configured_symbol=configured_symbol,
+            last_sizing=last_sizing,
+        )
         return MoneyManagementStatusResponse(
             available,
             enabled,
@@ -1869,6 +2059,8 @@ class MoneyManagementHttpBoundary:
             correlation_baseline,
             correlation_complete,
             mode=actual_runtime_mode.value if actual_runtime_mode is not None else None,
+            provenance=provenance,
+            small_account_authority=small_account_authority,
         )
 
     def preview_execution_entry(self):

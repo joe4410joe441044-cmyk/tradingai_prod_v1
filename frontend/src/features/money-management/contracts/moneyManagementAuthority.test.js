@@ -126,3 +126,16 @@ test("configuration workspace mounts the global authority card and warning", asy
   assert.match(card, /SAVED BUT NOT EFFECTIVE/);
   assert.doesNotMatch(card, /placeOrder|createOrder|setLeverage/);
 });
+
+test("monitoring workspace renders SAVED / EFFECTIVE / EXECUTED provenance without promoting last-known", async () => {
+  const source = await readSource(
+    "../../../components/money-management/MoneyManagementMonitoringWorkspace.jsx",
+  );
+  assert.match(source, /AUTHORITY PROVENANCE/);
+  assert.match(source, /data-testid="mm-authority-provenance"/);
+  assert.match(source, /monitoring\?\.provenance/);
+  assert.match(source, /monitoring\?\.currentRuntime/);
+  assert.match(source, /monitoring\?\.currentMMBlock/);
+  assert.doesNotMatch(source, /currentRuntime\s*[:=]\s*["']LIVE["']/);
+  assert.doesNotMatch(source, /placeOrder|createOrder|setLeverage/);
+});

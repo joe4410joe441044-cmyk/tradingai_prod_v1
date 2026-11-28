@@ -34,6 +34,14 @@ export default function MoneyManagementMonitoringWorkspace({
     // from the selected PAPER or LIVE monitoring snapshot, never from the
     // other authority's runtime status.
     const monitoringViewModel = createMonitoringViewModel(monitoring);
+    const provenance = monitoring?.provenance ?? null;
+    const savedGlobal = provenance
+        ? provenance.savedGlobalEnabled === true
+            ? "ON"
+            : provenance.savedGlobalEnabled === false
+                ? "OFF"
+                : "UNKNOWN"
+        : "UNKNOWN";
     return (
         <div className="mm-monitoring-workspace">
             {profile === MM_PROFILE.PROP_CHALLENGE && (
@@ -76,6 +84,32 @@ export default function MoneyManagementMonitoringWorkspace({
                         ? "RECOVERY_REQUIRED"
                         : runtime?.recoveryRequired === false ? "NOT_REQUIRED" : "UNKNOWN"} />
                     <DecisionRow label="Account Survival Buffer" value={gauges.zones.accountSurvival} />
+                </dl>
+            </section>
+
+            <section
+                aria-label="Authority provenance"
+                className="mm-decision-panel"
+                data-testid="mm-authority-provenance"
+            >
+                <header className="mm-section-header">
+                    <div>
+                        <h2>AUTHORITY PROVENANCE</h2>
+                        <p>SAVED / EFFECTIVE / EXECUTED は別Authorityです。LAST_KNOWNをCURRENTとして表示しません。</p>
+                    </div>
+                </header>
+                <dl className="mm-decision-grid">
+                    <DecisionRow label="Saved Revision" value={provenance?.savedRevision ?? "UNKNOWN"} />
+                    <DecisionRow label="Saved Global MM" value={savedGlobal} />
+                    <DecisionRow label="Runtime Mode" value={provenance?.runtimeMode ?? "UNKNOWN"} />
+                    <DecisionRow label="Runtime Available" value={provenance ? (provenance.runtimeAvailable ? "YES" : "NO") : "UNKNOWN"} />
+                    <DecisionRow label="Effective Revision" value={provenance?.effectiveRevision ?? "UNKNOWN"} />
+                    <DecisionRow label="Effective Rules" value={Array.isArray(provenance?.effectiveRules) ? String(provenance.effectiveRules.length) : "UNKNOWN"} />
+                    <DecisionRow label="Executed Authority" value={provenance?.executionAuthority ?? "UNKNOWN"} />
+                    <DecisionRow label="Executed Decision" value={provenance?.executionDecision ?? "UNKNOWN"} />
+                    <DecisionRow label="Executed At" value={provenance?.executionTimestamp ?? "UNKNOWN"} />
+                    <DecisionRow label="Current Runtime" value={monitoring?.currentRuntime ?? "UNKNOWN"} />
+                    <DecisionRow label="Current MM Block" value={monitoring?.currentMMBlock ?? "UNKNOWN"} />
                 </dl>
             </section>
 

@@ -89,6 +89,7 @@ class ExecutionRuntime:
         self.handoff_blocked_reason = None
         self.handoff_signal = None
         self.handoff_live_block_reasons = []
+        self.handoff_result = None
         self.execution_governance_reached = False
         self.current_runtime_symbol_context = None
 
@@ -164,6 +165,7 @@ class ExecutionRuntime:
             "handoffBlockedReason": self.handoff_blocked_reason,
             "handoffLiveBlockReasons": self.handoff_live_block_reasons,
             "handoffSignal": self.handoff_signal,
+            "handoffResult": self.handoff_result,
         }
 
     def mark_execution_governance_reached(self):
@@ -245,12 +247,35 @@ class ExecutionRuntime:
 
             try:
 
-                self.engine.submit_signal(
+                submit_result = self.engine.submit_signal(
                     adapter_output
                 )
 
-                self.handoff_executed = True
-                self.handoff_blocked_reason = None
+                self.handoff_result = (
+                    submit_result
+                    if isinstance(submit_result, dict)
+                    else None
+                )
+
+                rejected = bool(
+                    isinstance(submit_result, dict)
+                    and (
+                        submit_result.get("submitted") is False
+                        or submit_result.get("success") is False
+                    )
+                )
+
+                if rejected:
+                    # A rejected LIVE entry was never submitted to the
+                    # exchange. It must never be recorded as ORDER_SUBMITTED.
+                    self.handoff_executed = False
+                    self.handoff_blocked_reason = (
+                        submit_result.get("reason")
+                        or "LIVE_ENTRY_REJECTED"
+                    )
+                else:
+                    self.handoff_executed = True
+                    self.handoff_blocked_reason = None
 
             except Exception as e:
 
@@ -279,12 +304,21 @@ class ExecutionRuntime:
             submit_result = self.engine.submit_signal(
                 adapter_output
             )
+            self.handoff_result = (
+                submit_result
+                if isinstance(submit_result, dict)
+                else None
+            )
             paper_orders_after = len(
                 getattr(self.engine, "paper_orders", []) or []
             )
-            rejected = (
+            rejected = bool(
                 isinstance(submit_result, dict)
-                and submit_result.get("allowed") is False
+                and (
+                    submit_result.get("allowed") is False
+                    or submit_result.get("submitted") is False
+                    or submit_result.get("success") is False
+                )
             )
             self.handoff_executed = (
                 not rejected
@@ -945,6 +979,7 @@ class ExecutionRuntime:
         self.handoff_blocked_reason = None
         self.handoff_signal = None
         self.handoff_live_block_reasons = []
+        self.handoff_result = None
         self.execution_governance_reached = False
         self.current_runtime_symbol_context = runtime_symbol_context
 
@@ -1230,7 +1265,18 @@ class ExecutionRuntime:
                 "EXECUTION",
                 execution_status,
                 self.handoff_blocked_reason,
-                {"orderId": order_id},
+                {
+                    "orderId": order_id,
+                    "submitted": bool(self.handoff_executed),
+                    "executionTraceState": (
+                        "ORDER_FILLED"
+                        if mode == "PAPER" and self.handoff_executed
+                        else "ORDER_SUBMITTED"
+                        if mode == "LIVE" and self.handoff_executed
+                        else "EXECUTION_REJECTED"
+                    ),
+                    "handoffResult": self.handoff_result,
+                },
             )
             if (
                 self.handoff_executed
