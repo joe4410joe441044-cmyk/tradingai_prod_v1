@@ -97,7 +97,7 @@ export function usePropConfiguration({
     let cancelled = false;
     async function loadCatalog() {
       try {
-        const response = await api.getPropProviders({ timeoutMs: null });
+        const response = await api.getPropProviders();
         if (cancelled) return;
         if (response?.catalog) {
           setCatalog(response.catalog);
@@ -145,7 +145,6 @@ export function usePropConfiguration({
     try {
       const response = await api.getPropConfiguration(
         { providerId: provider, challengeId: challenge, phaseId: phase, accountId },
-        { timeoutMs: null },
       );
       if (requestId.current !== id) return null;
       const next = response?.configuration ?? null;
@@ -196,7 +195,7 @@ export function usePropConfiguration({
       try {
         const expectedRevision = configuration?.configurationRevision ?? 0;
         const payload = createBackendWritePayload(draft, expectedRevision, accountId);
-        const response = await api.updatePropConfiguration(payload, { timeoutMs: null });
+        const response = await api.updatePropConfiguration(payload);
         const next = response?.configuration ?? null;
         setConfiguration(next);
         setConflict(null);
