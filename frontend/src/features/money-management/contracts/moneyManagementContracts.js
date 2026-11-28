@@ -377,6 +377,87 @@ export function normalizeMoneyManagementMetrics(raw) {
   });
 }
 
+export const MONEY_MANAGEMENT_EFFECTIVE_RULES = Object.freeze([
+  "dailyLoss",
+  "weeklyLoss",
+  "monthlyLoss",
+  "maximumDrawdown",
+  "riskPerTrade",
+  "totalExposure",
+  "singleSymbolExposure",
+  "maximumPositionNotional",
+  "maximumLeverage",
+  "compounding",
+  "smallAccount",
+]);
+
+export const MONEY_MANAGEMENT_QUARANTINED_RULES = Object.freeze([
+  "profitLock",
+  "cooldowns",
+  "recoveryMultipliers",
+  "multiBot",
+]);
+
+const AUTHORITY_SOURCES = Object.freeze([
+  "PERSISTED",
+  "LEGACY_UNKNOWN",
+  "UNSET",
+  "CORRUPT",
+  "RUNTIME_ONLY",
+]);
+
+function normalizeMoneyManagementAuthority(raw) {
+  if (raw === null || raw === undefined) return null;
+  const value = object(raw, "configuration.authority");
+  const rules = object(value.rules, "configuration.authority.rules");
+  const normalizedRules = {};
+  for (const key of [
+    ...MONEY_MANAGEMENT_EFFECTIVE_RULES,
+    ...MONEY_MANAGEMENT_QUARANTINED_RULES,
+  ]) {
+    normalizedRules[key] = rules[key] === true;
+  }
+  const ruleStates = {};
+  if (value.ruleStates && typeof value.ruleStates === "object") {
+    for (const key of Object.keys(normalizedRules)) {
+      ruleStates[key] =
+        typeof value.ruleStates[key] === "string"
+          ? value.ruleStates[key]
+          : "UNKNOWN";
+    }
+  }
+  return Object.freeze({
+    schemaVersion: text(
+      value.schemaVersion,
+      "configuration.authority.schemaVersion",
+    ),
+    globalEnabled: bool(
+      value.globalEnabled,
+      "configuration.authority.globalEnabled",
+    ),
+    explicit: bool(value.explicit, "configuration.authority.explicit"),
+    source: AUTHORITY_SOURCES.includes(value.source)
+      ? value.source
+      : "UNKNOWN",
+    needsReconfirmation: bool(
+      value.needsReconfirmation,
+      "configuration.authority.needsReconfirmation",
+    ),
+    rules: Object.freeze(normalizedRules),
+    ruleStates: Object.freeze(ruleStates),
+    effectiveRules: Object.freeze(
+      Array.isArray(value.effectiveRules)
+        ? value.effectiveRules.filter((key) => typeof key === "string")
+        : [],
+    ),
+    quarantinedRules: Object.freeze(
+      Array.isArray(value.quarantinedRules)
+        ? value.quarantinedRules.filter((key) => typeof key === "string")
+        : MONEY_MANAGEMENT_QUARANTINED_RULES,
+    ),
+  });
+}
+
 export function normalizeMoneyManagementConfiguration(raw) {
   const value = object(raw, "configuration");
   const source = text(value.source, "configuration.source");
@@ -484,6 +565,11 @@ export function normalizeMoneyManagementConfiguration(raw) {
       "configuration.smallAccountRequireManualSelection",
       true,
     ),
+    slippageReservePercent: value.slippageReservePercent === null
+      || value.slippageReservePercent === undefined
+      ? null
+      : decimal(value.slippageReservePercent, "configuration.slippageReservePercent"),
+    authority: normalizeMoneyManagementAuthority(value.authority),
     revision: positiveInteger(
       value.revision,
       "configuration.revision",
@@ -712,6 +798,9 @@ export function configurationDraftFromAuthoritative(configuration) {
   if (!configuration) return null;
   return Object.freeze({
     enabled: configuration.enabled,
+    ...(configuration.authority?.explicit
+      ? { rules: configuration.authority.rules }
+      : {}),
     dailyWarningPercent: configuration.dailyWarningPercent,
     dailyBlockPercent: configuration.dailyBlockPercent,
     weeklyWarningPercent: configuration.weeklyWarningPercent,
@@ -829,6 +918,22 @@ export function validateMoneyManagementConfigurationDraft(
   if (typeof draft.compoundingEnabled !== "boolean") {
     errors.compoundingEnabled = "INVALID_BOOLEAN";
   }
+  if (draft.rules !== undefined) {
+    if (!draft.rules || typeof draft.rules !== "object" || Array.isArray(draft.rules)) {
+      errors.rules = "INVALID_OBJECT";
+    } else {
+      const allowedRules = new Set([
+        ...MONEY_MANAGEMENT_EFFECTIVE_RULES,
+        ...MONEY_MANAGEMENT_QUARANTINED_RULES,
+      ]);
+      for (const [key, value] of Object.entries(draft.rules)) {
+        if (!allowedRules.has(key) || typeof value !== "boolean") {
+          errors.rules = "INVALID_RULE_TOGGLE";
+          break;
+        }
+      }
+    }
+  }
   for (const field of PERCENTAGE_FIELDS) {
     const maximum = ["totalExposurePercent", "singleSymbolExposurePercent"].includes(field) ? "500" : "100";
     if (!isStrictDecimalString(draft[field]) ||
@@ -921,6 +1026,18 @@ export function buildMoneyManagementConfigurationPayload(
   }
   return Object.freeze({
     enabled: draft.enabled,
+    ...(draft.rules
+      ? {
+          rules: Object.freeze(
+            Object.fromEntries(
+              Object.entries(draft.rules).map(([key, value]) => [
+                key,
+                value === true,
+              ]),
+            ),
+          ),
+        }
+      : {}),
     dailyWarningPercent: draft.dailyWarningPercent,
     dailyBlockPercent: draft.dailyBlockPercent,
     weeklyWarningPercent: draft.weeklyWarningPercent,

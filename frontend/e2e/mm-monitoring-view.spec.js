@@ -29,6 +29,9 @@ async function setup(page, { mode = "PAPER", freshness = "LAST_KNOWN", unavailab
         await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
     });
     await page.goto("/e2e/support/mm-monitoring-harness.html");
+    // The MM page owns five tabs; Monitoring lives behind the MONITORING tab.
+    // Open it before asserting monitoring-only regions.
+    await page.getByRole("tab", { name: /MONITORING/ }).click();
     return { requests, settings };
 }
 const selector = page => page.getByRole("group", { name: "Monitoring View authority", exact: true });
@@ -82,7 +85,7 @@ for (const freshness of ["LAST_KNOWN", "STALE"]) {
         await expect(view).toContainText("REAL_LIVE_ACCOUNT_EQUITY");
         await expect(summary(page)).toContainText("Realized PnL Today");
         await expect(summary(page)).toContainText("22.50");
-        await expect(page.getByText("Maximum Drawdown Limit", { exact: true })).toBeVisible();
+        await expect(summary(page)).toContainText("Snapshot Drawdown");
         await expect(summary(page)).not.toContainText("ENTRY ALLOWED");
         await selector(page).getByRole("button", { name: "PAPER", exact: true }).click();
         await expect(summary(page)).toContainText("Realized PnL (Engine Reported)");
@@ -105,20 +108,23 @@ test("delayed LIVE transition clears PAPER and rapid switching cannot cross-popu
 test("audit UNKNOWN is independent and retains legacy event; periods preserve View", async ({ page }) => {
     const { requests } = await setup(page);
     await expect(summary(page)).toContainText("101.25");
-    await page.locator("summary").filter({ hasText: "Runtime History（実行履歴）" }).click();
+    // Runtime History lives on the ANALYSIS tab in the tabbed MM page.
+    await page.getByRole("tab", { name: /ANALYSIS/ }).click();
     const audit = page.getByRole("group", { name: "Runtime History authority", exact: true });
     await expect(audit.getByRole("button", { name: "ALL", exact: true })).toHaveAttribute("aria-pressed", "true");
     await audit.getByRole("button", { name: "UNKNOWN / LEGACY", exact: true }).click();
     await expect.poll(() => requests.some(r => r.query.authority === "UNKNOWN")).toBeTruthy();
     await expect(page.locator(".mm-runtime-timeline")).toContainText("UNKNOWN / LEGACY");
     await expect(page.locator(".mm-runtime-timeline li")).toHaveCount(1);
+    await expect(audit.getByRole("button", { name: "UNKNOWN / LEGACY", exact: true })).toHaveAttribute("aria-pressed", "true");
+    // Return to the Monitoring tab for the graph-period View persistence.
+    await page.getByRole("tab", { name: /MONITORING/ }).click();
     await selector(page).getByRole("button", { name: "LIVE", exact: true }).click();
     await expect(summary(page)).toContainText("202.50");
     for (const period of ["7D", "30D", "ALL"]) {
         await page.getByRole("group", { name: "Graph period", exact: true }).getByRole("button", { name: period, exact: true }).click();
         await expect(selector(page).getByRole("button", { name: "LIVE", exact: true })).toHaveAttribute("aria-pressed", "true");
     }
-    await expect(audit.getByRole("button", { name: "UNKNOWN / LEGACY", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 for (const width of [390, 760, 1100]) {
     test(`selector and graph controls remain separate at ${width}px`, async ({ page }) => {

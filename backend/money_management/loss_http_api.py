@@ -96,6 +96,17 @@ from .config_persistence import (
     normalize_small_account_symbol,
     validate_small_account_profile,
 )
+from .authority import (
+    ALL_RULE_KEYS,
+    MoneyManagementAuthority,
+    MoneyManagementAuthoritySource,
+    build_authority,
+    build_default_authority,
+    build_legacy_authority,
+    get_authority,
+    rule_evaluation_states,
+    set_authority,
+)
 
 
 APPLICATION_STATE_ATTRIBUTE = "money_management_http_boundary"
@@ -302,6 +313,7 @@ class MoneyManagementConfigurationResponse:
     small_account_require_no_pending: bool = True
     small_account_require_manual_selection: bool = True
     slippage_reserve_percent: Optional[Decimal] = None
+    authority: Optional[object] = None
 
     def to_dict(self):
         return {
@@ -341,6 +353,7 @@ class MoneyManagementConfigurationResponse:
             "smallAccountRequireNoPending": self.small_account_require_no_pending,
             "smallAccountRequireManualSelection": self.small_account_require_manual_selection,
             "slippageReservePercent": _serialize(self.slippage_reserve_percent),
+            "authority": self.authority,
             "revision": self.revision,
             "source": self.source,
             "updatedAt": _serialize(self.updated_at),
@@ -561,6 +574,7 @@ _REQUEST_FIELDS = frozenset((
     *_BASE_CONFIG_FIELDS,
     *_SMALL_ACCOUNT_FIELDS,
     "enabled",
+    "rules",
     "expectedRevision",
 ))
 
@@ -726,10 +740,34 @@ class MoneyManagementHttpBoundary:
         self._configuration_updated_at = self._now()
         self._recovery_in_progress = False
         self._lock = RLock()
+        self._authority = get_authority(app)
+        if self._authority is None:
+            # Legacy call sites without a persisted authority provider keep
+            # their existing runtime-derived behaviour, labelled honestly.
+            self._authority = build_authority(
+                global_enabled=self._enabled,
+                rules={key: True for key in ALL_RULE_KEYS},
+                source=MoneyManagementAuthoritySource.RUNTIME_ONLY,
+            )
         self._seed_persisted_configuration()
 
+    def _authority_payload(self, base_config=None):
+        authority = self._authority
+        payload = authority.to_dict()
+        payload["ruleStates"] = rule_evaluation_states(
+            authority, base_config
+        )
+        payload["runtimeEffective"] = "UNKNOWN"
+        if authority.is_explicitly_disabled:
+            payload["entryEffect"] = "MM_DISABLED"
+        elif authority.needs_reconfirmation:
+            payload["entryEffect"] = "AUTHORITY_UNKNOWN"
+        else:
+            payload["entryEffect"] = "MM_EVALUATED"
+        return payload
+
     def _seed_persisted_configuration(self):
-        """Rehydrate the authoritative loss policy from durable state.
+        """Rehydrate the authoritative loss policy and user authority.
 
         The persisted base configuration owns the loss limits. It is loaded
         before any runtime default can be presented as authoritative, and the
@@ -741,9 +779,28 @@ class MoneyManagementHttpBoundary:
         try:
             state = self._config_store.load()
         except Exception:
+            self._authority = build_authority(
+                global_enabled=False,
+                rules={},
+                source=MoneyManagementAuthoritySource.CORRUPT,
+            )
+            self._enabled = False
+            set_authority(self._app, self._authority)
             return
         if state is None:
+            self._authority = build_default_authority()
+            self._enabled = False
+            set_authority(self._app, self._authority)
             return
+        authority = state.authority
+        if authority is None:
+            # Legacy v1 envelope: never guess an explicit ON/OFF.
+            authority = build_legacy_authority(global_enabled=False)
+        self._authority = authority
+        set_authority(self._app, authority)
+        # The persisted user ON/OFF wins over environment defaults. Legacy /
+        # missing / corrupt authority is not an explicit ON.
+        self._enabled = authority.global_enabled
         try:
             persisted = loss_limit_config_from_money_management_config(
                 state.config
@@ -792,7 +849,16 @@ class MoneyManagementHttpBoundary:
         store = self._timeline_recorder.store.monitoring if self._timeline_recorder else None
         # Durable observations are last-known, never a claim of active runtime.
         # This path deliberately needs no runtime, capital or execution provider.
-        return monitoring_response(store, view_authority, self._now())
+        response = monitoring_response(store, view_authority, self._now())
+        # Provenance separation: saved authority, current runtime (unknown for a
+        # last-known view), and historical decisions are distinct.
+        response["authority"] = self._authority_payload()
+        response["currentRuntime"] = "UNKNOWN"
+        response["historicalDecision"] = (
+            "LAST_KNOWN" if response.get("snapshot") else "UNAVAILABLE"
+        )
+        response["currentMMBlock"] = "UNKNOWN"
+        return response
 
     @property
     def configuration_revision(self):
@@ -916,6 +982,7 @@ class MoneyManagementHttpBoundary:
             small_account_require_no_pending=base_config.small_account_require_no_pending if base_config is not None else True,
             small_account_require_manual_selection=base_config.small_account_require_manual_selection if base_config is not None else True,
             slippage_reserve_percent=base_config.slippage_reserve_percent if base_config is not None else None,
+            authority=self._authority_payload(base_config),
         )
 
     def get_configuration(self):
@@ -1540,7 +1607,8 @@ class MoneyManagementHttpBoundary:
             else False
         )
         execution_allowed = bool(
-            available
+            enabled
+            and available
             and projection is not None
             and projection.entry_permission is LossEntryPermission.ALLOW
             and projection.new_entry_allowed is True
@@ -1554,7 +1622,9 @@ class MoneyManagementHttpBoundary:
             )
         )
         safe_reason = None
-        if not enabled:
+        if self._authority.needs_reconfirmation:
+            safe_reason = "MONEY_MANAGEMENT_AUTHORITY_UNKNOWN"
+        elif not enabled:
             safe_reason = "MONEY_MANAGEMENT_DISABLED"
         elif not registration_ready:
             safe_reason = "MONEY_MANAGEMENT_NOT_REGISTERED"
@@ -2067,6 +2137,30 @@ class MoneyManagementHttpBoundary:
                 "CONFIGURATION_INVALID",
                 "Enabled must be a strict boolean.",
             )
+        rules_update = None
+        if "rules" in payload:
+            raw_rules = payload["rules"]
+            if not isinstance(raw_rules, Mapping):
+                self._error(
+                    422,
+                    "CONFIGURATION_INVALID",
+                    "Rules must be a JSON object.",
+                )
+            if set(raw_rules) - set(ALL_RULE_KEYS):
+                self._error(
+                    422,
+                    "CONFIGURATION_INVALID",
+                    "Rules contain unsupported fields.",
+                )
+            rules_update = {}
+            for key, value in raw_rules.items():
+                if type(value) is not bool:
+                    self._error(
+                        422,
+                        "CONFIGURATION_INVALID",
+                        "Each rule switch must be a strict boolean.",
+                    )
+                rules_update[key] = value
         normalized = {}
         try:
             for external, internal in _CONFIG_FIELDS.items():
@@ -2133,6 +2227,7 @@ class MoneyManagementHttpBoundary:
             enabled if "enabled" in payload else None,
             normalized,
             base_update,
+            rules_update,
         )
 
     def _set_application_enabled(self, enabled):
@@ -2229,6 +2324,7 @@ class MoneyManagementHttpBoundary:
             enabled_update,
             normalized,
             base_update,
+            rules_update,
         ) = self._normalize_update(payload)
         now = self._now()
         with self._lock:
@@ -2256,9 +2352,46 @@ class MoneyManagementHttpBoundary:
                     "Money Management runtime is unavailable.",
                     True,
                 )
-            target_enabled = (
-                self._enabled if enabled_update is None else enabled_update
+            previous_authority = self._authority
+            # A threshold-only edit (or a client echoing the current global
+            # switch) is not an explicit authority decision. From a legacy /
+            # missing / corrupt state, only a rule toggle or a rules+global
+            # snapshot creates PERSISTED authority. An explicit authority may
+            # change its global switch on its own.
+            authority_explicit_update = bool(
+                rules_update is not None
+                or (
+                    enabled_update is not None
+                    and (
+                        previous_authority.explicit
+                        or previous_authority.source
+                        is MoneyManagementAuthoritySource.RUNTIME_ONLY
+                    )
+                )
             )
+            if authority_explicit_update:
+                if enabled_update is not None:
+                    target_enabled = enabled_update
+                elif previous_authority.explicit:
+                    target_enabled = previous_authority.global_enabled
+                else:
+                    # A rule-only edit is still an explicit user choice; it
+                    # does not silently keep a legacy/unknown global state.
+                    target_enabled = True
+                target_rules = {
+                    key: previous_authority.rule_saved_enabled(key)
+                    for key in ALL_RULE_KEYS
+                }
+                if rules_update:
+                    target_rules.update(rules_update)
+                target_authority = build_authority(
+                    global_enabled=target_enabled,
+                    rules=target_rules,
+                    source=MoneyManagementAuthoritySource.PERSISTED,
+                )
+            else:
+                target_enabled = self._enabled
+                target_authority = previous_authority
             if target_enabled and self._base_registration is None:
                 self._error(
                     503,
@@ -2333,6 +2466,7 @@ class MoneyManagementHttpBoundary:
                 candidate == self._configuration
                 and target_enabled == self._enabled
                 and base_candidate == current_base_config
+                and target_authority == previous_authority
             ):
                 status = self.get_status()
                 return MoneyManagementConfigurationUpdateResponse(
@@ -2348,7 +2482,11 @@ class MoneyManagementHttpBoundary:
             )
             if self._config_store is not None and persist_config is not None:
                 try:
-                    self._config_store.save(persist_config, next_revision)
+                    self._config_store.save(
+                        persist_config,
+                        next_revision,
+                        authority=target_authority,
+                    )
                 except Exception:
                     self._error(
                         503,
@@ -2369,6 +2507,8 @@ class MoneyManagementHttpBoundary:
                     True,
                 )
             self._configuration = candidate
+            self._authority = target_authority
+            set_authority(self._app, target_authority)
             if (
                 base_candidate is not None
                 and base_candidate != current_base_config

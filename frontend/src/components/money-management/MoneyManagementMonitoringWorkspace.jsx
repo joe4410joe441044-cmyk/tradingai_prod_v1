@@ -4,6 +4,7 @@ import MoneyManagementRiskStateCard from "./MoneyManagementRiskStateCard";
 import MoneyManagementRuntimeSummarySection from "./MoneyManagementRuntimeSummarySection";
 import MoneyManagementTopSummarySection from "./MoneyManagementTopSummarySection";
 import { MM_PROFILE } from "../../features/money-management/view/moneyManagementAuthorityViewModel.js";
+import { createMonitoringViewModel } from "../../features/money-management/view/moneyManagementMonitoringViewModel.js";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
 
 function DecisionRow({ label, value, tone = "muted" }) {
@@ -29,6 +30,10 @@ export default function MoneyManagementMonitoringWorkspace({
     viewAuthority,
     viewModel,
 }) {
+    // Capital / Risk / Exposure / Performance on the Monitoring tab must come
+    // from the selected PAPER or LIVE monitoring snapshot, never from the
+    // other authority's runtime status.
+    const monitoringViewModel = createMonitoringViewModel(monitoring);
     return (
         <div className="mm-monitoring-workspace">
             {profile === MM_PROFILE.PROP_CHALLENGE && (
@@ -84,7 +89,7 @@ export default function MoneyManagementMonitoringWorkspace({
                 history={monitoring}
                 viewAuthority={viewAuthority}
             />
-            <MoneyManagementTopSummarySection viewModel={viewModel} />
+            <MoneyManagementTopSummarySection viewModel={monitoringViewModel} />
             <MoneyManagementRuntimeSummarySection viewModel={viewModel} />
             <MoneyManagementRiskStateCard viewModel={viewModel} />
         </div>

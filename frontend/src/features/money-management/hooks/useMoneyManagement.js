@@ -339,9 +339,15 @@ export function useMoneyManagement({
       (key) => authoritative[key] !== draft[key],
     );
     if (smallAccountDirty) return undefined;
-    const hasChanges = Object.keys(authoritative).some(
-      (key) => authoritative[key] !== draft[key],
-    );
+    const hasChanges = Object.keys(authoritative).some((key) => {
+      if (key === "rules") {
+        return (
+          JSON.stringify(authoritative.rules ?? {})
+          !== JSON.stringify(draft.rules ?? {})
+        );
+      }
+      return authoritative[key] !== draft[key];
+    }) || (!("rules" in authoritative) && "rules" in draft);
     if (!hasChanges) return undefined;
     const validation = validateMoneyManagementConfigurationDraft(
       draft,

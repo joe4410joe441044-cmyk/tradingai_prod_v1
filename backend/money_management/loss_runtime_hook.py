@@ -7,6 +7,7 @@ from threading import RLock
 from typing import Optional, Tuple
 
 from .enums import TradingMode
+from .authority import get_authority
 from .loss_application_models import (
     ApplicationLifecycleState,
     CompositionReadinessStatus,
@@ -753,6 +754,7 @@ def register_money_management_runtime_hook(
         evaluation_bridge = LossRuntimeEvaluationBridge(
             config=persisted_base_config,
             trading_mode_provider=runtime_trading_mode,
+            loss_rules_provider=lambda: get_authority(app),
         )
         dispatcher = LossRuntimeUpdateDispatcher(
             source, evaluation_bridge=evaluation_bridge

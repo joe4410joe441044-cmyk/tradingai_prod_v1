@@ -100,7 +100,16 @@ from backend.money_management.loss_http_api import (
 )
 from backend.money_management.config_persistence import (
     MoneyManagementConfigStore,
+    MoneyManagementConfigPersistenceError,
     load_or_default_money_management_config,
+)
+from backend.money_management.authority import (
+    MoneyManagementAuthoritySource,
+    build_authority,
+    build_default_authority,
+    build_legacy_authority,
+    get_authority,
+    set_authority,
 )
 from backend.api.recorder_proxy import (
     create_recorder_proxy_router,
@@ -543,19 +552,45 @@ async def startup_event():
     add_log("🔥 API STARTED")
     add_log("🧠 Production Execution Cognition Runtime Active")
     mm_config_store = MoneyManagementConfigStore()
+    try:
+        mm_state = mm_config_store.load()
+        mm_load_error = False
+    except MoneyManagementConfigPersistenceError:
+        # A corrupt store is not an explicit OFF and must not be treated safe.
+        mm_state = None
+        mm_load_error = True
+    if mm_load_error:
+        mm_authority = build_authority(
+            global_enabled=False,
+            rules={},
+            source=MoneyManagementAuthoritySource.CORRUPT,
+        )
+        mm_base_config = load_or_default_money_management_config(
+            store=mm_config_store
+        )
+    elif mm_state is None:
+        mm_authority = build_default_authority()
+        mm_base_config = load_or_default_money_management_config(
+            store=mm_config_store
+        )
+    else:
+        mm_authority = mm_state.authority or build_legacy_authority(
+            global_enabled=False
+        )
+        mm_base_config = mm_state.config
+    set_authority(app, mm_authority)
     startup_money_management_application(
         app,
-        base_configuration_factory=(
-            lambda: load_or_default_money_management_config(
-                store=mm_config_store
-            )
-        ),
+        base_configuration=mm_base_config,
         logger=logger,
     )
     start_money_management_cash_flow_runtime(app, logger=logger)
     saved_mm_config_provider = lambda: get_money_management_config(app)
     get_bot_manager().configure_money_management_config_provider(
         saved_mm_config_provider
+    )
+    get_bot_manager().configure_money_management_authority_provider(
+        lambda: get_authority(app)
     )
     get_bot_manager().configure_production_ams_read_model(
         saved_mm_config_provider
@@ -584,6 +619,7 @@ async def startup_event():
     register_money_management_execution_entry_gate(
         app,
         get_bot_manager,
+        authority_provider=lambda: get_authority(app),
     )
     try:
         from backend.supervisor.supervisor_control_plane import get_control_plane
@@ -724,6 +760,8 @@ if _auth_configured:
         "/api/bot/set_mode",
         "/api/bot/paper-account/capital",
         "/api/money-management/configuration",
+        "/api/money-management/recovery",
+        "/api/money-management/recovery/accounting-rebase",
         "/api/money-management/recovery/live-peak-authority",
         "/api/parameter-settings/configuration",
         "/api/parameter-settings/persist-baseline",

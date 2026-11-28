@@ -14,10 +14,16 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Optional
 
+from .authority import (
+    MoneyManagementAuthority,
+    build_default_authority,
+    parse_authority,
+)
 from .enums import MoneyManagementProfile, TradingMode
 from .models import MoneyManagementConfig
 
-CONFIG_PERSISTENCE_SCHEMA_VERSION = 1
+CONFIG_PERSISTENCE_SCHEMA_VERSION = 2
+LEGACY_CONFIG_PERSISTENCE_SCHEMA_VERSION = 1
 DEFAULT_CONFIG_RELATIVE_PATH = ("logs", "runtime", "money_management_config.json")
 CONFIG_PATH_ENVIRONMENT_VARIABLE = "TRADINGAI_MONEY_MANAGEMENT_CONFIG_PATH"
 
@@ -201,6 +207,7 @@ class MoneyManagementConfigState:
     config: MoneyManagementConfig
     config_revision: int
     updated_at: datetime
+    authority: Optional[MoneyManagementAuthority] = None
 
     def __post_init__(self):
         if not isinstance(self.config, MoneyManagementConfig):
@@ -208,6 +215,10 @@ class MoneyManagementConfigState:
         if type(self.config_revision) is not int or self.config_revision < 1:
             raise ValueError("config_revision must be a positive integer")
         object.__setattr__(self, "updated_at", _utc(self.updated_at))
+        if self.authority is not None and not isinstance(
+            self.authority, MoneyManagementAuthority
+        ):
+            raise TypeError("authority must be MoneyManagementAuthority")
 
 
 def _parse_decimal(name, value):
@@ -287,23 +298,32 @@ def _config_from_mapping(mapping):
         ) from exc
 
 
-def build_envelope(config, config_revision, updated_at):
+def build_envelope(config, config_revision, updated_at, authority=None):
     if not isinstance(config, MoneyManagementConfig):
         raise TypeError("MoneyManagementConfig required")
     if type(config_revision) is not int or config_revision < 1:
         raise ValueError("config_revision must be a positive integer")
+    if authority is None:
+        authority = build_default_authority()
+    if not isinstance(authority, MoneyManagementAuthority):
+        raise TypeError("MoneyManagementAuthority required")
     return {
         "schemaVersion": CONFIG_PERSISTENCE_SCHEMA_VERSION,
         "configRevision": config_revision,
         "updatedAt": _format_timestamp(updated_at),
         "config": config.to_dict(),
+        "authority": authority.to_dict(),
     }
 
 
 def parse_envelope(envelope):
     if not isinstance(envelope, dict):
         raise MoneyManagementConfigCorruptError("persisted envelope must be an object")
-    if envelope.get("schemaVersion") != CONFIG_PERSISTENCE_SCHEMA_VERSION:
+    schema_version = envelope.get("schemaVersion")
+    if schema_version not in (
+        LEGACY_CONFIG_PERSISTENCE_SCHEMA_VERSION,
+        CONFIG_PERSISTENCE_SCHEMA_VERSION,
+    ):
         raise MoneyManagementConfigCorruptError("unsupported configuration schema version")
     revision = envelope.get("configRevision")
     if type(revision) is not int or revision < 1:
@@ -316,7 +336,19 @@ def parse_envelope(envelope):
         raise MoneyManagementConfigCorruptError(
             "persisted small-account configuration is unsafe"
         ) from exc
-    return MoneyManagementConfigState(config, revision, updated_at)
+    authority = None
+    if schema_version == LEGACY_CONFIG_PERSISTENCE_SCHEMA_VERSION:
+        # Legacy envelopes never recorded explicit ON/OFF. They are read
+        # without being treated as either an explicit enable or disable.
+        authority = None
+    else:
+        try:
+            authority = parse_authority(envelope.get("authority"))
+        except (TypeError, ValueError) as exc:
+            raise MoneyManagementConfigCorruptError(
+                "persisted authority is invalid"
+            ) from exc
+    return MoneyManagementConfigState(config, revision, updated_at, authority)
 
 
 def _fsync_directory(directory):
@@ -418,13 +450,15 @@ class MoneyManagementConfigStore:
             ) from exc
         return parse_envelope(envelope)
 
-    def save(self, config, config_revision):
+    def save(self, config, config_revision, authority=None):
         if not isinstance(config, MoneyManagementConfig):
             raise TypeError("MoneyManagementConfig required")
         if type(config_revision) is not int or config_revision < 1:
             raise ValueError("config_revision must be a positive integer")
         validate_small_account_profile(config)
-        envelope = build_envelope(config, config_revision, self._now())
+        envelope = build_envelope(
+            config, config_revision, self._now(), authority=authority
+        )
         payload = json.dumps(
             envelope,
             ensure_ascii=True,

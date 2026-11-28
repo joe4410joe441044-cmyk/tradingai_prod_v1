@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { MONEY_MANAGEMENT_CONFIGURATION_SECTION } from "../../features/money-management/view/moneyManagementInteractionViewModel.js";
 import MoneyManagementConfigurationCard from "./MoneyManagementConfigurationCard";
+import MoneyManagementGlobalAuthorityCard from "./MoneyManagementGlobalAuthorityCard";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
 
 function readValue(source, key) {
@@ -116,6 +117,11 @@ export default function MoneyManagementConfigurationWorkspace({
             aria-label="NORMAL TRADING Money Management configuration"
             className="mm-config-workspace"
         >
+            <MoneyManagementGlobalAuthorityCard
+                configuration={configuration}
+                draft={draft}
+                moneyManagement={moneyManagement}
+            />
             <div className="mm-normal-config-status" role="status">
                 <div>
                     <span>CONFIGURATION TARGET（設定対象）</span>
