@@ -51,11 +51,16 @@ def create_hyro_trial_read_router(
         try:
             snapshot = snapshot_reader.latest(target) if target is not None else snapshot_reader.latest()
         except HyroSavedSnapshotError as error:
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=error.status_code,
                 content={"ok": False, "error": {"code": error.safe_code}},
             )
-        return JSONResponse(status_code=200, content={"ok": True, "snapshot": snapshot})
+        else:
+            response = JSONResponse(status_code=200, content={"ok": True, "snapshot": snapshot})
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Vary"] = "Cookie"
+        return response
 
     @router.post("/refresh")
     def refresh(

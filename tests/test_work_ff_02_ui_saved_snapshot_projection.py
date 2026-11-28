@@ -337,12 +337,16 @@ def test_saved_snapshot_endpoint_returns_safe_projection_and_safe_error():
     assert response.status_code == 200
     assert response.json()["ok"] is True
     assert response.json()["snapshot"]["dataSource"] == "SAVED_SNAPSHOT"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["pragma"] == "no-cache"
+    assert response.headers["vary"] == "Cookie"
     assert service.calls == 1
 
     failed = SnapshotService(error=HyroSavedSnapshotError("HYRO_SNAPSHOT_NOT_FOUND", 404))
     response = TestClient(app_for(failed)).get(PATH)
     assert response.status_code == 404
     assert response.json() == {"ok": False, "error": {"code": "HYRO_SNAPSHOT_NOT_FOUND"}}
+    assert response.headers["cache-control"] == "private, no-store"
 
 
 def test_documented_cc_acceptance_artifact_integrity_if_present():
