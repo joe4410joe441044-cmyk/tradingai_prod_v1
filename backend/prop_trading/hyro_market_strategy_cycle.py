@@ -1090,6 +1090,67 @@ def select_executable_candidates(
     )
 
 
+def selection_from_provider_result(
+    result: Any,
+    observations: Sequence[MarketObservation],
+    *,
+    now: datetime,
+    requested_leverage: Decimal,
+    max_contract_age_seconds: int = DEFAULT_MAX_CONTRACT_AGE_SECONDS,
+) -> ExecutableSelection:
+    """Bind a Work FF-02 provider selection to the existing CC executable selection.
+
+    The provider result is the market-selection authority; the existing CC
+    execution checks are still applied to the provider-selected symbol so a
+    previously selected candidate can never bypass execution-time validation.
+    """
+
+    now = _utc(now)
+    ranked_symbols = tuple(str(item) for item in (getattr(result, "ranked_symbols", ()) or ()))
+    raw_status = getattr(result, "status", None)
+    status_value = str(getattr(raw_status, "value", raw_status) or "")
+    selected_symbol = getattr(result, "selected_symbol", None)
+    if status_value != "SELECTED" or not selected_symbol:
+        mapped = (
+            SELECTION_NO_RANKABLE_MARKET
+            if status_value in {"NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET"}
+            else SELECTION_NO_EXECUTABLE_SYMBOL
+        )
+        reasons = tuple(str(item) for item in (getattr(result, "reason_codes", ()) or ()))
+        return ExecutableSelection(
+            status=mapped,
+            selected=None,
+            ranked_symbols=ranked_symbols,
+            market_eligible_symbols=ranked_symbols,
+            execution_eligible_symbols=(),
+            execution_rejections=(
+                {str(selected_symbol): reasons} if selected_symbol else {}
+            ),
+            ranking_status="RANKED_CANDIDATES_AVAILABLE",
+        )
+    by_symbol = {obs.symbol: obs for obs in observations}
+    observation = by_symbol.get(str(selected_symbol))
+    if observation is None:
+        return ExecutableSelection(
+            status=SELECTION_NO_EXECUTABLE_SYMBOL,
+            selected=None,
+            ranked_symbols=ranked_symbols,
+            market_eligible_symbols=ranked_symbols,
+            execution_eligible_symbols=(),
+            execution_rejections={
+                str(selected_symbol): ("PROVIDER_SELECTED_OBSERVATION_UNAVAILABLE",)
+            },
+            ranking_status="RANKED_CANDIDATES_AVAILABLE",
+        )
+    # Reuse the existing CC execution-time checks on the provider-selected symbol.
+    return select_executable_candidates(
+        (observation,),
+        now=now,
+        requested_leverage=requested_leverage,
+        max_contract_age_seconds=max_contract_age_seconds,
+    )
+
+
 def evaluate_strategy_signal(
     observation: MarketObservation | None,
     *,
@@ -1286,16 +1347,25 @@ def plan_entry_decision(
     excluded_symbols: Sequence[str] = (),
     loss_budget_remaining: Decimal | None = None,
     risk_budget_remaining: Decimal | None = None,
+    provider_selection: Any = None,
 ) -> EntryDecision:
     """Selection + strategy + MM decision with no side effects."""
 
     now = _utc(now)
-    selection = select_executable_candidates(
-        observations,
-        now=now,
-        requested_leverage=Decimal(str(policy.leverage)),
-        excluded_symbols=excluded_symbols,
-    )
+    if provider_selection is not None:
+        selection = selection_from_provider_result(
+            provider_selection,
+            observations,
+            now=now,
+            requested_leverage=Decimal(str(policy.leverage)),
+        )
+    else:
+        selection = select_executable_candidates(
+            observations,
+            now=now,
+            requested_leverage=Decimal(str(policy.leverage)),
+            excluded_symbols=excluded_symbols,
+        )
     if selection.status != SELECTION_SELECTED:
         return EntryDecision(
             status=(
@@ -1556,6 +1626,7 @@ def run_strategy_cycle(
     loss_budget_remaining: Decimal | None = None,
     risk_budget_remaining: Decimal | None = None,
     safety_exit_reason: str | None = None,
+    provider_selection: Any = None,
 ) -> StrategyCycleReport:
     """One connected cycle: select -> decide -> send -> reconcile -> exit -> flat.
 
@@ -1642,6 +1713,7 @@ def run_strategy_cycle(
         excluded_symbols=(),
         loss_budget_remaining=loss_budget_remaining,
         risk_budget_remaining=risk_budget_remaining,
+        provider_selection=provider_selection,
     )
     report = StrategyCycleReport(
         status=CYCLE_NO_EXECUTABLE_SYMBOL,

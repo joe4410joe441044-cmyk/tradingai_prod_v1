@@ -110,6 +110,9 @@ class ScannerCandidate:
     rejection_reasons: Tuple[ScannerRejectionReason, ...]
     capital_reason_codes: Tuple[str, ...]
     evaluated_at: datetime
+    market_eligible: bool = False
+    execution_eligible: bool = False
+    execution_eligibility: Optional[Mapping[str, object]] = None
 
     def to_dict(self):
         return {
@@ -117,6 +120,8 @@ class ScannerCandidate:
             "exchangeSymbol": self.exchange_symbol,
             "universeEligible": self.universe_eligible,
             "capitalEligible": self.capital_eligible,
+            "marketEligible": self.market_eligible,
+            "executionEligible": self.execution_eligible,
             "marketDataFresh": self.market_data_fresh,
             "tradable": self.tradable,
             "lastPrice": _encoded(self.last_price),
@@ -131,6 +136,10 @@ class ScannerCandidate:
             "scannerEligible": self.scanner_eligible,
             "rejectionReasons": _encoded(self.rejection_reasons),
             "capitalReasonCodes": list(self.capital_reason_codes),
+            "executionEligibility": (
+                _encoded(self.execution_eligibility)
+                if self.execution_eligibility is not None else None
+            ),
             "evaluatedAt": _encoded(self.evaluated_at),
         }
 
@@ -258,6 +267,11 @@ class MarketScanner:
         if ticker is not None and not valid_book:
             reasons.append(ScannerRejectionReason.INVALID_BID_ASK)
 
+        # MARKET_ELIGIBLE is an observation/data question only. Capital and
+        # order-entry authority are evaluated separately below so the two
+        # eligibility domains are never conflated.
+        market_eligible = not reasons
+
         if capital is None:
             reasons.append(ScannerRejectionReason.MM_UNAVAILABLE)
         else:
@@ -319,18 +333,47 @@ class MarketScanner:
         midpoint = ((ticker.best_ask + ticker.best_bid) / Decimal("2")) if valid_book else None
         spread_percent = (spread / midpoint * Decimal("100")) if midpoint else None
         eligible = not reasons
+        capital_eligible = bool(
+            eligibility and eligibility.eligible
+            and eligibility.calculation_allowed and eligibility.position_feasible
+        )
+        # EXECUTION_ELIGIBLE answers "can MM size a valid executable quantity
+        # now?" It deliberately ignores the MM entry lock: capital eligibility
+        # never authorizes an order. Observation, capital, policy and margin
+        # blockers do make execution ineligible.
+        execution_blockers = {
+            "CAPITAL_AUTHORITY_STALE", "CAPITAL_AUTHORITY_INCOMPLETE",
+            "POSITION_CAPACITY_EXHAUSTED", "LEVERAGE_AUTHORITY_INVALID",
+            "MINIMUM_ORDER_NOT_FEASIBLE", "POSITION_SIZE_ZERO",
+            "LIQUIDITY_INSUFFICIENT",
+        }
+        execution_eligible = bool(
+            market_eligible
+            and capital is not None and mm_fresh
+            and eligibility is not None
+            and eligibility.calculation_allowed
+            and eligibility.position_feasible
+            and not execution_blockers.intersection(capital_reasons)
+        )
+        execution_evidence = (
+            eligibility.to_dict() if eligibility is not None else None
+        )
+        if execution_evidence is not None:
+            execution_evidence = dict(execution_evidence)
+            execution_evidence["marketEligible"] = market_eligible
+            execution_evidence["executionEligible"] = execution_eligible
         return ScannerCandidate(
             metadata.canonical_symbol, metadata.exchange_symbol,
-            universe_fresh, bool(
-                eligibility and eligibility.eligible
-                and eligibility.calculation_allowed and eligibility.position_feasible
-            ),
+            universe_fresh, capital_eligible,
             ticker_fresh, metadata.is_tradable,
             ticker.last_price if ticker else None,
             ticker.best_bid if ticker else None, ticker.best_ask if ticker else None,
             ticker.bid_size if ticker else None, ticker.ask_size if ticker else None,
             spread, spread_percent, ticker.volume_activity if ticker else None,
             metadata, eligible, reasons, tuple(capital_reasons), now,
+            market_eligible=market_eligible,
+            execution_eligible=execution_eligible,
+            execution_eligibility=execution_evidence,
         )
 
     def _result(self, source, started, now, evaluated, global_reasons):
