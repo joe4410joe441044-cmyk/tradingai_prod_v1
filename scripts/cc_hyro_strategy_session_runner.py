@@ -45,6 +45,22 @@ from backend.accounts.models import (
     PropPhase,
     PropProgram,
 )
+from backend.auto_market_selection.hyro_official_data import (
+    BYBIT_DEMO_DATA_VENUE,
+    BybitDemoMarketDataProducer,
+    BybitDemoMarketSnapshot,
+    HyroOfficialUniverseProducer,
+    OfficialInstrumentAuthority,
+    OfficialInstrumentEvidence,
+)
+from backend.auto_market_selection.provider_universe import QuantityUnit
+from backend.execution.hyro_read_payload import instrument_constraints
+from backend.prop_trading.hyro_provider_runtime import (
+    HyroProviderSelectionRuntime,
+    OfficialAccountDetail,
+    official_account_inputs,
+    prop_evaluation_from_authority,
+)
 from backend.prop_trading.hyro_market_strategy_cycle import (
     InstrumentContract,
     MarketObservation,
@@ -93,6 +109,7 @@ class StrategySessionDependencies:
     risk_budget_remaining: Decimal | None = None
     max_universe_age_seconds: int = 120
     max_observations: int | None = None
+    provider_selection_runtime: Any = None
 
 
 class FixtureTransport:
@@ -220,6 +237,249 @@ def _identity() -> AccountIdentity:
     )
 
 
+def _fixture_time(value: object, fallback: datetime) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    else:
+        return fallback
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _fixture_decimal(value: object) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except Exception:
+        return None
+    return parsed if parsed.is_finite() else None
+
+
+def _fixture_quantity_unit(value: object) -> QuantityUnit:
+    text = str(value or "BASE_ASSET").strip().upper()
+    try:
+        return QuantityUnit(text)
+    except ValueError:
+        return QuantityUnit.UNKNOWN
+
+
+class _FixtureBybitDemoSource:
+    """Deterministic normalized Bybit Demo source; no transport or network."""
+
+    def __init__(
+        self, rows: Mapping[str, Mapping[str, Any]], *,
+        data_venue: str = BYBIT_DEMO_DATA_VENUE,
+    ) -> None:
+        self.rows = {
+            str(symbol).upper(): dict(row)
+            for symbol, row in (rows or {}).items()
+        }
+        self.data_venue = str(data_venue).strip().upper()
+
+    def snapshot(
+        self, symbols: Sequence[str], *, now: datetime,
+    ) -> Mapping[str, BybitDemoMarketSnapshot]:
+        produced: dict[str, BybitDemoMarketSnapshot] = {}
+        for symbol in symbols:
+            canonical = str(symbol).strip().upper()
+            row = self.rows.get(canonical)
+            if row is None:
+                continue
+            instrument_row = dict(row.get("instrument") or {})
+            instrument_row.setdefault("symbol", canonical)
+            constraints = instrument_constraints(instrument_row)
+            if canonical.endswith("USDT") and len(canonical) > 4:
+                default_base = canonical[:-4]
+                default_quote = "USDT"
+            else:
+                default_base = None
+                default_quote = None
+            produced[canonical] = BybitDemoMarketSnapshot(
+                symbol=canonical,
+                exchange_symbol=str(row.get("exchangeSymbol") or canonical),
+                observed_at=_fixture_time(row.get("observedAt"), now),
+                best_bid=_fixture_decimal(row.get("bestBid")),
+                best_ask=_fixture_decimal(row.get("bestAsk")),
+                bid_size=_fixture_decimal(row.get("bidSize")),
+                ask_size=_fixture_decimal(row.get("askSize")),
+                last_price=_fixture_decimal(row.get("lastPrice")),
+                activity_metric=_fixture_decimal(row.get("activity")),
+                sequence=(
+                    int(row["sequence"]) if row.get("sequence") is not None
+                    else None
+                ),
+                data_venue=self.data_venue,
+                category=str(row.get("category") or "linear"),
+                contract_type=str(
+                    row.get("contractType")
+                    or instrument_row.get("contractType")
+                    or "LinearPerpetual"
+                ),
+                base_asset=str(
+                    row.get("baseAsset") or default_base
+                ) if (row.get("baseAsset") or default_base) else None,
+                quote_asset=str(
+                    row.get("quoteAsset") or default_quote
+                ) if (row.get("quoteAsset") or default_quote) else None,
+                settle_asset=str(
+                    row.get("settleAsset") or default_quote
+                ) if (row.get("settleAsset") or default_quote) else None,
+                quantity_unit=_fixture_quantity_unit(
+                    row.get("quantityUnit", "BASE_ASSET")
+                ),
+                quantity_step=constraints.qty_step,
+                minimum_quantity=constraints.min_order_qty,
+                maximum_quantity=constraints.max_order_qty,
+                tick_size=constraints.tick_size,
+                minimum_notional=constraints.min_notional,
+                contract_multiplier=(
+                    _fixture_decimal(row.get("contractMultiplier"))
+                    or Decimal("1")
+                ),
+                maximum_leverage=_fixture_decimal(row.get("maxLeverage")),
+                maker_fee=_fixture_decimal(row.get("makerFee")),
+                taker_fee=_fixture_decimal(row.get("takerFee")),
+                trading_status=str(row.get("status") or "Trading"),
+                strategy_features=dict(row.get("features") or {}),
+                runtime_context={
+                    "symbol": canonical,
+                    "contextKey": f"HYRO:{canonical}",
+                },
+                provenance=str(
+                    row.get("provenance") or "FIXTURE_BYBIT_DEMO_PUBLIC"
+                ),
+            )
+        return produced
+
+
+def _fixture_instrument_authority(
+    identity: AccountIdentity,
+    section: Mapping[str, Any],
+    *,
+    now: datetime,
+) -> OfficialInstrumentAuthority | None:
+    rows = section.get("instruments")
+    if rows is None:
+        # No verified account instrument restriction source: fail closed.
+        return None
+    evidence = {}
+    for row in rows:
+        symbol = str(row.get("symbol") or "").strip().upper()
+        if not symbol:
+            continue
+        verified = bool(
+            row.get(
+                "accountEligibilityVerified",
+                row.get("accountEligible") is not None,
+            )
+        )
+        evidence[symbol] = OfficialInstrumentEvidence(
+            symbol=symbol,
+            account_eligible=(
+                row.get("accountEligible") if verified else None
+            ),
+            account_eligibility_verified=verified,
+            quantity_unit=_fixture_quantity_unit(
+                row.get("quantityUnit", "BASE_ASSET")
+            ),
+            category=row.get("category"),
+            contract_type=row.get("contractType"),
+            base_asset=row.get("baseAsset"),
+            quote_asset=row.get("quoteAsset"),
+            settle_asset=row.get("settleAsset"),
+            trading_status=row.get("tradingStatus", "Trading"),
+            maximum_leverage=_fixture_decimal(row.get("maxLeverage")),
+            maximum_account_leverage=_fixture_decimal(
+                row.get("maxAccountLeverage")
+            ),
+            maker_fee=_fixture_decimal(row.get("makerFee")),
+            taker_fee=_fixture_decimal(row.get("takerFee")),
+            last_price=_fixture_decimal(row.get("lastPrice")),
+            observed_at=_fixture_time(row.get("observedAt"), now),
+            provenance=str(
+                row.get("provenance") or "FIXTURE_ACCOUNT_RESTRICTIONS"
+            ),
+        )
+    return OfficialInstrumentAuthority(
+        account_id=identity.account_id,
+        observed_at=_fixture_time(section.get("observedAt"), now),
+        instruments=evidence,
+        revision=str(section.get("restrictionRevision") or "fixture-1"),
+        provenance="FIXTURE_ACCOUNT_RESTRICTIONS",
+    )
+
+
+def _fixture_provider_runtime(
+    *,
+    fixture: Mapping[str, Any],
+    identity: AccountIdentity,
+    policy: StrategySessionPolicy,
+    universe_producer: Any,
+    clock: Any,
+) -> HyroProviderSelectionRuntime:
+    section = dict(fixture.get("providerSelection") or {})
+    account_section = dict(section.get("account") or {})
+    rule_revision = section.get("ruleRevision")
+    anchor = _fixture_time(section.get("observedAt"), clock())
+
+    detail = OfficialAccountDetail(
+        available_margin=_fixture_decimal(account_section.get("availableMargin")),
+        open_exposure=_fixture_decimal(account_section.get("openExposure")),
+        position_capacity=account_section.get("positionCapacity"),
+        pending_orders=account_section.get("pendingOrders"),
+        challenge_eligible=account_section.get("challengeEligible"),
+        daily_loss_limit=_fixture_decimal(account_section.get("dailyLossLimit")),
+        maximum_drawdown=_fixture_decimal(account_section.get("maximumDrawdown")),
+        maximum_leverage=_fixture_decimal(account_section.get("maximumLeverage")),
+        observed_at=_fixture_time(account_section.get("observedAt"), anchor),
+        freshness=str(account_section.get("freshness") or "FRESH").upper(),
+        provenance="FIXTURE_OFFICIAL_ACCOUNT",
+    )
+    prop_section = section.get("prop")
+
+    def account_inputs_provider(*, identity, account, now):
+        return official_account_inputs(
+            account_identity=identity,
+            account=account,
+            detail=detail,
+            rule_revision=rule_revision,
+            now=now,
+        )
+
+    def prop_evaluation_provider(*, identity, inputs, now):
+        if prop_section is None:
+            return None
+        payload = dict(prop_section)
+        return prop_evaluation_from_authority(
+            identity,
+            rule_revision=rule_revision,
+            now=now,
+            entry_allowed=payload.get("entryAllowed"),
+            blocking_rule_codes=tuple(payload.get("blockingRuleCodes") or ()),
+            freshness=str(payload.get("freshness") or "FRESH"),
+            reason=payload.get("reason"),
+        )
+
+    return HyroProviderSelectionRuntime(
+        account_identity=identity,
+        universe_producer=universe_producer,
+        market_data_venue=str(
+            section.get("marketDataVenue") or BYBIT_DEMO_DATA_VENUE
+        ),
+        account_inputs_provider=account_inputs_provider,
+        prop_evaluation_provider=prop_evaluation_provider,
+        policy=policy,
+        clock=clock,
+        maximum_selection_age_seconds=int(
+            section.get("maximumSelectionAgeSeconds", 90)
+        ),
+    )
+
+
 def build_dependencies_from_fixture(
     fixture: Mapping[str, Any], *,
     session_mode: str,
@@ -237,26 +497,74 @@ def build_dependencies_from_fixture(
     )
     mutable = session_mode == SESSION_MODE_SYNTHETIC
     wrapped = transport if mutable else ObservationOnlyTransport(transport)
-    producer_kind = (
-        SESSION_MODE_REPLAY if session_mode == SESSION_MODE_REPLAY
-        else SESSION_MODE_OBSERVATION
-    )
-    observations = [
-        _observation_from_fixture(symbol, row, fixture, producer_kind)
-        for symbol, row in (fixture.get("market") or {}).items()
-    ]
-    producer = (
-        ReplayMarketDataProducer(observations)
-        if session_mode == SESSION_MODE_REPLAY
-        else SyntheticMarketDataProducer(observations)
-    )
-    universe_provider = HyroUniverseProvider(
-        wrapped, trial_public_id=trial, clock=clock,
-        allowlist=policy.symbol_allowlist,
-        leverage=policy.leverage,
-    )
+    identity = _identity()
+    provider_section = dict(fixture.get("providerSelection") or {})
+    official_enabled = provider_section.get("enabled") is True
+    if official_enabled and session_mode != SESSION_MODE_OBSERVATION:
+        # The official Bybit Demo producer is a live-observation boundary and
+        # is intentionally unavailable to replay/synthetic modes.
+        raise SessionError("HYRO_OFFICIAL_PROVIDER_MODE_FORBIDDEN")
+    provider_selection_runtime = None
+    if official_enabled:
+        anchor = _fixture_time(provider_section.get("observedAt"), clock())
+        source = _FixtureBybitDemoSource(
+            fixture.get("market") or {},
+            data_venue=str(
+                provider_section.get("marketDataVenue")
+                or BYBIT_DEMO_DATA_VENUE
+            ),
+        )
+        producer = BybitDemoMarketDataProducer(
+            source, execution_venue=identity.execution_venue.value,
+        )
+        base_reader = HyroUniverseProvider(
+            wrapped, trial_public_id=trial, clock=clock,
+            allowlist=policy.symbol_allowlist,
+            leverage=policy.leverage,
+        )
+        universe_provider = HyroOfficialUniverseProducer(
+            account_identity=identity,
+            universe_reader=base_reader,
+            clock=clock,
+            universe_revision=str(
+                provider_section.get("universeRevision") or "fixture-universe-1"
+            ),
+            rule_revision=provider_section.get("ruleRevision"),
+            instrument_authority=_fixture_instrument_authority(
+                identity, provider_section, now=anchor,
+            ),
+            max_age_seconds=int(
+                provider_section.get("maximumUniverseAgeSeconds", 120)
+            ),
+        )
+        provider_selection_runtime = _fixture_provider_runtime(
+            fixture=fixture,
+            identity=identity,
+            policy=policy,
+            universe_producer=universe_provider,
+            clock=clock,
+        )
+    else:
+        producer_kind = (
+            SESSION_MODE_REPLAY if session_mode == SESSION_MODE_REPLAY
+            else SESSION_MODE_OBSERVATION
+        )
+        observations = [
+            _observation_from_fixture(symbol, row, fixture, producer_kind)
+            for symbol, row in (fixture.get("market") or {}).items()
+        ]
+        producer = (
+            ReplayMarketDataProducer(observations)
+            if session_mode == SESSION_MODE_REPLAY
+            else SyntheticMarketDataProducer(observations)
+        )
+        universe_provider = HyroUniverseProvider(
+            wrapped, trial_public_id=trial, clock=clock,
+            allowlist=policy.symbol_allowlist,
+            leverage=policy.leverage,
+        )
     ports = HyroStrategySessionPorts(
-        transport=wrapped, trial_public_id=trial, identity=_identity(),
+        transport=wrapped, trial_public_id=trial, identity=identity,
         producer=producer, clock=clock, allow_mutations=mutable,
     )
     return StrategySessionDependencies(
@@ -274,6 +582,7 @@ def build_dependencies_from_fixture(
         ),
         clock=clock,
         max_observations=fixture.get("maxObservations"),
+        provider_selection_runtime=provider_selection_runtime,
     )
 
 
@@ -422,6 +731,7 @@ def main(
             risk_budget_remaining=deps.risk_budget_remaining,
             max_universe_age_seconds=deps.max_universe_age_seconds,
             max_observations=deps.max_observations,
+            provider_selection_runtime=deps.provider_selection_runtime,
         )
     except (SessionError, Exception) as error:
         safe_code = getattr(error, "safe_code", "HYRO_SESSION_STRATEGY_FAILED")

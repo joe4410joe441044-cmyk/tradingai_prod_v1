@@ -483,6 +483,22 @@ def _first_decimal(payload: Mapping[str, Any], names: Sequence[str]) -> Decimal 
     return None
 
 
+def _json_safe_gate(gate: Any) -> Any:
+    """Keep the durable cycle record JSON-safe without changing evidence."""
+
+    if not isinstance(gate, Mapping):
+        return gate
+    safe: dict[str, Any] = {}
+    for key, value in gate.items():
+        if isinstance(value, tuple):
+            safe[key] = list(value)
+        elif isinstance(value, Mapping):
+            safe[key] = _json_safe_gate(value)
+        else:
+            safe[key] = value
+    return safe
+
+
 def _new_cycle_entry(session_id: str, index: int) -> dict[str, Any]:
     cycle_id = cycle_id_for(session_id, index)
     return {
@@ -633,6 +649,7 @@ def _evaluate_only_cycle(
     policy: StrategySessionPolicy,
     loss_budget_remaining: Decimal | None,
     risk_budget_remaining: Decimal | None,
+    provider_selection: Any = None,
 ) -> StrategyCycleReport:
     """Decision-only cycle: no mutation API can be reached from here."""
 
@@ -656,6 +673,7 @@ def _evaluate_only_cycle(
         observations, account=account, now=now, policy=policy,
         loss_budget_remaining=loss_budget_remaining,
         risk_budget_remaining=risk_budget_remaining,
+        provider_selection=provider_selection,
     )
     if decision.status == DECISION_ENTER:
         status = CYCLE_NO_TRADE  # no send in observation mode
@@ -695,6 +713,7 @@ def run_strategy_session(
     risk_budget_remaining: Decimal | None = None,
     max_universe_age_seconds: int = 120,
     max_observations: int | None = None,
+    provider_selection_runtime: Any = None,
 ) -> dict[str, Any]:
     if mode not in (MODE_NEW, MODE_RESUME, MODE_RECONCILE):
         raise SessionError("HYRO_SESSION_MODE_INVALID")
@@ -833,10 +852,34 @@ def run_strategy_session(
             for observation in observations:
                 if observation.sequence is not None:
                     last_sequence[observation.symbol.upper()] = observation.sequence
+            provider_selection = None
+            provider_gate = None
+            if provider_selection_runtime is not None and not position_open:
+                provider_selection = provider_selection_runtime.evaluate(
+                    account=account, universe=universe,
+                    observations=observations, now=now,
+                )
+                provider_gate = provider_selection_runtime.revalidate(
+                    provider_selection, account=account,
+                    observations=observations, universe=universe, now=now,
+                )
+                if not provider_gate.get("actionable", False):
+                    provider_selection = provider_selection_runtime.block(
+                        provider_selection, provider_gate.get("reasons", ()),
+                    )
             index = int(counters.get("cyclesAttempted", 0)) + 1
             cycle = _new_cycle_entry(state["sessionId"], index)
             cycle["mode"] = session_mode
             cycle["startedAt"] = _iso(now)
+            cycle["providerSelectionStatus"] = (
+                provider_selection.status.value
+                if provider_selection is not None else None
+            )
+            cycle["providerSelectedSymbol"] = (
+                provider_selection.selected_symbol
+                if provider_selection is not None else None
+            )
+            cycle["providerSelectionGate"] = _json_safe_gate(provider_gate)
             if position_open:
                 cycle["symbol"] = account.positions[0].symbol
             state["cycles"].append(cycle)
@@ -851,6 +894,7 @@ def run_strategy_session(
                     ports=ports, observations=observations, now=now,
                     policy=policy, loss_budget_remaining=remaining,
                     risk_budget_remaining=risk_budget_remaining,
+                    provider_selection=provider_selection,
                 )
                 if position_open and safety_reason is not None:
                     result.safety_exit = safety_reason
@@ -865,6 +909,7 @@ def run_strategy_session(
                     loss_budget_remaining=remaining,
                     risk_budget_remaining=risk_budget_remaining,
                     safety_exit_reason=safety_reason,
+                    provider_selection=provider_selection,
                 )
             after = ports.read_account()
             if result.symbol is not None:
@@ -874,6 +919,11 @@ def run_strategy_session(
                 key: list(value) for key, value in producer_rejections.items()
             }
             report["evaluations"].append({"cycleId": cycle["cycleId"], **result.to_dict()})
+            report["providerSelection"] = (
+                provider_selection.to_dict()
+                if provider_selection is not None else None
+            )
+            report["providerSelectionGate"] = provider_gate
 
             if result.status == CYCLE_UNKNOWN:
                 state["loss"]["unknown"] = True
