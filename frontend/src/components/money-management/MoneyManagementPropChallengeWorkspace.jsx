@@ -5,17 +5,21 @@ import {
 } from "../../features/money-management/view/moneyManagementAuthorityViewModel.js";
 import {
     createPropRiskImpactPreview,
+    createLegacyMigrationCandidate,
     discardPropDraft,
     isPropConfigurationDirty,
     loadPropConfiguration,
     loadPropDraft,
+    PROP_ACCOUNT_UNLINKED,
     PROP_CONTRACT_FIELDS,
     PROP_PROFILE_OPTIONS,
     PROP_SURVIVAL_GROUPS,
+    readLegacyPropConfiguration,
     savePropConfiguration,
     savePropDraft,
     validatePropConfiguration,
 } from "../../features/money-management/view/propConfigurationModel.js";
+import { usePropConfiguration } from "../../features/money-management/hooks/usePropConfiguration.js";
 import MoneyManagementPropConfigurationField from "./MoneyManagementPropConfigurationField.jsx";
 import MoneyManagementPropSurvivalEditor, {
     MoneyManagementPropCompactRiskChange,
@@ -161,12 +165,18 @@ function StatusRow({ label, labelJa, note = null, state = null, value }) {
 }
 
 function PropProfileSelection({
+    accountId,
+    backendAvailable,
     challenge,
+    challenges,
+    onAccountChange,
     onChallengeChange,
     onPhaseChange,
     onProviderChange,
     phase,
+    phases,
     provider,
+    providers,
 }) {
     return (
         <PropSection
@@ -184,7 +194,7 @@ function PropProfileSelection({
                         onChange={(event) => onProviderChange(event.target.value)}
                         value={provider}
                     >
-                        {PROP_PROFILE_OPTIONS.providers.map((value) => (
+                        {(providers ?? PROP_PROFILE_OPTIONS.providers).map((value) => (
                             <option key={value} value={value}>{value}</option>
                         ))}
                     </select>
@@ -196,7 +206,7 @@ function PropProfileSelection({
                         onChange={(event) => onChallengeChange(event.target.value)}
                         value={challenge}
                     >
-                        {PROP_PROFILE_OPTIONS.challenges.map((value) => (
+                        {(challenges ?? PROP_PROFILE_OPTIONS.challenges).map((value) => (
                             <option key={value} value={value}>{value}</option>
                         ))}
                     </select>
@@ -208,10 +218,21 @@ function PropProfileSelection({
                         onChange={(event) => onPhaseChange(event.target.value)}
                         value={phase}
                     >
-                        {PROP_PROFILE_OPTIONS.phases.map((value) => (
+                        {(phases ?? PROP_PROFILE_OPTIONS.phases).map((value) => (
                             <option key={value} value={value}>{value}</option>
                         ))}
                     </select>
+                </label>
+                <label className="mm-configuration-field">
+                    <span>Account（口座ID）</span>
+                    <input
+                        aria-label="PROP Account ID"
+                        onChange={(event) => onAccountChange(event.target.value)}
+                        placeholder={PROP_ACCOUNT_UNLINKED}
+                        spellCheck={false}
+                        type="text"
+                        value={accountId}
+                    />
                 </label>
             </div>
             <div className="mm-prop-profile-summary" role="status">
@@ -221,35 +242,77 @@ function PropProfileSelection({
                 </div>
                 <div>
                     <span>PERSISTENCE（保存先）</span>
-                    <strong>LOCAL PREVIEW · BROWSER LOCAL</strong>
+                    <strong>
+                        {backendAvailable
+                            ? "BACKEND AUTHORITY · LOCAL PREVIEW"
+                            : "LOCAL PREVIEW · BROWSER LOCAL"}
+                    </strong>
+                </div>
+                <div>
+                    <span>ACCOUNT（口座）</span>
+                    <strong>{accountId || PROP_ACCOUNT_UNLINKED}</strong>
                 </div>
             </div>
             <p className="mm-current-field__note" data-state="NOT_CONNECTED">
-                RUNTIME NOT CONNECTED · この設定はブラウザローカルです。実行時状態と適用状態は② MONITORINGで確認してください。
+                RUNTIME NOT CONNECTED · 保存成功は取引ルールのRuntime適用ではありません。Runtime適用状態は② MONITORINGで確認してください。
             </p>
             <p className="mm-current-field__note">
-                {provider} / {challenge} / {phase} の設定はProvider・Challenge・Phase別に分離して保存します。
+                {provider} / {challenge} / {phase} / {accountId || PROP_ACCOUNT_UNLINKED} の設定はProvider・Challenge・Phase・Account別に分離して保存します。
                 NORMAL TRADING設定の読込・上書き・流用は行いません。この画面からRuntime・Execution・注文へは接続しません。
             </p>
         </PropSection>
     );
 }
 
-function PropProfileConfiguration({
+function PropProfileConfiguration(props) {
+    const configuration = props.backend?.configuration;
+    const revision = configuration?.configurationRevision ?? 0;
+    const loadedAccount = configuration?.accountId ?? PROP_ACCOUNT_UNLINKED;
+    const editorKey = `${props.accountId || PROP_ACCOUNT_UNLINKED}::${loadedAccount}::${revision}`;
+    return <PropConfigurationEditor key={editorKey} {...props} />;
+}
+
+function PropConfigurationEditor({
+    accountId,
+    backend,
     challenge,
+    challenges,
+    onAccountChange,
     onChallengeChange,
     onPhaseChange,
     onProviderChange,
     phase,
+    phases,
     provider,
+    providers,
     survival,
 }) {
     const profile = { provider, challenge, phase };
-    const [saved, setSaved] = useState(() => loadPropConfiguration(getPropStorage(), profile));
-    const [draft, setDraft] = useState(() => initialDraft(profile));
-    const [fieldErrors, setFieldErrors] = useState(() => validatePropConfiguration(initialDraft(profile)).errors);
-    const [feedback, setFeedback] = useState(null);
+    const backendSaved = backend?.savedConfiguration ?? null;
+    const backendPersisted = Boolean(backend?.persisted);
+    const initialSaved = backendPersisted && backendSaved
+        ? backendSaved
+        : loadPropConfiguration(getPropStorage(), profile);
+    const initialDraftValue = backendPersisted && backendSaved
+        ? backendSaved
+        : initialDraft(profile);
+    const [saved, setSaved] = useState(initialSaved);
+    const [draft, setDraft] = useState(initialDraftValue);
+    const [fieldErrors, setFieldErrors] = useState(() => validatePropConfiguration(initialDraftValue).errors);
+    const [feedback, setFeedback] = useState(
+        backendPersisted
+            ? `BACKEND LOADED（Backend保存値）/ REV ${backend?.configuration?.configurationRevision ?? 0} · VALIDATED · RUNTIME NOT CONNECTED`
+            : null,
+    );
     const [storageAvailable] = useState(() => Boolean(getPropStorage()));
+
+    const backendAvailable = Boolean(backend?.backendAvailable);
+    const backendConfigurationStatus = backend?.configurationStatus ?? "NOT_CONFIGURED";
+    const backendContractStatus = backend?.contractVerificationStatus ?? "UNKNOWN";
+    const backendRuntimeConnection = backend?.runtimeConnection ?? "NOT_CONNECTED";
+    const backendSaving = Boolean(backend?.saving);
+    const legacySaved = readLegacyPropConfiguration(getPropStorage(), profile);
+    const migration = createLegacyMigrationCandidate(legacySaved, profile, accountId);
 
     const model = createPropChallengeViewModel({ provider, challenge, phase });
     const preview = useMemo(
@@ -326,6 +389,55 @@ function PropProfileConfiguration({
         }
     };
 
+    const saveToBackend = async () => {
+        const validation = validatePropConfiguration(draft);
+        if (!validation.valid) {
+            setFieldErrors(validation.errors);
+            setFeedback("VALIDATION BLOCKED（検証不可）。Backendへ保存しません。");
+            return;
+        }
+        if (!backendAvailable) {
+            setFeedback("BACKEND UNAVAILABLE（Backend未接続）。LOCAL PREVIEWのみ保存できます。");
+            return;
+        }
+        try {
+            const result = await backend.save(draft);
+            setFieldErrors({});
+            const storage = getPropStorage();
+            if (storage) discardPropDraft(storage, draft.profile);
+            setFeedback(
+                `BACKEND SAVED / REV ${result?.configurationRevision ?? "?"} · VALIDATED · CONTRACT ${backendContractStatus} · RUNTIME NOT CONNECTED`,
+            );
+        } catch (error) {
+            if (error?.code === "REVISION_CONFLICT") {
+                setFeedback("REVISION CONFLICT（別端末などで保存済み）。最新のBackend値を再読込しました。再編集してください。");
+                return;
+            }
+            if (error?.code === "UNAUTHORIZED" || error?.code === "FORBIDDEN") {
+                setFeedback("OPERATOR AUTH REQUIRED（Backend保存にはOperator認証が必要です）。");
+                return;
+            }
+            if (error?.code === "VALIDATION_ERROR") {
+                setFieldErrors(validation.errors);
+                setFeedback("BACKEND VALIDATION BLOCKED（Backendで検証失敗）。入力値を修正してください。");
+                return;
+            }
+            setFeedback(`BACKEND SAVE NOT COMPLETED（保存未完了）: ${error?.code ?? "UNKNOWN_ERROR"}`);
+        }
+    };
+
+    const migrateLegacy = async () => {
+        if (!migration || !backendAvailable) return;
+        try {
+            const result = await backend.save(migration.draft);
+            setFeedback(
+                `MIGRATED LOCAL PREVIEW TO BACKEND / REV ${result?.configurationRevision ?? "?"} · REVIEW BEFORE USE · RUNTIME NOT CONNECTED`,
+            );
+        } catch (error) {
+            setFeedback(`MIGRATION NOT COMPLETED（移行未完了）: ${error?.code ?? "UNKNOWN_ERROR"}`);
+        }
+    };
+
     const statusText = storageAvailable
         ? saved.savedAt
             ? `LOCAL SAVED · REV ${saved.revision} · ${saved.savedAt}`
@@ -334,14 +446,18 @@ function PropProfileConfiguration({
 
     const configurationState = dirty
         ? "UNSAVED CHANGES"
-        : saved.savedAt
-            ? "SAVED · BROWSER LOCAL"
-            : "SYNTHETIC PREVIEW DEFAULT";
+        : backendPersisted
+            ? `${backendConfigurationStatus} · BACKEND`
+            : saved.savedAt
+                ? "SAVED · BROWSER LOCAL"
+                : "SYNTHETIC PREVIEW DEFAULT";
     const blockers = !storageAvailable
         ? "LOCAL STORAGE UNAVAILABLE"
         : fieldErrorCount > 0
             ? "VALIDATION BLOCKED"
-            : "NONE DETECTED";
+            : !backendAvailable
+                ? "BACKEND UNAVAILABLE (LOCAL PREVIEW ONLY)"
+                : "NONE DETECTED";
 
     return (
         <div className="mm-prop-zones">
@@ -382,12 +498,18 @@ function PropProfileConfiguration({
                 zone="SETTINGS"
             >
                 <PropProfileSelection
+                    accountId={accountId}
+                    backendAvailable={backendAvailable}
                     challenge={challenge}
+                    challenges={challenges}
+                    onAccountChange={onAccountChange}
                     onChallengeChange={onChallengeChange}
                     onPhaseChange={onPhaseChange}
                     onProviderChange={onProviderChange}
                     phase={phase}
+                    phases={phases}
                     provider={provider}
+                    providers={providers}
                 />
 
                 <PropSection
@@ -462,13 +584,41 @@ function PropProfileConfiguration({
                 <footer className="mm-prop-actions" aria-label="PROP configuration actions">
                     <span>
                         {dirty ? "UNSAVED CHANGES（未保存）" : "SAVED（保存済み）"}
-                        {" · "}REV {saved.revision}
+                        {" · "}REV {backendPersisted ? backend?.configuration?.configurationRevision : saved.revision}
                     </span>
                     <div className="mm-action-row">
                         <button disabled={!dirty} onClick={resetDraft} type="button">RESET TO SAVED</button>
                         <button disabled={!dirty} onClick={resetDraft} type="button">DISCARD CHANGES</button>
                         <button disabled={!storageAvailable} onClick={save} type="button">SAVE LOCAL PREVIEW</button>
+                        <button
+                            disabled={!backendAvailable || backendSaving || fieldErrorCount > 0}
+                            onClick={saveToBackend}
+                            type="button"
+                        >
+                            {backendSaving ? "SAVING BACKEND..." : "SAVE CONFIGURATION (BACKEND)"}
+                        </button>
+                        {migration && !backendPersisted && backendAvailable && (
+                            <button disabled={backendSaving} onClick={migrateLegacy} type="button">
+                                MIGRATE LOCAL PREVIEW TO BACKEND
+                            </button>
+                        )}
                     </div>
+                    <p className="mm-current-field__meta" data-backend-state={backendConfigurationStatus}>
+                        BACKEND {backendAvailable ? "AVAILABLE" : "UNAVAILABLE"}
+                        {" · "}CONFIGURATION {backendConfigurationStatus}
+                        {" · "}CONTRACT {backendContractStatus}
+                        {" · "}RUNTIME {backendRuntimeConnection}
+                    </p>
+                    {backend?.error && (
+                        <p className="mm-current-field__note" data-state="error" role="alert">
+                            BACKEND ERROR（接続・保存エラー）: {backend.error.code ?? "UNKNOWN_ERROR"}
+                        </p>
+                    )}
+                    {backend?.conflict && (
+                        <p className="mm-current-field__note" data-state="error" role="alert">
+                            REVISION CONFLICT（最新値を再読込済み）。再編集して保存してください。
+                        </p>
+                    )}
                     {feedback && <p aria-live="polite">{feedback}</p>}
                 </footer>
             </ZoneShell>
@@ -617,7 +767,7 @@ function PropProfileConfiguration({
                         <StatusRow
                             label="SELECTED PROFILE"
                             labelJa="選択中のPROPプロフィール"
-                            value={`${provider} / ${challenge} / ${phase}`}
+                            value={`${provider} / ${challenge} / ${phase} / ${accountId || PROP_ACCOUNT_UNLINKED}`}
                         />
                         <StatusRow
                             label="CONFIGURATION"
@@ -629,7 +779,13 @@ function PropProfileConfiguration({
                         <StatusRow
                             label="PERSISTENCE"
                             labelJa="保存先"
-                            value={storageAvailable ? "BROWSER LOCAL" : "LOCAL STORAGE UNAVAILABLE"}
+                            value={backendAvailable ? "BACKEND AUTHORITY (+ LOCAL PREVIEW)" : storageAvailable ? "BROWSER LOCAL" : "LOCAL STORAGE UNAVAILABLE"}
+                        />
+                        <StatusRow
+                            label="CONTRACT VERIFICATION"
+                            labelJa="契約確認状態"
+                            note="UNVERIFIED ≠ OFFICIALLY VERIFIED"
+                            value={backendContractStatus}
                         />
                         <StatusRow
                             label="RUNTIME CONNECTION"
@@ -642,6 +798,11 @@ function PropProfileConfiguration({
                             labelJa="実際の適用状態"
                             note="NOT CONNECTED ≠ DISABLED / UNKNOWN ≠ SAFE"
                             value="UNKNOWN"
+                        />
+                        <StatusRow
+                            label="CONFIGURATION REVISION"
+                            labelJa="設定リビジョン"
+                            value={`${backendPersisted ? backend?.configuration?.configurationRevision : saved.revision}`}
                         />
                         <StatusRow
                             label="WARNINGS"
@@ -667,9 +828,16 @@ function PropProfileConfiguration({
 export default function MoneyManagementPropChallengeWorkspace({
     survival,
 }) {
-    const [provider, setProvider] = useState(PROP_PROFILE_OPTIONS.providers[0]);
-    const [challenge, setChallenge] = useState(PROP_PROFILE_OPTIONS.challenges[0]);
-    const [phase, setPhase] = useState(PROP_PROFILE_OPTIONS.phases[0]);
+    const backend = usePropConfiguration();
+    const {
+        accountId,
+        challenge,
+        challenges,
+        phase,
+        phases,
+        provider,
+        providers,
+    } = backend;
 
     return (
         <section
@@ -678,13 +846,19 @@ export default function MoneyManagementPropChallengeWorkspace({
             data-runtime-application="NOT_CONNECTED"
         >
             <PropProfileConfiguration
+                accountId={accountId}
+                backend={backend}
                 challenge={challenge}
+                challenges={challenges}
                 key={`${provider}::${challenge}::${phase}`}
-                onChallengeChange={setChallenge}
-                onPhaseChange={setPhase}
-                onProviderChange={setProvider}
+                onAccountChange={backend.setAccountId}
+                onChallengeChange={backend.setChallenge}
+                onPhaseChange={backend.setPhase}
+                onProviderChange={backend.setProvider}
                 phase={phase}
+                phases={phases}
                 provider={provider}
+                providers={providers}
                 survival={survival}
             />
         </section>

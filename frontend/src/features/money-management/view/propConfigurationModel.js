@@ -3,6 +3,7 @@ import Decimal from "decimal.js-light";
 export const PROP_CONFIGURATION_STORAGE_KEY = "tradingai.moneyManagement.propConfiguration.v1";
 export const PROP_CONFIGURATION_DRAFT_KEY = "tradingai.moneyManagement.propConfigurationDraft.v1";
 export const PROP_CONFIGURATION_SCHEMA_VERSION = 1;
+export const PROP_ACCOUNT_UNLINKED = "UNLINKED";
 
 export const PROP_PROFILE_OPTIONS = Object.freeze({
   providers: Object.freeze(["HyroTrader", "Cryptonite"]),
@@ -477,4 +478,115 @@ export function isPropConfigurationDirty(saved, draft) {
 
 export function clonePropConfiguration(configuration) {
   return clone(configuration);
+}
+
+const BACKEND_CONTRACT_VERIFICATION = Object.freeze({
+  VERIFIED: "CONTRACT_VERIFIED",
+  UNVERIFIED: "USER_ENTERED_UNVERIFIED",
+  UNKNOWN: "CONTRACT_UNKNOWN",
+});
+
+export function isBackendConfigurationPersisted(configuration) {
+  return Boolean(
+    configuration
+    && Number.isInteger(configuration.configurationRevision)
+    && configuration.configurationRevision > 0
+    && configuration.configurationStatus
+    && configuration.configurationStatus !== "NOT_CONFIGURED",
+  );
+}
+
+export function createBackendWritePayload(draft, expectedRevision, accountId = PROP_ACCOUNT_UNLINKED) {
+  return Object.freeze({
+    providerId: draft.profile.provider,
+    challengeId: draft.profile.challenge,
+    phaseId: draft.profile.phase,
+    accountId: accountId || PROP_ACCOUNT_UNLINKED,
+    expectedRevision: Number.isInteger(expectedRevision) ? expectedRevision : 0,
+    contractRules: clone(draft.contractRules),
+    userPreferences: clone(draft.settings),
+  });
+}
+
+function mergeBackendContractRules(base, backendRules) {
+  if (!backendRules || typeof backendRules !== "object") return { ...base };
+  const merged = { ...base };
+  for (const field of PROP_CONTRACT_FIELDS) {
+    if (!Object.hasOwn(backendRules, field.key)) continue;
+    const value = backendRules[field.key];
+    if (field.type === "select") {
+      if (field.options.includes(value)) {
+        merged[field.key] = value;
+      } else if (value === "UNKNOWN" && field.options.includes("PROVIDER_DEFINED_UNKNOWN")) {
+        merged[field.key] = "PROVIDER_DEFINED_UNKNOWN";
+      }
+      continue;
+    }
+    const parsed = decimal(value);
+    if (parsed && parsed.gte(field.min) && parsed.lte(field.max)) {
+      merged[field.key] = String(value);
+    }
+  }
+  return merged;
+}
+
+export function applyBackendConfiguration(profile, backendConfiguration) {
+  if (!backendConfiguration || typeof backendConfiguration !== "object") {
+    return createDefaultPropConfiguration(profile);
+  }
+  const profileKey = createPropProfileKey(profile);
+  const defaults = createDefaultPropConfiguration(profile);
+  const persisted = isBackendConfigurationPersisted(backendConfiguration);
+  const verification = backendConfiguration?.contract?.verificationStatus ?? "UNKNOWN";
+  const contractRules = mergeBackendContractRules(
+    defaults.contractRules,
+    backendConfiguration.contractRules,
+  );
+  const settings = {
+    ...defaults.settings,
+    ...(backendConfiguration.userPreferences ?? {}),
+  };
+  const candidate = {
+    schemaVersion: PROP_CONFIGURATION_SCHEMA_VERSION,
+    profile: { ...profile },
+    profileKey,
+    revision: persisted ? backendConfiguration.configurationRevision : 0,
+    savedAt: persisted ? backendConfiguration.updatedAt ?? null : null,
+    configurationSource: persisted ? "BACKEND_SAVED" : "SYNTHETIC_PREVIEW_DEFAULT",
+    runtimeApplication: "NOT_CONNECTED",
+    configurationStatus: backendConfiguration.configurationStatus ?? "NOT_CONFIGURED",
+    contractVerificationStatus: verification,
+    accountId: backendConfiguration.accountId ?? PROP_ACCOUNT_UNLINKED,
+    contractRules,
+    settings,
+    contractRuleSource: BACKEND_CONTRACT_VERIFICATION[verification] ?? "CONTRACT_UNKNOWN",
+  };
+  return validatePropConfiguration(candidate).valid
+    ? Object.freeze(clone(candidate))
+    : Object.freeze(clone({ ...defaults, configurationStatus: "NOT_CONFIGURED" }));
+}
+
+export function readLegacyPropConfiguration(storage, profile) {
+  const legacy = loadPropConfiguration(storage, profile);
+  return legacy?.savedAt ? legacy : null;
+}
+
+export function createLegacyMigrationCandidate(legacy, profile, accountId = PROP_ACCOUNT_UNLINKED) {
+  if (!legacy?.savedAt) return null;
+  const sameProfile = ["provider", "challenge", "phase"].every(
+    (key) => legacy.profile?.[key] === profile[key],
+  );
+  if (!sameProfile) return null;
+  return Object.freeze({
+    provider: profile.provider,
+    challenge: profile.challenge,
+    phase: profile.phase,
+    accountId: accountId || PROP_ACCOUNT_UNLINKED,
+    sourceRevision: legacy.revision,
+    draft: Object.freeze(clone({
+      ...legacy,
+      profile: { ...profile },
+      profileKey: createPropProfileKey(profile),
+    })),
+  });
 }
