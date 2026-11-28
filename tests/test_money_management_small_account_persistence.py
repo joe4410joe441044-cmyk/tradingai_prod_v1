@@ -486,6 +486,7 @@ def test_persistence_contains_no_credentials(tmp_path):
         "configRevision",
         "updatedAt",
         "config",
+        "authority",
     }
     assert set(envelope["config"]) == set(
         build_default_money_management_config().to_dict()

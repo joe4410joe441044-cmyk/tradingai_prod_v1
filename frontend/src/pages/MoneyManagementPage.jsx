@@ -7,6 +7,7 @@ import MoneyManagementBottomSection from "../components/money-management/MoneyMa
 import MoneyManagementCapitalDrawdownSection from "../components/money-management/MoneyManagementCapitalDrawdownSection";
 import MoneyManagementHeader from "../components/money-management/MoneyManagementHeader";
 import MoneyManagementMainSection from "../components/money-management/MoneyManagementMainSection";
+import MoneyManagementMasterControlStatusPanel from "../components/money-management/MoneyManagementMasterControlStatusPanel";
 import MoneyManagementRuntimeSummarySection from "../components/money-management/MoneyManagementRuntimeSummarySection";
 import MoneyManagementTopSummarySection from "../components/money-management/MoneyManagementTopSummarySection";
 import {
@@ -56,6 +57,12 @@ export default function MoneyManagementPage() {
                     {viewModel.banner}
                 </p>
             )}
+
+            <MoneyManagementMasterControlStatusPanel
+                displayState={viewModel.state}
+                isProp={false}
+                moneyManagement={moneyManagement}
+            />
 
             <MoneyManagementMonitoringView viewAuthority={viewAuthority} onSelect={selectView} data={monitoring} runtime={moneyManagement.status} />
             <MoneyManagementCapitalDrawdownSection viewAuthority={viewAuthority} history={monitoring} />

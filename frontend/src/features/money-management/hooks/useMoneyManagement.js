@@ -44,6 +44,10 @@ const DEFAULT_CLIENT = Object.freeze({
   recover: requestMoneyManagementRecovery,
 });
 
+const IS_READ_ONLY_PREVIEW = String(
+  import.meta.env?.VITE_MM_PREVIEW_READ_ONLY || "",
+).toLowerCase() === "true";
+
 function normalizeError(error, operation) {
   if (error instanceof MoneyManagementDataError) return error;
   if (error instanceof MoneyManagementContractError) {
@@ -60,6 +64,7 @@ export function useMoneyManagement({
   enabled = true,
   timeoutMs = 10000,
   client = DEFAULT_CLIENT,
+  allowDraftPersistence = true,
 } = {}) {
   const [state, dispatch] = useReducer(
     moneyManagementReducer,
@@ -238,6 +243,9 @@ export function useMoneyManagement({
   }, []);
 
   const saveConfiguration = useCallback(async () => {
+    if (IS_READ_ONLY_PREVIEW) {
+      return Object.freeze({ ok: false, readOnlyPreview: true });
+    }
     if (
       updateRunningRef.current ||
       recoveryRunningRef.current ||
@@ -304,6 +312,117 @@ export function useMoneyManagement({
     }
   }, [client, refreshConfiguration, refreshStatus, timeoutMs]);
 
+  // V5.5 MASTER CONTROL: persist only the explicit global ON/OFF decision.
+  //
+  // The payload contains just {enabled, rules?, expectedRevision}; thresholds
+  // and every other saved value are left untouched server-side. This keeps the
+  // existing MM Configuration API as the single writer and guarantees that a
+  // MASTER operation can never silently persist or discard an unrelated
+  // unsaved draft. When any unrelated draft change exists the operation is
+  // refused (blockedByDraft) instead of guessing the operator's intent.
+  const setGlobalEnabled = useCallback(async (enabled) => {
+    if (IS_READ_ONLY_PREVIEW) {
+      return Object.freeze({ ok: false, readOnlyPreview: true });
+    }
+    if (typeof enabled !== "boolean") {
+      return Object.freeze({ ok: false, invalid: true });
+    }
+    if (
+      updateRunningRef.current ||
+      recoveryRunningRef.current ||
+      manualRefreshRunningRef.current
+    ) {
+      return Object.freeze({ ok: false, inProgress: true });
+    }
+    const current = stateRef.current;
+    const configuration = current.configuration;
+    if (!configuration) {
+      return Object.freeze({ ok: false, unavailable: true });
+    }
+    const authoritative = configurationDraftFromAuthoritative(configuration);
+    const draft = current.configurationDraft;
+    const draftKeys = authoritative && draft
+      ? new Set([...Object.keys(authoritative), ...Object.keys(draft)])
+      : null;
+    const draftDirty = Boolean(
+      draftKeys
+      && [...draftKeys].some((key) => {
+        if (key === "rules") {
+          return JSON.stringify(authoritative.rules ?? {})
+            !== JSON.stringify(draft.rules ?? {});
+        }
+        return authoritative[key] !== draft[key];
+      })
+    );
+    if (draftDirty) {
+      return Object.freeze({ ok: false, blockedByDraft: true });
+    }
+    const authorityRules = configuration.authority?.rules;
+    const rules = authorityRules
+      && typeof authorityRules === "object"
+      && !Array.isArray(authorityRules)
+      ? Object.freeze(
+          Object.fromEntries(
+            Object.keys(authorityRules).map((key) => [
+              key,
+              authorityRules[key] === true,
+            ]),
+          ),
+        )
+      : null;
+    if (!Number.isInteger(configuration.revision) || configuration.revision < 1) {
+      return Object.freeze({ ok: false, unavailable: true });
+    }
+    const payload = Object.freeze({
+      enabled,
+      ...(rules ? { rules } : {}),
+      expectedRevision: configuration.revision,
+    });
+    updateRunningRef.current = true;
+    dispatch({
+      type: MONEY_MANAGEMENT_ACTION.CONFIGURATION_UPDATE_START,
+    });
+    try {
+      const raw = await client.updateConfiguration(payload, { timeoutMs });
+      const result = normalizeConfigurationUpdateResponse(raw);
+      await refreshStatus({ supersede: true });
+      dispatch({
+        type: MONEY_MANAGEMENT_ACTION.CONFIGURATION_UPDATE_SUCCESS,
+        configuration: result.configuration,
+        status: result.status,
+      });
+      return Object.freeze({ ok: true, result });
+    } catch (error) {
+      const normalized = normalizeError(error, "UPDATE_CONFIGURATION");
+      if (
+        normalized.code ===
+        MONEY_MANAGEMENT_ERROR_CODE.REVISION_CONFLICT
+      ) {
+        const currentConfiguration = await refreshConfiguration();
+        if (currentConfiguration) {
+          dispatch({
+            type: MONEY_MANAGEMENT_ACTION.CONFIGURATION_CONFLICT,
+            error: normalized,
+            submittedRevision: payload.expectedRevision,
+            currentConfiguration,
+          });
+          return Object.freeze({
+            ok: false,
+            conflict: true,
+            error: normalized,
+          });
+        }
+      }
+      dispatch({
+        type: MONEY_MANAGEMENT_ACTION.CONFIGURATION_UPDATE_FAILURE,
+        error: normalized,
+      });
+      return Object.freeze({ ok: false, error: normalized });
+    } finally {
+      updateRunningRef.current = false;
+    }
+  }, [client, refreshConfiguration, refreshStatus, timeoutMs]);
+
   // Problem 1/9: auto-persist a valid MM edit so the operator does not have
   // to manually Save MM. An invalid draft is never silently persisted; it is
   // surfaced as an invalid state. Persistence / MM authority / fail-closed
@@ -311,7 +430,9 @@ export function useMoneyManagement({
   // Defined after saveConfiguration so the dependency array never references
   // a const that is still in the temporal dead zone (a black-screen crash).
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || IS_READ_ONLY_PREVIEW || !allowDraftPersistence) {
+      return undefined;
+    }
     const config = state.configuration;
     const draft = state.configurationDraft;
     if (!config || !draft) return undefined;
@@ -332,9 +453,15 @@ export function useMoneyManagement({
       (key) => authoritative[key] !== draft[key],
     );
     if (smallAccountDirty) return undefined;
-    const hasChanges = Object.keys(authoritative).some(
-      (key) => authoritative[key] !== draft[key],
-    );
+    const hasChanges = Object.keys(authoritative).some((key) => {
+      if (key === "rules") {
+        return (
+          JSON.stringify(authoritative.rules ?? {})
+          !== JSON.stringify(draft.rules ?? {})
+        );
+      }
+      return authoritative[key] !== draft[key];
+    }) || (!("rules" in authoritative) && "rules" in draft);
     if (!hasChanges) return undefined;
     const validation = validateMoneyManagementConfigurationDraft(
       draft,
@@ -346,6 +473,7 @@ export function useMoneyManagement({
     }, 600);
     return () => clearTimeout(timer);
   }, [
+    allowDraftPersistence,
     enabled,
     saveConfiguration,
     state.configuration,
@@ -431,10 +559,12 @@ export function useMoneyManagement({
     lastSuccessfulFetchAt: state.lastSuccessfulFetchAt,
     consecutiveFailures: state.consecutiveFailures,
     pollingState: state.pollingState,
+    isReadOnlyPreview: IS_READ_ONLY_PREVIEW,
     refresh,
     updateConfigurationDraft,
     resetConfigurationDraft,
     saveConfiguration,
+    setGlobalEnabled,
     recover,
     clearError,
   }), [
@@ -444,6 +574,7 @@ export function useMoneyManagement({
     refresh,
     resetConfigurationDraft,
     saveConfiguration,
+    setGlobalEnabled,
     state,
     updateConfigurationDraft,
   ]);
