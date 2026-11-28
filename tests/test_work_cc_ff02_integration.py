@@ -352,3 +352,35 @@ def test_cc_observation_maps_to_provider_universe_with_explicit_unknowns():
     assert compatibility.market_data_venue == ff02.HYRO_MD_VENUE
     # Price deviation is not independently verified offline.
     assert compatibility.price_deviation_validated is None
+
+
+# ---------------------------------------------------------------------------
+# Offline end-to-end: provider selection -> existing CC cycle -> fake execution
+# ---------------------------------------------------------------------------
+
+def test_offline_e2e_provider_selection_drives_cc_cycle_to_fake_execution():
+    account = ff02.hyro_account()
+    result = select_provider_market(ff02.hyro_request(account))
+    assert result.status is ProviderSelectionStatus.SELECTED
+    assert result.selected_symbol == "BTCUSDT"
+
+    transport = cc.SyntheticTransport()
+    btc = cc._observation("BTCUSDT", "40000")
+    ports = cc.FixturePort(transport, {"BTCUSDT": btc})
+
+    report = cc.run_strategy_cycle(
+        ports=ports,
+        observations=[btc],
+        now=cc.NOW,
+        policy=cc.POLICY,
+        provider_selection=result,
+    )
+
+    assert report.status == cc.CYCLE_COMPLETED, report.to_dict()
+    assert report.selection is not None
+    assert report.selection.selected_symbol == "BTCUSDT"
+    assert report.symbol == "BTCUSDT"
+    assert report.mutations["place"] == 1
+    assert len(transport.count("place_order")) == 1
+    # Fake execution boundary only; no real/external order submission.
+    assert transport.count("place_order")[0][1]["symbol"] == "BTCUSDT"
