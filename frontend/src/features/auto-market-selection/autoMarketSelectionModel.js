@@ -21,6 +21,53 @@ const EMPTY_EXECUTION_ELIGIBILITY = {
 
 const uniqueReasons = (values) => values.filter((value, index, list) => value && list.indexOf(value) === index);
 
+export const executionCountsAvailable = (execution) => {
+    const availability = String(execution?.availability || "").toUpperCase();
+    return availability === "AVAILABLE" && execution?.countsAvailable !== false;
+};
+
+export const executionCountLabel = (execution, value) => (
+    executionCountsAvailable(execution) ? displayAmsValue(value) : "UNAVAILABLE"
+);
+
+export const executionCandidateListStatus = (execution) => {
+    const availability = String(execution?.availability || "").toUpperCase();
+    if (availability !== "AVAILABLE") return "UNAVAILABLE";
+    const declared = String(execution?.candidateListStatus || "").toUpperCase();
+    if (declared) return declared;
+    return Array.isArray(execution?.candidates) && execution.candidates.length
+        ? "AVAILABLE" : "EMPTY";
+};
+
+const normalizeExecutionEligibility = (execution) => {
+    const source = execution && typeof execution === "object" ? execution : {};
+    const availability = String(source.availability || "UNAVAILABLE").toUpperCase();
+    const available = availability === "AVAILABLE";
+    const countsAvailable = available && source.countsAvailable !== false;
+    const candidates = Array.isArray(source.candidates) ? source.candidates : [];
+    const count = (value) => countsAvailable ? (value ?? null) : null;
+    return {
+        ...EMPTY_EXECUTION_ELIGIBILITY,
+        ...source,
+        availability,
+        countsAvailable,
+        fallbackApplied: available ? (source.fallbackApplied ?? false) : null,
+        evaluatedCount: count(source.evaluatedCount),
+        zeroEvaluated: countsAvailable ? source.zeroEvaluated === true : false,
+        marketEligibleCount: count(source.marketEligibleCount),
+        marketRejectedCount: count(source.marketRejectedCount),
+        executionEligibleCount: count(source.executionEligibleCount),
+        executionRejectedCount: count(source.executionRejectedCount),
+        capitalEligibleCount: count(source.capitalEligibleCount),
+        capitalRejectedCount: count(source.capitalRejectedCount),
+        candidateListStatus: executionCandidateListStatus({ ...source, candidates }),
+        selectedCandidate: {
+            ...(source.selectedCandidate || {}),
+        },
+        candidates,
+    };
+};
+
 export function buildAutoMarketSelectionReasons(model) {
     return {
         historical: uniqueReasons([...(model?.autoRuntime?.reasonCodes || [])]).slice(0, 3),
@@ -76,7 +123,8 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
             autoRuntime: { ...EMPTY_AUTO_RUNTIME },
             scanner: { status: "UNAVAILABLE" }, ranking: { status: "UNAVAILABLE" },
             topCandidate: {}, capitalEligibility: { status: "UNAVAILABLE" },
-            executionEligibility: { ...EMPTY_EXECUTION_ELIGIBILITY },
+            executionEligibility: normalizeExecutionEligibility(null),
+            evaluationScope: {},
             switch: { state: "UNAVAILABLE", reasonCodes: [] }, reasons: [],
             freshness: { universe: "UNKNOWN", scanner: "UNKNOWN", ranking: "UNKNOWN", mm: "UNKNOWN" },
         };
@@ -92,15 +140,11 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
         ranking: status.ranking || { status: "UNAVAILABLE" },
         topCandidate: status.topCandidate || {},
         capitalEligibility: status.capitalEligibility || { status: "UNAVAILABLE" },
-        executionEligibility: {
-            ...EMPTY_EXECUTION_ELIGIBILITY,
-            ...(status.executionEligibility || {}),
-            selectedCandidate: {
-                ...(status.executionEligibility?.selectedCandidate || {}),
-            },
-            candidates: Array.isArray(status.executionEligibility?.candidates)
-                ? status.executionEligibility.candidates : [],
-        },
+        executionEligibility: normalizeExecutionEligibility(
+            status.executionEligibility,
+        ),
+        evaluationScope: status.evaluationScope
+            || status.executionEligibility?.evaluationScope || {},
         switch: status.switch || { state: "UNAVAILABLE", reasonCodes: [] },
         reasons: Array.isArray(status.reasons) ? status.reasons : [],
         freshness: status.freshness || {},

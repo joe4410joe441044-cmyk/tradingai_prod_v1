@@ -1,13 +1,19 @@
 import { useState } from "react";
 
-import { buildAutoMarketSelectionModel, buildAutoMarketSelectionReasons, deriveReselectControl, displayAmsValue } from "../features/auto-market-selection/autoMarketSelectionModel.js";
-import { selectionModeDisplayLabel } from "./operation/operationPreparationModel.js";
+import {
+    buildAutoMarketSelectionModel,
+    buildAutoMarketSelectionReasons,
+    deriveReselectControl,
+    displayAmsValue,
+    executionCandidateListStatus,
+    executionCountLabel,
+} from "../features/auto-market-selection/autoMarketSelectionModel.js";
 
 const statusClass = (value) => {
     const status = String(value || "").toUpperCase();
-    if (["FAILED", "BLOCKED", "STALE", "INELIGIBLE", "INSUFFICIENT"].includes(status)) return "status-danger";
-    if (["UNAVAILABLE", "UNKNOWN", "IN_PROGRESS", "NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET", "NO_EXECUTABLE_SYMBOL", "NOT_EVALUATED"].includes(status)) return "status-warning";
-    if (["READY", "ELIGIBLE", "COMPLETED", "IDLE", "FRESH", "RANKED_CANDIDATES_AVAILABLE", "EXECUTABLE_CANDIDATE_AVAILABLE", "SUFFICIENT"].includes(status)) return "status-safe";
+    if (["FAILED", "BLOCKED", "STALE", "INELIGIBLE", "INSUFFICIENT", "NOT_EXECUTABLE"].includes(status)) return "status-danger";
+    if (["UNAVAILABLE", "UNKNOWN", "IN_PROGRESS", "NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET", "NO_EXECUTABLE_SYMBOL", "NOT_EVALUATED", "NO ACTIVE SYMBOL"].includes(status)) return "status-warning";
+    if (["READY", "ELIGIBLE", "COMPLETED", "IDLE", "FRESH", "RANKED_CANDIDATES_AVAILABLE", "EXECUTABLE_CANDIDATE_AVAILABLE", "SUFFICIENT", "ALWAYS ON"].includes(status)) return "status-safe";
     return "";
 };
 
@@ -22,8 +28,51 @@ const FRESHNESS_LABELS = Object.freeze({
     mm: "MM",
 });
 
-// wrap: critical operator values must never be ellipsized.
-// title: machine identifiers may stay single-line but expose the full value.
+const present = (value) => value !== null && value !== undefined && value !== "";
+
+// Never substitute zero for unknown capital values. Known zero stays "0".
+const capitalValue = (value) => present(value) ? String(value) : "UNAVAILABLE";
+
+// Execution eligibility must distinguish "not evaluated" from "unavailable".
+const executionEvaluationLabel = (execution) => {
+    const availability = String(execution?.availability || "").toUpperCase();
+    const status = String(execution?.status || "").toUpperCase();
+    if (status && status !== "UNAVAILABLE") return status;
+    if (availability === "UNAVAILABLE") return "UNAVAILABLE";
+    return "NOT_EVALUATED";
+};
+
+const evidenceMissing = (value) => value === null || value === undefined;
+
+const buildPrimaryWarnings = ({ execution, capital, freshness, selected }) => {
+    const warnings = [];
+    const add = (tone, label, detail) => warnings.push({ tone, label, detail });
+    if (execution.availability !== "AVAILABLE") {
+        add("status-warning", bi("EXECUTION EVIDENCE", "実行証跡"), "UNAVAILABLE");
+    }
+    if (execution.orderAuthority === true) {
+        add("status-danger", bi("ORDER AUTHORITY", "注文権限"), bi("UNEXPECTED CLAIM — REVIEW REQUIRED", "想定外の権限主張 — 要確認"));
+    }
+    const executionStatus = executionEvaluationLabel(execution);
+    if (["INELIGIBLE", "NO_EXECUTABLE_SYMBOL", "NOT_EXECUTABLE"].includes(executionStatus)) {
+        add("status-warning", bi("EXECUTION ELIGIBILITY", "実行適格性"), bi("NOT EXECUTABLE", "実行不可"));
+    }
+    if (String(capital.status || "").toUpperCase() === "BLOCKED") {
+        add("status-danger", bi("GLOBAL MM STATUS", "グローバルMM状態"), bi("CAPITAL BLOCKED", "資金ブロック"));
+    }
+    const liquidity = String(selected.liquidityStatus || "").toUpperCase();
+    if (["INSUFFICIENT", "NOT_EVALUATED"].includes(liquidity)) {
+        add(liquidity === "INSUFFICIENT" ? "status-danger" : "status-warning",
+            bi("LIQUIDITY STATUS", "流動性状態"), liquidity);
+    }
+    for (const [key, value] of Object.entries(freshness)) {
+        if (String(value || "").toUpperCase() === "STALE") {
+            add("status-danger", bi("STALE EVIDENCE", "証跡鮮度"), `${FRESHNESS_LABELS[key] ?? key.toUpperCase()}: STALE`);
+        }
+    }
+    return warnings;
+};
+
 const Field = ({ label, value, className = "", wrap = false, title }) => (
     <div className={`ams-field${wrap ? " ams-field--wrap" : ""}`}>
         <span className="ams-field-label">{label}</span>
@@ -31,11 +80,44 @@ const Field = ({ label, value, className = "", wrap = false, title }) => (
     </div>
 );
 
+const PrimaryCard = ({ label, value, className = "", wide = false, testId }) => (
+    <div className={`ams-primary-card${wide ? " ams-primary-card--wide" : ""}`} data-testid={testId}>
+        <span className="ams-primary-label">{label}</span>
+        <strong className={`ams-primary-value ${className}`}>{displayAmsValue(value)}</strong>
+    </div>
+);
+
+const Accordion = ({ id, label, testId, expanded, onToggle, children }) => (
+    <div className={`ams-accordion${expanded ? " ams-accordion--open" : ""}`}>
+        <h3 className="ams-accordion-heading">
+            <button
+                type="button"
+                id={`${id}-toggle`}
+                className="ams-accordion-toggle"
+                aria-expanded={expanded}
+                aria-controls={id}
+                data-testid={testId}
+                onClick={onToggle}
+            >
+                <span className="ams-disclosure-icon" aria-hidden="true">{expanded ? "▴" : "▾"}</span>
+                <span>{label}</span>
+            </button>
+        </h3>
+        {expanded && (
+            <div id={id} className="ams-accordion-panel" role="region" aria-labelledby={`${id}-toggle`} data-testid={`${testId}-panel`}>
+                {children}
+            </div>
+        )}
+    </div>
+);
+
 export default function AutoMarketSelectionCard({
     status, requestedSymbol, collapsible = false,
     onReselect, reselectDisabled = false, reselectBusy = false, reselectReason = null,
 }) {
-    const [expanded, setExpanded] = useState(!collapsible);
+    const [capitalExpanded, setCapitalExpanded] = useState(false);
+    const [rankingExpanded, setRankingExpanded] = useState(false);
+    const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(false);
     const model = buildAutoMarketSelectionModel(status, requestedSymbol);
     const top = model.topCandidate;
     const capital = model.capitalEligibility;
@@ -53,27 +135,103 @@ export default function AutoMarketSelectionCard({
     const reselectJapanese = reselectBusy ? "再選定中…" : "スキップ / 再選定";
     const reselectTitle = reselectBlocked ? (reselect.reason || "RESELECT_UNAVAILABLE") : "SKIP / RESELECT";
 
+    const executionEvaluation = executionEvaluationLabel(execution);
+    const statusBadge = model.availability === "AVAILABLE"
+        ? (autoRuntime.runtimeState || "UNKNOWN")
+        : "UNAVAILABLE";
+    const primaryExecution = executionEvaluation === "NOT_EVALUATED" || executionEvaluation === "UNAVAILABLE"
+        ? executionEvaluation
+        : execution.status;
+    const activeSymbolLabel = model.activeSymbol || "NO ACTIVE SYMBOL";
+    const topCandidateLabel = top.symbol || "UNAVAILABLE";
+    const availableCapital = execution.availableCapital ?? capital.availableCapital;
+    const riskBudget = execution.riskBudget ?? capital.riskBudget;
+    const currentReason = currentReasons[0] || bi("NONE REPORTED", "報告なし");
+    const warnings = buildPrimaryWarnings({
+        execution, capital, freshness: model.freshness || {}, selected: selectedExecution,
+    });
+    const missingEvidence = [
+        ["minimumOrderNotional", selectedExecution.minimumOrderNotional],
+        ["requiredMargin", selectedExecution.requiredMargin],
+        ["estimatedLoss", selectedExecution.estimatedLoss],
+        ["liquidityStatus", selectedExecution.liquidityStatus],
+        ["availableCapital", availableCapital],
+        ["riskBudget", riskBudget],
+    ].filter(([, value]) => evidenceMissing(value)).map(([key]) => key);
+    const candidates = Array.isArray(execution.candidates) ? execution.candidates : [];
+    const candidateListStatus = executionCandidateListStatus(execution);
+    const evaluationScope = execution.evaluationScope || model.evaluationScope || {};
+    const accountContext = evaluationScope.accountContext
+        || capital.inputAuthority || capital.capitalSource || null;
+    const fallbackLabel = execution.fallbackApplied === true
+        ? "YES"
+        : execution.fallbackApplied === false ? "NO" : "UNAVAILABLE";
+    const countLabel = (value) => executionCountLabel(execution, value);
+
     return (
-        <section className={`panel-card ams-card${collapsible ? " ams-card--collapsible" : ""}`} aria-labelledby="ams-card-title" data-testid="auto-market-selection-card">
+        <section
+            className={`panel-card ams-card${collapsible ? " ams-card--collapsible" : ""}`}
+            aria-labelledby="ams-card-title"
+            data-testid="auto-market-selection-card"
+        >
             <div className="ams-card-header">
                 <span className="ams-card-heading">
                     <span id="ams-card-title" className="governance-card-title">{bi("AUTO MARKET SELECTION", "自動市場選定")}</span>
-                    <span className="ams-card-subtitle">Market Scanner / Ranking / Selection</span>
-                    <span className="ams-card-subtitle">市場スキャン / ランキング / 選定</span>
                 </span>
                 <span className="ams-card-header-status">
-                    <span className={`ams-read-status ${statusClass(model.availability)}`}>{model.availability}</span>
+                    <span className={`ams-read-status ${statusClass(statusBadge)}`} data-testid="auto-market-selection-status-badge">
+                        {displayAmsValue(statusBadge)}
+                    </span>
                 </span>
+            </div>
+
+            {/* SELECTION CONTROL — compact read-only authority surface */}
+            <div className="ams-control" data-testid="auto-market-selection-control">
+                <span className="ams-control-title">{bi("SELECTION CONTROL", "選定コントロール")}</span>
+                <div className="ams-control-grid">
+                    <div className="ams-control-cell">
+                        <span className="ams-control-label">{bi("MARKET MODE", "市場モード")}</span>
+                        <strong className={`ams-control-value ${statusClass(model.selectionMode)}`} data-testid="auto-market-selection-mode">
+                            {displayAmsValue(model.selectionMode)}
+                        </strong>
+                        <span className="ams-control-hint">{bi("CONFIGURED IN OPERATION PREPARATION", "運用準備で設定")}</span>
+                    </div>
+                    <div className="ams-control-cell" data-testid="auto-market-selection-capital-safety">
+                        <span className="ams-control-label">{bi("CAPITAL SAFETY", "資金安全")}</span>
+                        <strong className="ams-control-value status-safe">{bi("ALWAYS ON", "常時有効")}</strong>
+                        <span className="ams-control-hint">{bi("NOT OPERATOR-DISABLEABLE", "運用者による無効化不可")}</span>
+                    </div>
+                    <div className="ams-control-cell">
+                        <span className="ams-control-label">{bi("EXECUTION ELIGIBILITY", "実行適格性")}</span>
+                        <strong className={`ams-control-value ${statusClass(executionEvaluation)}`} data-testid="auto-market-selection-evaluation">
+                            {executionEvaluation}
+                        </strong>
+                        <span className="ams-control-hint">{bi("READ-ONLY EVALUATION", "読み取り専用評価")}</span>
+                    </div>
+                </div>
             </div>
 
             {/* ESSENTIAL OPERATOR VIEW — always visible */}
             <div className="ams-essential" data-testid="auto-market-selection-essential">
-                <div className="ams-essential-grid">
-                    <Field label={bi("ACTIVE SYMBOL", "現在銘柄")} value={model.activeSymbol} className="ams-active-symbol" wrap />
-                    <Field label={bi("TOP CANDIDATE", "最有力候補") + " · PREVIEW"} value={top.symbol} wrap />
-                    <Field label={bi("STATUS", "状態")} value={autoRuntime.runtimeState} className={statusClass(autoRuntime.runtimeState)} wrap />
-                    <Field label={bi("LAST EVALUATED", "最終評価")} value={autoRuntime.evaluatedAt} wrap />
+                <div className="ams-primary-grid">
+                    <PrimaryCard label={bi("ACTIVE SYMBOL", "現在銘柄")} value={activeSymbolLabel} className="ams-active-symbol" />
+                    <PrimaryCard label={bi("TOP CANDIDATE", "最有力候補") + " · PREVIEW"} value={topCandidateLabel} />
+                    <PrimaryCard label={bi("EXECUTION ELIGIBILITY", "実行適格性")} value={primaryExecution} className={statusClass(primaryExecution)} />
+                    <PrimaryCard label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={capitalValue(availableCapital)} />
+                    <PrimaryCard label={bi("RISK BUDGET", "リスク予算")} value={capitalValue(riskBudget)} />
+                    <PrimaryCard label={bi("CURRENT REASON", "現在の理由")} value={currentReason} className="ams-current-reason" wide testId="auto-market-selection-current-reason" />
                 </div>
+
+                {warnings.length > 0 && (
+                    <div className="ams-warnings" data-testid="auto-market-selection-warnings" aria-label="Primary warnings">
+                        {warnings.map((warning) => (
+                            <span key={`${warning.label}:${warning.detail}`} className={`ams-warning ${warning.tone}`}>
+                                <strong>{warning.label}</strong>
+                                <span>{warning.detail}</span>
+                            </span>
+                        ))}
+                    </div>
+                )}
 
                 <div className="ams-essential-actions">
                     <div className="ams-reselect-cell">
@@ -91,123 +249,184 @@ export default function AutoMarketSelectionCard({
                         </button>
                     </div>
                 </div>
+            </div>
 
-                <div className="ams-capital-summary" data-testid="auto-market-selection-capital-summary">
-                    <span className="ams-capital-title">{bi("CAPITAL", "資金")}</span>
-                    <div className="ams-capital-grid">
-                        <Field label={bi("GLOBAL MM STATUS", "グローバルMM状態")} value={capital.status} className={statusClass(capital.status)} wrap />
-                        <Field label={bi("MARKET ELIGIBLE", "市場適格")} value={execution.marketStatus} className={statusClass(execution.marketStatus)} wrap />
-                        <Field label={bi("EXECUTION ELIGIBLE", "実行適格")} value={execution.status} className={statusClass(execution.status)} wrap />
-                        <Field label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={execution.availableCapital ?? capital.availableCapital} wrap />
-                        <Field label={bi("EQUITY", "純資産")} value={execution.equity ?? capital.equity} wrap />
-                        <Field label={bi("RISK %", "リスク率")} value={execution.riskPercent} wrap />
-                        <Field label={bi("RISK BUDGET", "リスク予算")} value={execution.riskBudget ?? capital.riskBudget} wrap />
+            {/* COLLAPSIBLE SECONDARY INFORMATION — collapsed by default */}
+            <div className="ams-accordions">
+                <Accordion
+                    id="ams-capital-details"
+                    testId="auto-market-selection-capital-toggle"
+                    label={bi("CAPITAL DETAILS", "資金詳細")}
+                    expanded={capitalExpanded}
+                    onToggle={() => setCapitalExpanded((value) => !value)}
+                >
+                    <div className="ams-section-grid">
+                        <div className="ams-section">
+                            <h4>{bi("CAPITAL EVIDENCE", "資金証跡")}</h4>
+                            <Field label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={availableCapital} />
+                            <Field label={bi("RISK BUDGET", "リスク予算")} value={riskBudget} />
+                            <Field label={bi("EQUITY", "純資産")} value={execution.equity ?? capital.equity} />
+                            <Field label={bi("REMAINING EXPOSURE", "残り許容エクスポージャー")} value={capital.remainingExposure} />
+                            <Field label={bi("POSITION CAPACITY", "建玉余力")} value={capital.remainingPositionCapacity} />
+                            <Field label={bi("MM REGIME", "MM運用状態")} value={capital.mmRegime} wrap />
+                            <Field label={bi("GLOBAL MM STATUS", "グローバルMM状態")} value={capital.status} className={statusClass(capital.status)} wrap />
+                            <Field label={bi("CAPITAL ELIGIBLE / REJECTED", "資金適格 / 除外")} value={`${countLabel(execution.capitalEligibleCount)} / ${countLabel(execution.capitalRejectedCount)}`} wrap />
+                        </div>
+
+                        <div className="ams-section">
+                            <h4>{bi("CONTRACT CONSTRAINTS", "契約制約")}</h4>
+                            <Field label={bi("MIN VALID QUANTITY", "最小有効数量")} value={selectedExecution.minimumQuantity} />
+                            <Field label={bi("MINIMUM NOTIONAL", "最小取引額")} value={selectedExecution.minimumOrderNotional} />
+                            <Field label={bi("REQUIRED MARGIN", "必要証拠金")} value={selectedExecution.requiredMargin} />
+                            <Field label={bi("AVAILABLE MARGIN", "利用可能証拠金")} value={selectedExecution.availableMargin} />
+                            <Field label={bi("MARGIN SUFFICIENT", "証拠金十分")} value={selectedExecution.marginSufficient} wrap />
+                            <Field label={bi("RISK BUDGET SUFFICIENT", "リスク予算十分")} value={selectedExecution.riskBudgetSufficient} wrap />
+                            <Field label={bi("EFFECTIVE LEVERAGE", "実効レバレッジ")} value={execution.effectiveLeverage} />
+                            <Field label={bi("RISK %", "リスク率")} value={execution.riskPercent} />
+                        </div>
+
+                        <div className="ams-section">
+                            <h4>{bi("ESTIMATED RISK & FEES", "想定リスク・手数料")}</h4>
+                            <Field label={bi("ESTIMATED LOSS", "想定損失")} value={selectedExecution.estimatedLoss} />
+                            <Field label={bi("ESTIMATED STOP LOSS", "想定ストップ")} value={selectedExecution.estimatedStopLoss} />
+                            <Field label={bi("ESTIMATED FEES", "想定手数料")} value={selectedExecution.estimatedFees} />
+                            <Field label={bi("ESTIMATED SLIPPAGE", "想定スリッページ")} value={selectedExecution.estimatedSlippage} />
+                            <Field label={bi("MINIMUM EQUITY", "最小必要純資産")} value={selectedExecution.estimatedMinimumEquity} />
+                            <Field label={bi("LIQUIDITY STATUS", "流動性状態")} value={selectedExecution.liquidityStatus} className={statusClass(selectedExecution.liquidityStatus)} wrap />
+                        </div>
                     </div>
-                </div>
+                </Accordion>
 
-                <div className="ams-reasons ams-reasons--current" aria-label="Current reasons" data-testid="auto-market-selection-current-reasons">
-                    <span>{bi("CURRENT REASONS", "現在の理由")}</span>
-                    <strong>{currentReasons.length ? currentReasons.join(" · ") : "—"}</strong>
-                </div>
+                <Accordion
+                    id="ams-ranking"
+                    testId="auto-market-selection-ranking-toggle"
+                    label={bi("RANKING", "候補ランキング")}
+                    expanded={rankingExpanded}
+                    onToggle={() => setRankingExpanded((value) => !value)}
+                >
+                    <div className="ams-section-grid">
+                        <div className="ams-section">
+                            <h4>{bi("SELECTION RESULT", "選定結果")}</h4>
+                            <Field label={bi("MARKET TOP", "市場最上位")} value={execution.marketTopSymbol ?? top.symbol} wrap />
+                            <Field label={bi("EXECUTION SELECTED", "実行選定銘柄")} value={execution.selectedSymbol} wrap />
+                            <Field label={bi("FALLBACK APPLIED", "次候補採用")} value={fallbackLabel} wrap />
+                            <Field label={bi("MARKET ELIGIBLE / REJECTED", "市場適格 / 除外")} value={`${countLabel(execution.marketEligibleCount)} / ${countLabel(execution.marketRejectedCount)}`} wrap />
+                            <Field label={bi("EXECUTION ELIGIBLE / REJECTED", "実行適格 / 除外")} value={`${countLabel(execution.executionEligibleCount)} / ${countLabel(execution.executionRejectedCount)}`} wrap />
+                            <Field label={bi("RANKING STATUS", "ランキング状態")} value={model.ranking.status} className={statusClass(model.ranking.status)} wrap />
+                            <Field label={bi("RANKED CANDIDATES", "ランク対象")} value={model.ranking.rankedCount} />
+                            <Field label={bi("TOP SCORE", "最高スコア")} value={top.score} />
+                        </div>
+
+                        <div className="ams-section ams-section--candidates">
+                            <h4>{bi("RANKED CANDIDATES", "候補ランキング")}</h4>
+                            {candidateListStatus === "UNAVAILABLE" ? (
+                                <p className="ams-empty" data-testid="auto-market-selection-no-candidates">{bi("CANDIDATE LIST UNAVAILABLE / NOT EVALUATED", "候補リスト利用不可 / 未評価")}</p>
+                            ) : candidates.length === 0 ? (
+                                <p className="ams-empty" data-testid="auto-market-selection-no-candidates">
+                                    {String(execution.status || "").toUpperCase() === "NO_EXECUTABLE_SYMBOL"
+                                        ? bi("NO EXECUTABLE CANDIDATE", "実行可能な候補なし")
+                                        : bi("NO RANKED CANDIDATES", "ランク対象候補なし")}
+                                </p>
+                            ) : (
+                                <ul className="ams-candidate-list" data-testid="auto-market-selection-candidates">
+                                    {candidates.map((candidate, index) => (
+                                        <li key={`${candidate.symbol ?? "unknown"}-${candidate.rank ?? index}`} className="ams-candidate">
+                                            <div className="ams-candidate-head">
+                                                <strong>{candidate.rank ?? "—"}. {displayAmsValue(candidate.symbol)}</strong>
+                                                <span className={statusClass(candidate.executionEligible === true ? "ELIGIBLE" : candidate.executionEligible === false ? "INELIGIBLE" : "UNKNOWN")}>
+                                                    {candidate.executionEligible === true ? "EXECUTABLE" : candidate.executionEligible === false ? "NOT EXECUTABLE" : "NOT EVALUATED"}
+                                                </span>
+                                            </div>
+                                            <div className="ams-candidate-meta">
+                                                <span>{bi("MARKET", "市場")}: {candidate.marketEligible === true ? "ELIGIBLE" : candidate.marketEligible === false ? "INELIGIBLE" : "UNKNOWN"}</span>
+                                                <span>{bi("MIN NOTIONAL", "最小取引額")}: {displayAmsValue(candidate.minimumOrderNotional)}</span>
+                                                <span>{bi("REQUIRED MARGIN", "必要証拠金")}: {displayAmsValue(candidate.requiredMargin)}</span>
+                                                <span>{bi("LIQUIDITY", "流動性")}: {displayAmsValue(candidate.liquidityStatus)}</span>
+                                            </div>
+                                            {candidate.rejectionReason && (
+                                                <div className="ams-candidate-reason status-danger">{bi("REJECTED", "除外")}: {candidate.rejectionReason}</div>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+                    </div>
+                </Accordion>
+
+                <Accordion
+                    id="ams-diagnostics"
+                    testId="auto-market-selection-diagnostics-toggle"
+                    label={bi("DIAGNOSTICS", "詳細診断")}
+                    expanded={diagnosticsExpanded}
+                    onToggle={() => setDiagnosticsExpanded((value) => !value)}
+                >
+                    <div className="ams-symbol-grid">
+                        <Field label={bi("LAST EVALUATED", "最終評価")} value={autoRuntime.evaluatedAt} wrap />
+                        <Field label={bi("SELECTION MODE", "選定モード")} value={model.selectionMode} wrap />
+                        <Field label={bi("NEXT REQUESTED SYMBOL", "次回要求銘柄")} value={model.requestedSymbol} wrap />
+                        <Field label={bi("AUTO RUNTIME MODE", "自動実行モード")} value={autoRuntime.mode} wrap />
+                        <Field label={bi("RUNTIME STATE", "実行状態")} value={autoRuntime.runtimeState} className={statusClass(autoRuntime.runtimeState)} wrap />
+                        <Field label={bi("CYCLE STATUS", "サイクル状態")} value={autoRuntime.status} className={statusClass(autoRuntime.status)} wrap />
+                        <Field label={bi("CYCLE ID", "サイクルID")} value={autoRuntime.cycleId} title={displayAmsValue(autoRuntime.cycleId)} />
+                        <Field label={bi("LAST CYCLE STATUS", "前回サイクル状態")} value={autoRuntime.lastCycleStatus} className={statusClass(autoRuntime.lastCycleStatus)} wrap />
+                        <Field label={bi("LAST CYCLE ID", "前回サイクルID")} value={autoRuntime.lastCycleId} title={displayAmsValue(autoRuntime.lastCycleId)} />
+                    </div>
+
+                    <div className="ams-section-grid">
+                        <div className="ams-section">
+                            <h4>{bi("SCANNER", "スキャナー")}</h4>
+                            <Field label={bi("STATUS", "状態")} value={model.scanner.status} className={statusClass(model.scanner.status)} />
+                            <Field label={bi("UNIVERSE", "対象市場数")} value={model.scanner.universeCount} />
+                            <Field label={bi("EVALUATED", "評価済み")} value={model.scanner.evaluatedCount} />
+                            <Field label={bi("ELIGIBLE", "適格")} value={model.scanner.eligibleCount} />
+                            <Field label={bi("REJECTED", "除外")} value={model.scanner.rejectedCount} />
+                            <Field label={bi("EVALUATED AT", "評価時刻")} value={model.scanner.evaluatedAt} />
+                        </div>
+
+                        <div className="ams-section">
+                            <h4>{bi("FRESHNESS", "鮮度")}</h4>
+                            {Object.entries(model.freshness).map(([key, value]) => (
+                                <Field key={key} label={FRESHNESS_LABELS[key] ?? key.toUpperCase()} value={value} className={statusClass(value)} wrap />
+                            ))}
+                            <Field label={bi("GLOBAL MM STATUS", "グローバルMM状態")} value={capital.status} className={statusClass(capital.status)} wrap />
+                            <Field label={bi("ACCOUNT CONTEXT", "口座コンテキスト")} value={accountContext} wrap />
+                            <Field label={bi("CAPITAL SOURCE", "資金ソース")} value={capital.capitalSource} wrap />
+                            <Field label={bi("CAPITAL EVALUATED AT", "資金評価時刻")} value={capital.evaluatedAt} wrap />
+                            <Field label={bi("CAPITAL SOURCE UPDATED AT", "資金ソース更新時刻")} value={capital.sourceUpdatedAt} wrap />
+                            <Field label={bi("EXECUTION COUNTS", "実行カウント")} value={execution.countsAvailable === false ? "UNAVAILABLE" : "AVAILABLE"} wrap />
+                            <Field label={bi("LIQUIDITY STATUS", "流動性状態")} value={selectedExecution.liquidityStatus} className={statusClass(selectedExecution.liquidityStatus)} wrap />
+                            <Field label={bi("MISSING EVIDENCE", "欠落証跡")} value={missingEvidence.length ? missingEvidence.join(", ") : bi("NONE", "なし")} wrap />
+                        </div>
+
+                        <div className="ams-section">
+                            <h4>{bi("SYMBOL SWITCH", "銘柄切替")}</h4>
+                            <Field label={bi("STATE", "状態")} value={switching.state} className={statusClass(switching.state)} wrap />
+                            <Field label={bi("PREVIOUS", "前回")} value={switching.previousSymbol} wrap />
+                            <Field label={bi("PROPOSED", "候補")} value={switching.proposedSymbol} wrap />
+                            <Field label={bi("COMMITTED", "確定")} value={switching.committedSymbol} wrap />
+                            <Field label={bi("TRANSACTION", "トランザクション")} value={switching.transactionId} title={displayAmsValue(switching.transactionId)} />
+                            <Field label={bi("NEW ENTRIES PAUSED", "新規エントリー停止")} value={switching.entryPaused} className={switching.entryPaused ? "status-danger" : ""} />
+                            <Field
+                                label={bi("ORDER AUTHORITY", "注文権限")}
+                                value={execution.orderAuthority === true
+                                    ? "REVIEW REQUIRED — EXPLICIT AUTHORITY CLAIM"
+                                    : "NO — ELIGIBILITY ONLY"}
+                                className={execution.orderAuthority === true ? "status-danger" : "status-safe"}
+                                wrap
+                            />
+                        </div>
+
+                        <div className="ams-section">
+                            <h4>{bi("TECHNICAL REASONS", "技術的理由")}</h4>
+                            <Field label={bi("CURRENT REASONS", "現在の理由")} value={currentReasons.length ? currentReasons.join(" · ") : "—"} wrap />
+                            <Field label={bi("LAST CYCLE REASONS", "前回サイクルの理由")} value={lastCycleReasons.length ? lastCycleReasons.join(" · ") : "—"} wrap />
+                            <Field label={bi("REJECTION REASON", "除外理由")} value={selectedExecution.rejectionReason} wrap />
+                            <Field label={bi("EXECUTION REASON CODES", "実行理由コード")} value={execution.reasonCodes?.length ? execution.reasonCodes.join(" · ") : "—"} wrap />
+                        </div>
+                    </div>
+                </Accordion>
             </div>
-
-            <button
-                className="ams-details-toggle"
-                type="button"
-                aria-expanded={expanded}
-                aria-controls="ams-card-details"
-                data-testid="auto-market-selection-details-toggle"
-                onClick={() => setExpanded((value) => !value)}
-            >
-                <span className="ams-disclosure-icon" aria-hidden="true">{expanded ? "▴" : "▾"}</span>
-                {bi("DETAILS / DIAGNOSTICS", "詳細・診断")}
-            </button>
-
-            {expanded && <div id="ams-card-details" className="ams-details" data-testid="auto-market-selection-details">
-
-            <div className="ams-symbol-grid">
-                <Field label={bi("SELECTION MODE", "選定モード")} value={selectionModeDisplayLabel(model.selectionMode)} wrap />
-                <Field label={bi("NEXT REQUESTED SYMBOL", "次回要求銘柄")} value={model.requestedSymbol} wrap />
-                <Field label={bi("AUTO RUNTIME MODE", "自動実行モード")} value={autoRuntime.mode} wrap />
-                <Field label={bi("RUNTIME STATE", "実行状態")} value={autoRuntime.runtimeState} className={statusClass(autoRuntime.runtimeState)} wrap />
-                <Field label={bi("CYCLE STATUS", "サイクル状態")} value={autoRuntime.status} className={statusClass(autoRuntime.status)} wrap />
-                <Field label={bi("CYCLE ID", "サイクルID")} value={autoRuntime.cycleId} title={displayAmsValue(autoRuntime.cycleId)} />
-                <Field label={bi("LAST CYCLE STATUS", "前回サイクル状態")} value={autoRuntime.lastCycleStatus} className={statusClass(autoRuntime.lastCycleStatus)} wrap />
-                <Field label={bi("LAST CYCLE ID", "前回サイクルID")} value={autoRuntime.lastCycleId} title={displayAmsValue(autoRuntime.lastCycleId)} />
-            </div>
-
-            <div className="ams-section-grid">
-                <div className="ams-section">
-                    <h3>{bi("SCANNER", "スキャナー")}</h3>
-                    <Field label={bi("STATUS", "状態")} value={model.scanner.status} className={statusClass(model.scanner.status)} />
-                    <Field label={bi("UNIVERSE", "対象市場数")} value={model.scanner.universeCount} />
-                    <Field label={bi("EVALUATED", "評価済み")} value={model.scanner.evaluatedCount} />
-                    <Field label={bi("ELIGIBLE", "適格")} value={model.scanner.eligibleCount} />
-                    <Field label={bi("REJECTED", "除外")} value={model.scanner.rejectedCount} />
-                    <Field label={bi("EVALUATED AT", "評価時刻")} value={model.scanner.evaluatedAt} />
-                </div>
-
-                <div className="ams-section">
-                    <h3>{bi("RANKING", "ランキング")}</h3>
-                    <Field label={bi("STATUS", "状態")} value={model.ranking.status} className={statusClass(model.ranking.status)} />
-                    <Field label={bi("RANKED", "ランク対象")} value={model.ranking.rankedCount} />
-                    <Field label={bi("TOP SCORE", "最高スコア")} value={top.score} />
-                    <Field label={bi("SPREAD SCORE", "スプレッド評価")} value={top.spreadScore} />
-                    <Field label={bi("LIQUIDITY SCORE", "流動性評価")} value={top.liquidityScore} />
-                    <Field label={bi("ACTIVITY SCORE", "活動度評価")} value={top.activityScore} />
-                </div>
-
-                <div className="ams-section">
-                    <h3>{bi("CAPITAL DETAILS", "資金詳細")}</h3>
-                    <Field label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={execution.availableCapital ?? capital.availableCapital} />
-                    <Field label={bi("REMAINING EXPOSURE", "残り許容エクスポージャー")} value={capital.remainingExposure} />
-                    <Field label={bi("POSITION CAPACITY", "建玉余力")} value={capital.remainingPositionCapacity} />
-                    <Field label={bi("MM REGIME", "MM運用状態")} value={capital.mmRegime} wrap />
-                    <Field label={bi("MARKET TOP", "市場最上位")} value={execution.marketTopSymbol ?? top.symbol} wrap />
-                    <Field label={bi("EXECUTION SELECTED", "実行選定銘柄")} value={execution.selectedSymbol} wrap />
-                    <Field label={bi("FALLBACK APPLIED", "次候補採用")} value={execution.fallbackApplied ? "YES" : "NO"} wrap />
-                    <Field label={bi("MIN VALID QUANTITY", "最小有効数量")} value={selectedExecution.minimumQuantity ?? null} />
-                    <Field label={bi("MINIMUM NOTIONAL", "最小取引額")} value={selectedExecution.minimumOrderNotional ?? null} />
-                    <Field label={bi("ESTIMATED LOSS", "想定損失")} value={selectedExecution.estimatedLoss ?? null} />
-                    <Field label={bi("REQUIRED MARGIN", "必要証拠金")} value={selectedExecution.requiredMargin ?? null} />
-                    <Field label={bi("LIQUIDITY STATUS", "流動性状態")} value={selectedExecution.liquidityStatus} className={statusClass(selectedExecution.liquidityStatus)} wrap />
-                    <Field label={bi("EFFECTIVE LEVERAGE", "実効レバレッジ")} value={execution.effectiveLeverage} />
-                    <Field label={bi("CAPITAL ELIGIBLE / REJECTED", "資金適格 / 除外")} value={`${displayAmsValue(execution.capitalEligibleCount)} / ${displayAmsValue(execution.capitalRejectedCount)}`} wrap />
-                    <Field label={bi("EXECUTION ELIGIBLE / REJECTED", "実行適格 / 除外")} value={`${displayAmsValue(execution.executionEligibleCount)} / ${displayAmsValue(execution.executionRejectedCount)}`} wrap />
-                    <Field label={bi("REJECTION REASON", "除外理由")} value={selectedExecution.rejectionReason} wrap />
-                    <Field
-                        label={bi("ORDER AUTHORITY", "注文権限")}
-                        value={execution.orderAuthority === true
-                            ? "REVIEW REQUIRED — EXPLICIT AUTHORITY CLAIM"
-                            : "NO — ELIGIBILITY ONLY"}
-                        className={execution.orderAuthority === true ? "status-danger" : "status-safe"}
-                        wrap
-                    />
-                </div>
-
-                <div className="ams-section">
-                    <h3>{bi("SYMBOL SWITCH", "銘柄切替")}</h3>
-                    <Field label={bi("STATE", "状態")} value={switching.state} className={statusClass(switching.state)} wrap />
-                    <Field label={bi("PREVIOUS", "前回")} value={switching.previousSymbol} wrap />
-                    <Field label={bi("PROPOSED", "候補")} value={switching.proposedSymbol} wrap />
-                    <Field label={bi("COMMITTED", "確定")} value={switching.committedSymbol} wrap />
-                    <Field label={bi("TRANSACTION", "トランザクション")} value={switching.transactionId} title={displayAmsValue(switching.transactionId)} />
-                    <Field label={bi("NEW ENTRIES PAUSED", "新規エントリー停止")} value={switching.entryPaused} className={switching.entryPaused ? "status-danger" : ""} />
-                </div>
-            </div>
-
-            <div className="ams-footer">
-                <div className="ams-freshness" aria-label="AMS freshness">
-                    {Object.entries(model.freshness).map(([key, value]) => (
-                        <span key={key} className={statusClass(value)}>{FRESHNESS_LABELS[key] ?? key.toUpperCase()}: {displayAmsValue(value)}</span>
-                    ))}
-                </div>
-                <div className="ams-reasons" aria-label="Last cycle reasons" data-testid="auto-market-selection-last-cycle-reasons">
-                    <span>{bi("LAST CYCLE REASONS", "前回サイクルの理由")}</span>
-                    <strong>{lastCycleReasons.length ? lastCycleReasons.join(" · ") : "—"}</strong>
-                </div>
-            </div>
-            </div>}
         </section>
     );
 }

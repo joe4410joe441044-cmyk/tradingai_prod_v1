@@ -17,17 +17,19 @@ const loadCard = async () => {
     const output = join(temporary, "AutoMarketSelectionCard.mjs");
     const modelUrl = pathToFileURL(join(directory,
         "../features/auto-market-selection/autoMarketSelectionModel.js")).href;
-    const operationModelUrl = pathToFileURL(join(directory,
-        "./operation/operationPreparationModel.js")).href;
     const code = transformed.code
-        .replace('from "../features/auto-market-selection/autoMarketSelectionModel.js";', `from "${modelUrl}";`)
-        .replace('from "./operation/operationPreparationModel.js";', `from "${operationModelUrl}";`);
+        .replace('from "../features/auto-market-selection/autoMarketSelectionModel.js";', `from "${modelUrl}";`);
     try {
         await writeFile(output, code);
         return await import(`${pathToFileURL(output).href}?test=ams-card`);
     } finally {
         await rm(temporary, { recursive: true, force: true });
     }
+};
+
+const render = async (props) => {
+    const { default: Card } = await loadCard();
+    return renderToStaticMarkup(createElement(Card, props));
 };
 
 const status = {
@@ -46,88 +48,164 @@ const status = {
     freshness: { mm: "FRESH" },
 };
 
-test("AUTO card labels last-cycle reasons as historical, not current blockers", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, { status }));
-    assert.match(html, /LAST CYCLE STATUS/);
-    assert.match(html, /COMPLETED_BLOCKED/);
-    assert.match(html, /LAST CYCLE ID/);
-    assert.match(html, /ams-cycle-9/);
-    assert.match(html, /LAST CYCLE REASONS/);
-    assert.match(html, /MM_STALE · ELIGIBILITY_STALE · CAPITAL_INELIGIBLE/);
-    assert.doesNotMatch(html, />REASONS</);
-    // current snapshot stays authoritative and untouched
-    assert.match(html, /ELIGIBLE/);
-    assert.match(html, /FRESH/);
+test("header keeps the bilingual title and a current selection status badge", async () => {
+    const html = await render({ status });
+    assert.match(html, /AUTO MARKET SELECTION \/ 自動市場選定/);
+    assert.match(html, /data-testid="auto-market-selection-status-badge"/);
+    assert.match(html, /OBSERVING/);
+    // redundant descriptive subtitles were removed
+    assert.doesNotMatch(html, /市場スキャン \/ ランキング \/ 選定/);
 });
 
-test("AUTO card keeps active symbol and top candidate preview separate", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, { status }));
-    assert.match(html, /ACTIVE SYMBOL/);
-    assert.match(html, /TOP CANDIDATE \/ 最有力候補 · PREVIEW/);
+test("selection control is rendered at the top, before primary information and actions", async () => {
+    const html = await render({ status });
+    const controlIndex = html.indexOf('data-testid="auto-market-selection-control"');
+    const essentialIndex = html.indexOf('data-testid="auto-market-selection-essential"');
+    const reselectIndex = html.indexOf('data-testid="auto-market-selection-reselect"');
+    const accordionIndex = html.indexOf("ams-accordions");
+    assert.ok(controlIndex !== -1 && essentialIndex !== -1 && reselectIndex !== -1 && accordionIndex !== -1);
+    assert.ok(controlIndex < essentialIndex);
+    assert.ok(essentialIndex < reselectIndex);
+    assert.ok(reselectIndex < accordionIndex);
+});
+
+test("selection control reports the authoritative AUTO mode read-only", async () => {
+    const html = await render({ status });
+    const mode = html.match(/data-testid="auto-market-selection-mode"[^>]*>([^<]*)</);
+    assert.ok(mode, "market mode value must render");
+    assert.equal(mode[1].trim(), "AUTO");
+    assert.match(html, /CONFIGURED IN OPERATION PREPARATION/);
+    // No independent mode authority is introduced on the card.
+    assert.doesNotMatch(html, /<button[^>]*>[\s\S]*?MARKET MODE/);
+    assert.doesNotMatch(html, /<select/);
+});
+
+test("selection control reports MANUAL accurately when the authoritative setting is manual", async () => {
+    const html = await render({ status: { ...status, selectionMode: "MANUAL" } });
+    const mode = html.match(/data-testid="auto-market-selection-mode"[^>]*>([^<]*)</);
+    assert.ok(mode);
+    assert.equal(mode[1].trim(), "MANUAL");
+    assert.match(html, /SKIP \/ RESELECT/);
+    assert.match(html, /disabled=""/);
+    assert.match(html, /NOT_AUTO_MODE/);
+});
+
+test("capital safety is always on and not operator-disableable", async () => {
+    const html = await render({ status });
+    const cell = html.match(/data-testid="auto-market-selection-capital-safety"[\s\S]*?<\/div>/);
+    assert.ok(cell, "capital safety cell must exist");
+    assert.match(cell[0], /CAPITAL SAFETY \/ 資金安全/);
+    assert.match(cell[0], /ALWAYS ON \/ 常時有効/);
+    assert.match(cell[0], /NOT OPERATOR-DISABLEABLE/);
+    assert.match(cell[0], /status-safe/);
+    assert.doesNotMatch(cell[0], /<button/);
+    assert.doesNotMatch(cell[0], /<input/);
+});
+
+test("primary information always displays the six essential values", async () => {
+    const html = await render({ status });
+    for (const label of [
+        "ACTIVE SYMBOL / 現在銘柄",
+        "TOP CANDIDATE / 最有力候補 · PREVIEW",
+        "EXECUTION ELIGIBILITY / 実行適格性",
+        "AVAILABLE CAPITAL / 利用可能資金",
+        "RISK BUDGET / リスク予算",
+        "CURRENT REASON / 現在の理由",
+    ]) {
+        assert.ok(html.includes(label), `primary information must include ${label}`);
+    }
     assert.match(html, /XRPUSDTM/);
     assert.match(html, /ETHUSDT/);
 });
 
-test("AUTO card renders exactly one red SKIP / RESELECT button in the status grid", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, { status }));
-    const matches = html.match(/data-testid="auto-market-selection-reselect"/g);
-    assert.equal(matches.length, 1);
+test("active symbol and top candidate keep separate authority", async () => {
+    const html = await render({ status, requestedSymbol: "MEWUSDT" });
+    assert.match(html, /ACTIVE SYMBOL \/ 現在銘柄/);
+    assert.match(html, /XRPUSDTM/);
+    assert.match(html, /TOP CANDIDATE \/ 最有力候補 · PREVIEW/);
+    assert.match(html, /ETHUSDT/);
+});
+
+test("unknown capital values never render as a fake zero", async () => {
+    const html = await render({
+        status: {
+            ...status,
+            capitalEligibility: { status: "UNAVAILABLE" },
+            executionEligibility: { availability: "AVAILABLE", status: "INELIGIBLE", candidates: [] },
+        },
+    });
+    assert.match(html, /AVAILABLE CAPITAL \/ 利用可能資金/);
+    assert.match(html, /UNAVAILABLE/);
+    assert.doesNotMatch(html, />0</);
+});
+
+test("a known zero capital value stays zero", async () => {
+    const html = await render({
+        status: {
+            ...status,
+            capitalEligibility: { status: "ELIGIBLE", availableCapital: 0, riskBudget: 0 },
+            executionEligibility: { availability: "AVAILABLE", status: "INELIGIBLE", availableCapital: 0, riskBudget: 0, candidates: [] },
+        },
+    });
+    assert.match(html, /AVAILABLE CAPITAL \/ 利用可能資金/);
+    assert.match(html, />0</);
+});
+
+test("stale evidence is preserved as a visible primary warning", async () => {
+    const html = await render({ status: { ...status, freshness: { mm: "STALE", scanner: "STALE" } } });
+    const warnings = html.match(/data-testid="auto-market-selection-warnings"[\s\S]*?<\/div>\s*<div class="ams-essential-actions"/);
+    assert.ok(warnings, "primary warnings block must exist");
+    assert.match(warnings[0], /STALE/);
+    assert.match(warnings[0], /status-danger/);
+});
+
+test("NO_EXECUTABLE_SYMBOL is surfaced as a warning in the primary view and never safe", async () => {
+    const html = await render({
+        status: {
+            ...status,
+            autoRuntime: { ...status.autoRuntime, status: "NO_EXECUTABLE_SYMBOL" },
+            executionEligibility: {
+                availability: "AVAILABLE", status: "NO_EXECUTABLE_SYMBOL",
+                marketStatus: "ELIGIBLE", marketTopSymbol: "BTCUSDT",
+                selectedSymbol: null, fallbackApplied: false,
+                executionEligibleCount: 0, executionRejectedCount: 2,
+                selectedCandidate: {}, candidates: [], orderAuthority: false,
+            },
+        },
+    });
+    assert.match(html, /NO_EXECUTABLE_SYMBOL/);
+    assert.match(html, /NOT EXECUTABLE \/ 実行不可/);
+    assert.doesNotMatch(html, /status-safe">NO_EXECUTABLE_SYMBOL/);
+});
+
+test("an unexpected order-authority claim is a visible danger warning, never safe", async () => {
+    const html = await render({
+        status: {
+            ...status,
+            executionEligibility: {
+                availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
+                marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT",
+                fallbackApplied: false, selectedCandidate: {}, candidates: [],
+                orderAuthority: true,
+            },
+        },
+    });
+    assert.match(html, /REVIEW REQUIRED/);
+    assert.match(html, /status-danger/);
+    assert.doesNotMatch(html, /NO — ELIGIBILITY ONLY<\/strong>/);
+});
+
+test("SKIP / RESELECT is the only action and sits in the primary area", async () => {
+    const html = await render({ status });
+    assert.equal((html.match(/data-testid="auto-market-selection-reselect"/g) || []).length, 1);
     assert.match(html, /SKIP \/ RESELECT/);
+    assert.match(html, /スキップ \/ 再選定/);
     assert.match(html, /class="ams-reselect"/);
     assert.match(html, /ams-reselect-cell/);
 });
 
-test("SKIP / RESELECT stays in the essential view, not the header or diagnostics", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, { status }));
-    const headerIndex = html.indexOf('class="ams-card-header"');
-    const essentialIndex = html.indexOf('data-testid="auto-market-selection-essential"');
-    const detailsIndex = html.indexOf('data-testid="auto-market-selection-details"');
-    const reselectIndex = html.indexOf('data-testid="auto-market-selection-reselect"');
-    assert.ok(headerIndex !== -1 && essentialIndex !== -1 && detailsIndex !== -1 && reselectIndex !== -1);
-    assert.ok(reselectIndex > headerIndex);
-    assert.ok(reselectIndex > essentialIndex);
-    assert.ok(reselectIndex < detailsIndex);
-});
-
-test("SKIP / RESELECT follows LAST EVALUATED in the essential view", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, { status }));
-    const gridIndex = html.indexOf('class="ams-essential-grid"');
-    const lastEvaluatedIndex = html.indexOf('>LAST EVALUATED / 最終評価<');
-    const reselectIndex = html.indexOf('data-testid="auto-market-selection-reselect"');
-    const detailsIndex = html.indexOf('data-testid="auto-market-selection-details"');
-    assert.ok(gridIndex !== -1 && lastEvaluatedIndex !== -1 && reselectIndex !== -1 && detailsIndex !== -1);
-    assert.ok(lastEvaluatedIndex > gridIndex);
-    assert.ok(reselectIndex > lastEvaluatedIndex);
-    assert.ok(reselectIndex < detailsIndex);
-});
-
-test("AUTO card keeps AVAILABLE and collapse control in the header", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, { status, collapsible: true }));
-    assert.match(html, /AVAILABLE/);
-    assert.match(html, /ams-disclosure-icon/);
-});
-
-test("AUTO card keeps cycle metadata and the 4-column grid intact", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, { status }));
-    assert.match(html, /LAST CYCLE STATUS/);
-    assert.match(html, /LAST CYCLE ID/);
-    assert.match(html, /LAST EVALUATED/);
-    assert.match(html, /ams-symbol-grid/);
-});
-
-test("AUTO card disables SKIP / RESELECT without an active symbol", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(
-        Card,
-        { status: { ...status, activeSymbol: null }, onReselect: () => {} },
-    ));
+test("SKIP / RESELECT disables with an explanation when no active symbol exists", async () => {
+    const html = await render({ status: { ...status, activeSymbol: null }, onReselect: () => {} });
     assert.match(html, /disabled=""/);
     assert.match(html, /NO_ACTIVE_SYMBOL/);
     assert.match(html, /ams-reselect--disabled/);
@@ -135,12 +213,8 @@ test("AUTO card disables SKIP / RESELECT without an active symbol", async () => 
     assert.match(html, /aria-label="SKIP \/ RESELECT \(NO_ACTIVE_SYMBOL\)"/);
 });
 
-test("AUTO card honors an external reselect blocker", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(
-        Card,
-        { status, onReselect: () => {}, reselectDisabled: true, reselectReason: "POSITION_OPEN" },
-    ));
+test("SKIP / RESELECT honors an external rereselect blocker", async () => {
+    const html = await render({ status, onReselect: () => {}, reselectDisabled: true, reselectReason: "POSITION_OPEN" });
     assert.match(html, /disabled=""/);
     assert.match(html, /POSITION_OPEN/);
 });
@@ -157,122 +231,28 @@ test("reselect disabled style stays visible and never collapses to zero opacity 
     assert.doesNotMatch(disabledBlock[0], /display:\s*none/);
 });
 
-test("AUTO card surfaces capital-aware execution eligibility without implying order authority", async () => {
-    const { default: Card } = await loadCard();
-    const executionStatus = {
-        ...status,
-        capitalEligibility: {
-            status: "ELIGIBLE", availableCapital: "500", riskBudget: "2.5",
-            remainingExposure: "500", remainingPositionCapacity: 1, mmRegime: "NORMAL",
-        },
-        executionEligibility: {
-            availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
-            marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT", fallbackApplied: true,
-            marketEligibleCount: 3, marketRejectedCount: 1,
-            executionEligibleCount: 2, executionRejectedCount: 2,
-            capitalEligibleCount: 2, capitalRejectedCount: 2,
-            equity: "500", availableCapital: "500", riskPercent: "0.5",
-            riskBudget: "2.5", effectiveLeverage: "1",
-            selectedCandidate: {
-                symbol: "ETHUSDT", minimumQuantity: "1", minimumOrderNotional: "60",
-                estimatedLoss: "0.6", requiredMargin: "60",
-                liquidityStatus: "SUFFICIENT", rejectionReason: null,
-            },
-            candidates: [], reasonCodes: [], orderAuthority: false,
-        },
-    };
-    const html = renderToStaticMarkup(createElement(Card, { status: executionStatus }));
-    assert.match(html, /GLOBAL MM STATUS/);
-    assert.match(html, /MARKET ELIGIBLE/);
-    assert.match(html, /EXECUTION ELIGIBLE/);
-    assert.match(html, /MIN VALID QUANTITY/);
-    assert.match(html, /MINIMUM NOTIONAL/);
-    assert.match(html, />60</);
-    assert.match(html, /ESTIMATED LOSS/);
-    assert.match(html, /REQUIRED MARGIN/);
-    assert.match(html, /LIQUIDITY STATUS/);
-    assert.match(html, /SUFFICIENT/);
-    assert.match(html, /CAPITAL ELIGIBLE \/ REJECTED/);
-    assert.match(html, /EXECUTION ELIGIBLE \/ REJECTED/);
-    assert.match(html, /ORDER AUTHORITY/);
-    assert.match(html, /NO — ELIGIBILITY ONLY/);
-    assert.match(html, /FALLBACK APPLIED/);
-    assert.match(html, /YES/);
+test("all three secondary accordions are collapsed by default", async () => {
+    const html = await render({ status, collapsible: true });
+    for (const id of ["capital", "ranking", "diagnostics"]) {
+        const toggle = html.match(new RegExp(`<button[^>]*data-testid="auto-market-selection-${id}-toggle"[^>]*>`));
+        assert.ok(toggle, `${id} accordion toggle must exist`);
+        assert.match(toggle[0], /aria-expanded="false"/);
+        assert.doesNotMatch(html, new RegExp(`data-testid="auto-market-selection-${id}-toggle-panel"`));
+    }
+    // collapsed bulk is not present in the DOM
+    for (const hidden of ["SELECTION MODE", "REMAINING EXPOSURE", "SYMBOL SWITCH", "LAST CYCLE REASONS", "SCANNER / スキャナー"]) {
+        assert.ok(!html.includes(hidden), `collapsed accordions must not expose ${hidden}`);
+    }
 });
 
-test("liquidity evidence remains explicit: NOT_EVALUATED is warning, never sufficient", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, {
-        status: {
-            ...status,
-            executionEligibility: {
-                availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
-                marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT",
-                fallbackApplied: false, selectedCandidate: {
-                    symbol: "ETHUSDT", liquidityStatus: "NOT_EVALUATED",
-                }, candidates: [], orderAuthority: false,
-            },
-        },
-    }));
-    assert.match(html, /LIQUIDITY STATUS/);
-    assert.match(html, /NOT_EVALUATED/);
-    assert.match(html, /status-warning">NOT_EVALUATED/);
-    assert.doesNotMatch(html, /status-safe">NOT_EVALUATED/);
+test("secondary evidence groups use compact accordion headings", async () => {
+    const html = await render({ status });
+    assert.match(html, /CAPITAL DETAILS \/ 資金詳細/);
+    assert.match(html, /RANKING \/ 候補ランキング/);
+    assert.match(html, /DIAGNOSTICS \/ 詳細診断/);
 });
 
-test("insufficient liquidity is never rendered as safe", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, {
-        status: {
-            ...status,
-            executionEligibility: {
-                availability: "AVAILABLE", status: "INELIGIBLE", marketStatus: "ELIGIBLE",
-                marketTopSymbol: "BTCUSDT", selectedSymbol: null,
-                fallbackApplied: false, selectedCandidate: {
-                    liquidityStatus: "INSUFFICIENT",
-                    rejectionReason: "LIQUIDITY_INSUFFICIENT",
-                }, candidates: [], orderAuthority: false,
-            },
-        },
-    }));
-    assert.match(html, /LIQUIDITY_INSUFFICIENT/);
-    assert.match(html, /status-danger">INSUFFICIENT/);
-});
-
-test("NO_EXECUTABLE_SYMBOL is warning-styled and never rendered as safe", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, {
-        status: {
-            ...status,
-            autoRuntime: { ...status.autoRuntime, status: "NO_EXECUTABLE_SYMBOL" },
-            executionEligibility: {
-                availability: "AVAILABLE", status: "NO_EXECUTABLE_SYMBOL",
-                marketStatus: "ELIGIBLE", marketTopSymbol: "BTCUSDT",
-                selectedSymbol: null, fallbackApplied: false,
-                executionEligibleCount: 0, executionRejectedCount: 2,
-                selectedCandidate: {}, candidates: [], orderAuthority: false,
-            },
-        },
-    }));
-    assert.match(html, /NO_EXECUTABLE_SYMBOL/);
-    assert.match(html, /status-warning/);
-    assert.doesNotMatch(html, /status-safe">NO_EXECUTABLE_SYMBOL/);
-});
-
-test("an unexpected order-authority claim is never rendered as safe", async () => {
-    const { default: Card } = await loadCard();
-    const html = renderToStaticMarkup(createElement(Card, {
-        status: {
-            ...status,
-            executionEligibility: {
-                availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
-                marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT",
-                fallbackApplied: false, selectedCandidate: {}, candidates: [],
-                orderAuthority: true,
-            },
-        },
-    }));
-    assert.match(html, /REVIEW REQUIRED — EXPLICIT AUTHORITY CLAIM/);
-    assert.doesNotMatch(html, /NO — ELIGIBILITY ONLY/);
-    assert.match(html, /status-danger/);
+test("AUTO card does not import backend code (UI-only contract)", async () => {
+    const cardSource = await readFile(new URL("./AutoMarketSelectionCard.jsx", import.meta.url), "utf8");
+    assert.doesNotMatch(cardSource, /from\s+["'][^"']*backend/);
 });
