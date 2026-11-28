@@ -261,3 +261,28 @@
     .hyro-trial-actions button { width: 100%; }
     .hyro-trial-runtime { align-items: flex-start; flex-direction: column; }
 }
+
+.hyro-saved-snapshot > header { flex-wrap: wrap; }
+.hyro-snapshot-badge {
+    background: rgba(246, 174, 54, .16);
+    border: 1px solid rgba(246, 174, 54, .5);
+    border-radius: 999px;
+    color: #ffd68b;
+    font-family: "Consolas", monospace;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .5px;
+    padding: 3px 9px;
+}
+.ams-read-status--snapshot {
+    background: rgba(246, 174, 54, .16);
+    border: 1px solid rgba(246, 174, 54, .5);
+    border-radius: 999px;
+    color: #ffd68b;
+    padding: 2px 8px;
+}
+.ams-provider-note {
+    color: #ffd68b;
+    font-size: 12px;
+    margin: 8px 0 0;
+}
