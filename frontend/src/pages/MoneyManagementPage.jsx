@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import MoneyManagementAnalysisWorkspace from "../components/money-management/MoneyManagementAnalysisWorkspace";
 import MoneyManagementConfigurationWorkspace from "../components/money-management/MoneyManagementConfigurationWorkspace";
 import MoneyManagementHeader from "../components/money-management/MoneyManagementHeader";
+import MoneyManagementMasterControlStatusPanel from "../components/money-management/MoneyManagementMasterControlStatusPanel";
 import MoneyManagementMonitoringWorkspace from "../components/money-management/MoneyManagementMonitoringWorkspace";
 import MoneyManagementOverviewWorkspace from "../components/money-management/MoneyManagementOverviewWorkspace";
 import MoneyManagementProfileSelector from "../components/money-management/MoneyManagementProfileSelector";
@@ -139,6 +140,12 @@ export default function MoneyManagementPage() {
                     {viewModel.banner}
                 </p>
             )}
+
+            <MoneyManagementMasterControlStatusPanel
+                displayState={viewModel.state}
+                isProp={isProp}
+                moneyManagement={moneyManagement}
+            />
 
             <nav aria-label="Money Management sections" className="mm-tabs" role="tablist">
                 {TABS.map((entry, index) => (
