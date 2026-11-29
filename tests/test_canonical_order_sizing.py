@@ -384,32 +384,3 @@ def test_live_sizing_carries_policy_slippage_and_tick_into_risk():
         assert preview['candidateRiskUsdt'] == pytest.approx(0.14414418)
     finally:
         engine._manual_sizing_authority_context = None
-
-
-def test_order_sizing_consumes_authority_compounding_capital_basis():
-    from backend.money_management.authority import (
-        ALL_RULE_KEYS,
-        MoneyManagementAuthoritySource,
-        RULE_COMPOUNDING,
-        build_authority,
-    )
-
-    def explicit(compounding):
-        rules = {key: True for key in ALL_RULE_KEYS}
-        rules[RULE_COMPOUNDING] = compounding
-        return build_authority(
-            global_enabled=True,
-            rules=rules,
-            source=MoneyManagementAuthoritySource.PERSISTED,
-        )
-
-    engine = engine_for('paper', 2000)
-    engine.money_management_authority_provider = lambda: explicit(True)
-    basis_on = engine._order_sizing_authority(price=1.5205)
-    assert basis_on.risk_budget == D('10')
-    assert basis_on.capital_basis == D('2000')
-
-    engine.money_management_authority_provider = lambda: explicit(False)
-    basis_off = engine._order_sizing_authority(price=1.5205)
-    assert basis_off.risk_budget == D('5')
-    assert basis_off.capital_basis == D('1000')

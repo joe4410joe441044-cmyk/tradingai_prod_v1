@@ -6,8 +6,12 @@ from enum import Enum
 from threading import RLock
 from typing import Optional, Tuple
 
-from .enums import TradingMode
 from .authority import get_authority
+from .authority_resolver import (
+    ACCOUNT_CONTEXT_NORMAL,
+    set_runtime_authority_evidence,
+)
+from .enums import TradingMode
 from .loss_application_models import (
     ApplicationLifecycleState,
     CompositionReadinessStatus,
@@ -19,7 +23,6 @@ from .loss_governance_projection_dispatcher import (
     dispatch_money_management_governance_projection,
     get_money_management_governance_projection,
 )
-from .config_resolver import loss_limit_config_from_money_management_config
 from .loss_runtime_evaluation_bridge import LossRuntimeEvaluationBridge
 from .loss_runtime_metrics_models import LossRuntimeMetricsReadRequest
 from .loss_runtime_metrics_source import BotManagerLossRuntimeMetricsSource
@@ -740,21 +743,37 @@ def register_money_management_runtime_hook(
                 raise ValueError("runtime trading mode unavailable")
             return TradingMode(mode.strip().upper())
 
-        persisted_base_config = None
-        base_config_provider = getattr(registration, "base_config_provider", None)
-        if base_config_provider is not None:
-            try:
-                persisted_base_config = (
-                    loss_limit_config_from_money_management_config(
-                        base_config_provider.get_config()
-                    )
-                )
-            except (TypeError, ValueError):
-                persisted_base_config = None
+        def runtime_account_context():
+            value = getattr(bot_manager, "account_context", None)
+            if isinstance(value, str) and value.strip():
+                return value.strip().upper()
+            return ACCOUNT_CONTEXT_NORMAL
+
+        def runtime_config_revision():
+            boundary = getattr(
+                getattr(app, "state", None),
+                "money_management_http_boundary",
+                None,
+            )
+            revision = getattr(boundary, "configuration_revision", None)
+            return revision if type(revision) is int else None
+
+        def runtime_base_config():
+            provider = getattr(
+                registration, "base_config_provider", None
+            )
+            getter = getattr(provider, "get_config", None)
+            return getter() if callable(getter) else None
+
         evaluation_bridge = LossRuntimeEvaluationBridge(
-            config=persisted_base_config,
             trading_mode_provider=runtime_trading_mode,
-            loss_rules_provider=lambda: get_authority(app),
+            authority_provider=lambda: get_authority(app),
+            authority_evidence_sink=(
+                lambda evidence: set_runtime_authority_evidence(app, evidence)
+            ),
+            config_revision_provider=runtime_config_revision,
+            base_config_provider=runtime_base_config,
+            account_context_provider=runtime_account_context,
         )
         dispatcher = LossRuntimeUpdateDispatcher(
             source, evaluation_bridge=evaluation_bridge

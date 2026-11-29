@@ -41,8 +41,6 @@ class LossExecutionAdmissionReason(str, Enum):
     )
     MONEY_MANAGEMENT_UNKNOWN = "MONEY_MANAGEMENT_UNKNOWN"
     MONEY_MANAGEMENT_GUARD_INVALID = "MONEY_MANAGEMENT_GUARD_INVALID"
-    MONEY_MANAGEMENT_DISABLED = "MONEY_MANAGEMENT_DISABLED"
-    MONEY_MANAGEMENT_AUTHORITY_UNKNOWN = "MONEY_MANAGEMENT_AUTHORITY_UNKNOWN"
 
 
 def _datetime(name, value):
@@ -290,7 +288,6 @@ class MoneyManagementExecutionEntryGate:
         projection_dispatcher=None,
         timestamp_source=None,
         maximum_projection_age=timedelta(seconds=90),
-        authority_provider=None,
     ):
         self._app = app
         self._guard_dispatcher = (
@@ -318,18 +315,7 @@ class MoneyManagementExecutionEntryGate:
         ):
             raise ValueError("maximum projection age must be positive")
         self._maximum_projection_age = maximum_projection_age
-        if authority_provider is not None and not callable(authority_provider):
-            raise TypeError("authority provider must be callable")
-        self._authority_provider = authority_provider
         self._lock = RLock()
-
-    def _read_authority(self):
-        if self._authority_provider is None:
-            return None
-        try:
-            return self._authority_provider()
-        except Exception:
-            return None
 
     def preview_new_entry(self):
         """Non-ordering preview of the canonical NEW_ENTRY authority.
@@ -376,26 +362,6 @@ class MoneyManagementExecutionEntryGate:
                 LossExecutionAdmissionReason.OPERATION_NOT_GUARDED,
                 now,
             )
-        authority = self._read_authority()
-        if authority is not None:
-            if getattr(authority, "is_explicitly_disabled", False) is True:
-                # The user turned Money Management OFF. No MM-derived entry
-                # block may be produced; non-MM safety stays upstream/downstream.
-                return _admission(
-                    operation,
-                    LossExecutionEntryDecision.ALLOW,
-                    LossExecutionAdmissionReason.MONEY_MANAGEMENT_DISABLED,
-                    now,
-                )
-            if getattr(authority, "is_explicitly_enabled", False) is not True:
-                # Legacy / missing / corrupt configuration is not an OFF and
-                # must not be treated as safe.
-                return _admission(
-                    operation,
-                    LossExecutionEntryDecision.UNKNOWN,
-                    LossExecutionAdmissionReason.MONEY_MANAGEMENT_AUTHORITY_UNKNOWN,
-                    now,
-                )
         with self._lock:
             try:
                 runtime_hook_registration = _ensure_valid_runtime_hook(
@@ -544,7 +510,6 @@ def register_money_management_execution_entry_gate(
     app,
     bot_manager_factory,
     timestamp_source=None,
-    authority_provider=None,
 ):
     state = getattr(app, "state", None)
     existing = getattr(state, APPLICATION_STATE_ATTRIBUTE, None)
@@ -557,7 +522,6 @@ def register_money_management_execution_entry_gate(
         gate = MoneyManagementExecutionEntryGate(
             app,
             timestamp_source=timestamp_source,
-            authority_provider=authority_provider,
         )
         installed = bot_manager.set_money_management_execution_entry_guard(
             gate.evaluate

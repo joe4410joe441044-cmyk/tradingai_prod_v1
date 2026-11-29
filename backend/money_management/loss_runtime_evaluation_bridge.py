@@ -7,6 +7,12 @@ from threading import RLock
 from typing import Optional, Tuple
 
 from .enums import RiskState, TradingMode
+from .authority_resolver import (
+    ACCOUNT_CONTEXT_NORMAL,
+    apply_authority_to_loss_decision,
+    build_runtime_authority_evidence,
+    resolve_money_management_authority,
+)
 from .loss_accounting_rebase import (
     AccountingRebaseAuthorization,
     AccountingRebaseStatus,
@@ -281,7 +287,11 @@ class LossRuntimeEvaluationBridge:
         reason_builder=build_reason_contract,
         trading_mode=TradingMode.PAPER,
         trading_mode_provider=None,
-        loss_rules_provider=None,
+        authority_provider=None,
+        authority_evidence_sink=None,
+        config_revision_provider=None,
+        base_config_provider=None,
+        account_context_provider=None,
     ):
         self._config = config or LossLimitConfig()
         if not isinstance(self._config, LossLimitConfig):
@@ -296,12 +306,94 @@ class LossRuntimeEvaluationBridge:
         ):
             raise TypeError("trading mode provider must be callable")
         self._trading_mode_provider = trading_mode_provider
-        if loss_rules_provider is not None and not callable(
-            loss_rules_provider
+        for name, value in (
+            ("authority_provider", authority_provider),
+            ("authority_evidence_sink", authority_evidence_sink),
+            ("config_revision_provider", config_revision_provider),
+            ("base_config_provider", base_config_provider),
+            ("account_context_provider", account_context_provider),
         ):
-            raise TypeError("loss rules provider must be callable")
-        self._loss_rules_provider = loss_rules_provider
+            if value is not None and not callable(value):
+                raise TypeError(f"{name} must be callable")
+        self._authority_provider = authority_provider
+        self._authority_evidence_sink = authority_evidence_sink
+        self._config_revision_provider = config_revision_provider
+        self._base_config_provider = base_config_provider
+        self._account_context_provider = account_context_provider
+        self._last_authority_resolution = None
+        self._last_authority_evidence = None
         self._lock = RLock()
+
+    @property
+    def last_authority_resolution(self):
+        with self._lock:
+            return self._last_authority_resolution
+
+    @property
+    def last_authority_evidence(self):
+        with self._lock:
+            return self._last_authority_evidence
+
+    def _read(self, provider, default=None):
+        if provider is None:
+            return default
+        try:
+            return provider()
+        except Exception:
+            return default
+
+    def _resolve_authority(self, trading_mode, config):
+        account_context = self._read(
+            self._account_context_provider, ACCOUNT_CONTEXT_NORMAL
+        )
+        base_config = self._read(self._base_config_provider, None)
+        config_revision = self._read(self._config_revision_provider, None)
+        try:
+            return resolve_money_management_authority(
+                self._read(self._authority_provider, None),
+                loss_config=config,
+                base_config=base_config,
+                config_revision=config_revision,
+                runtime_mode=TradingMode(trading_mode).value,
+                account_context=account_context or ACCOUNT_CONTEXT_NORMAL,
+            )
+        except Exception:
+            # Never let authority resolution failures alter the established
+            # runtime policy: fall back to a non-applying resolution.
+            return resolve_money_management_authority(
+                None,
+                loss_config=config,
+                base_config=base_config,
+                config_revision=config_revision,
+                runtime_mode=TradingMode(trading_mode).value,
+                account_context=account_context or ACCOUNT_CONTEXT_NORMAL,
+            )
+
+    def _record_authority_evidence(
+        self, resolution, reason_contract, captured_at, trading_mode, event_id
+    ):
+        if resolution is None:
+            return
+        try:
+            evidence = build_runtime_authority_evidence(
+                resolution=resolution,
+                evaluated_at=captured_at,
+                account_context=resolution.account_context,
+                runtime_mode=TradingMode(trading_mode).value,
+                config_revision=resolution.config_revision,
+                event_id=event_id,
+                reason_contract=reason_contract,
+            )
+        except Exception:
+            return
+        with self._lock:
+            self._last_authority_resolution = resolution
+            self._last_authority_evidence = evidence
+        if self._authority_evidence_sink is not None:
+            try:
+                self._authority_evidence_sink(evidence)
+            except Exception:
+                pass
 
     def get_configuration(self):
         with self._lock:
@@ -314,28 +406,6 @@ class LossRuntimeEvaluationBridge:
             previous = self._config
             self._config = config
             return previous
-
-    def _enabled_loss_rules(self):
-        """Return loss-period names permitted by the user authority.
-
-        ``None`` keeps legacy call sites (no authority provider) unchanged.
-        When a provider is installed, an authority that is not an explicit
-        user ON disables every loss rule rather than implicitly applying
-        saved or backend-default thresholds.
-        """
-
-        if self._loss_rules_provider is None:
-            return None
-        try:
-            authority = self._loss_rules_provider()
-        except Exception:
-            return ()
-        if authority is None:
-            return None
-        if getattr(authority, "is_explicitly_enabled", False) is True:
-            getter = getattr(authority, "enabled_loss_periods", None)
-            return getter() if callable(getter) else ()
-        return ()
 
     def evaluate(self, metrics, runtime_snapshot, event_id):
         if (
@@ -433,10 +503,22 @@ class LossRuntimeEvaluationBridge:
                 equity_snapshot,
                 config,
                 _cash_flow_adjustment(previous.cash_flow_state),
-                enabled_loss_rules=self._enabled_loss_rules(),
             )
             decision = self._domain_evaluator(decision_input)
+            authority_resolution = self._resolve_authority(
+                trading_mode, config
+            )
+            decision = apply_authority_to_loss_decision(
+                decision, authority_resolution
+            )
             reason = self._reason_builder(decision)
+            self._record_authority_evidence(
+                authority_resolution,
+                reason,
+                metrics.captured_at,
+                trading_mode,
+                event_id,
+            )
             next_state = PersistedLossState(
                 PERSISTENCE_SCHEMA_VERSION,
                 previous.account_scope,

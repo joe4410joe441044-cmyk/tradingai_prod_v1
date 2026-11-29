@@ -212,10 +212,7 @@ async def update_money_management_configuration(
 
 
 @router.post("/recovery")
-def recover_money_management(
-    request: Request,
-    _operator: str = Depends(require_operator_session),
-):
+def recover_money_management(request: Request):
     boundary = _boundary(request)
     if boundary is None:
         return _safe_error(
@@ -238,10 +235,7 @@ def recover_money_management(
 
 
 @router.post("/recovery/accounting-rebase")
-async def rebase_money_management_accounting(
-    request: Request,
-    _operator: str = Depends(require_operator_session),
-):
+async def rebase_money_management_accounting(request: Request):
     boundary = _boundary(request)
     if boundary is None:
         return _safe_error(503, "MONEY_MANAGEMENT_UNAVAILABLE", "Money Management accounting recovery is unavailable.", True)

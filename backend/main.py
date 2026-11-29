@@ -75,6 +75,7 @@ from backend.auth.session_middleware import OperatorSessionMiddleware
 from backend.auth.csrf import OperatorCsrfProtection
 from backend.auth.api import create_operator_auth_router
 from backend.api.prop_synthetic_evaluation import create_prop_synthetic_router
+from backend.api.prop_configuration import create_prop_configuration_router
 from backend.api.hyro_trial_read import create_hyro_trial_read_router
 from backend.api.hyro_observation_read import create_hyro_observation_read_router
 from backend.money_management.loss_application_registration import (
@@ -558,6 +559,11 @@ async def startup_event():
     get_bot_manager().configure_money_management_config_provider(
         saved_mm_config_provider
     )
+    from backend.money_management.authority import get_authority
+
+    get_bot_manager().configure_money_management_authority_provider(
+        lambda: get_authority(app)
+    )
     get_bot_manager().configure_production_ams_read_model(
         saved_mm_config_provider
     )
@@ -745,6 +751,7 @@ if _auth_configured:
         "/api/prop-accounts/synthetic/accounts/revise",
         "/api/prop-accounts/synthetic/evaluate",
         "/api/prop-accounts/hyro-trial/refresh",
+        "/api/prop-configuration/configuration",
         # Knowledge Hub operator-login maintenance (write authorization).
         "/api/knowledge-hub/g12/approve",
         "/api/knowledge-hub/g12/import",
@@ -841,6 +848,7 @@ app.include_router(
 )
 
 app.include_router(create_prop_synthetic_router())
+app.include_router(create_prop_configuration_router())
 app.include_router(create_hyro_trial_read_router())
 app.include_router(create_hyro_observation_read_router())
 
