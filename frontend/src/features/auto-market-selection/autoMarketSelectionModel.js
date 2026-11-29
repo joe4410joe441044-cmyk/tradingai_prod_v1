@@ -126,11 +126,12 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
             executionEligibility: normalizeExecutionEligibility(null),
             evaluationScope: {},
             switch: { state: "UNAVAILABLE", reasonCodes: [] }, reasons: [],
+            providerSelection: null,
             freshness: { universe: "UNKNOWN", scanner: "UNKNOWN", ranking: "UNKNOWN", mm: "UNKNOWN" },
         };
     }
     return {
-        availability: "AVAILABLE",
+        availability: status.availability || "AVAILABLE",
         selectionMode: status.selectionMode || "UNAVAILABLE",
         // Never fall back to requestedSymbol or topCandidate.
         activeSymbol: status.activeSymbol || null,
@@ -147,6 +148,8 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
             || status.executionEligibility?.evaluationScope || {},
         switch: status.switch || { state: "UNAVAILABLE", reasonCodes: [] },
         reasons: Array.isArray(status.reasons) ? status.reasons : [],
+        providerSelection: status.providerSelection && typeof status.providerSelection === "object"
+            ? status.providerSelection : null,
         freshness: status.freshness || {},
     };
 }

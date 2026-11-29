@@ -125,6 +125,14 @@ export default function AutoMarketSelectionCard({
     const selectedExecution = execution.selectedCandidate || {};
     const switching = model.switch;
     const autoRuntime = model.autoRuntime;
+    const provider = model.providerSelection;
+    const savedSnapshot = provider?.dataSource === "SAVED_SNAPSHOT" && provider?.notLiveObservation === true;
+    const providerUniverse = provider?.universeCompleteness ?? provider?.completeness;
+    const providerSelected = provider && provider.selectedSymbol === null
+        ? "NO_EXECUTABLE_SYMBOL" : provider?.selectedSymbol;
+    const providerMarketData = provider
+        ? `${displayAmsValue(provider.marketDataSource)}${provider.marketDataAvailable === true ? "" : " / UNAVAILABLE"}`
+        : null;
     const { historical: lastCycleReasons, current: currentReasons } = buildAutoMarketSelectionReasons(model);
     const reselect = deriveReselectControl(status, {
         disabled: reselectDisabled,
@@ -179,6 +187,11 @@ export default function AutoMarketSelectionCard({
                     <span id="ams-card-title" className="governance-card-title">{bi("AUTO MARKET SELECTION", "自動市場選定")}</span>
                 </span>
                 <span className="ams-card-header-status">
+                    {savedSnapshot && (
+                        <span className="ams-read-status ams-read-status--snapshot" data-testid="ams-saved-snapshot-badge">
+                            SAVED_SNAPSHOT · NOT LIVE
+                        </span>
+                    )}
                     <span className={`ams-read-status ${statusClass(statusBadge)}`} data-testid="auto-market-selection-status-badge">
                         {displayAmsValue(statusBadge)}
                     </span>
@@ -427,6 +440,30 @@ export default function AutoMarketSelectionCard({
                     </div>
                 </Accordion>
             </div>
+
+            {provider && <section className="ams-section" data-testid="ams-provider-selection">
+                <h3>{bi("PROVIDER SELECTION", "プロバイダー選定")}</h3>
+                <Field label={bi("PROVIDER", "プロバイダー")} value={provider.provider} wrap />
+                <Field label={bi("SELECTION STATUS", "選定状態")} value={provider.status} className={statusClass(provider.status)} wrap />
+                <Field label={bi("UNIVERSE COMPLETENESS", "対象市場の完全性")} value={providerUniverse} className={statusClass(providerUniverse)} wrap />
+                <Field label={bi("ACCOUNT INSTRUMENT AUTHORITY", "口座別銘柄権威")} value={provider.accountInstrumentAuthority || "UNAVAILABLE"} className={statusClass(provider.accountInstrumentAuthority || "UNAVAILABLE")} wrap />
+                <Field label={bi("PROP RULE AUTHORITY", "PROPルール権威")} value={provider.propRuleAuthority || "UNAVAILABLE"} className={statusClass(provider.propRuleAuthority || "UNAVAILABLE")} wrap />
+                <Field label={bi("MARKET DATA SOURCE", "市場データ取得元")} value={providerMarketData} className={provider.marketDataAvailable === true ? "" : statusClass("UNAVAILABLE")} wrap />
+                <Field label={bi("LIQUIDITY STATUS", "流動性状態")} value={provider.liquidityStatus} className={statusClass(provider.liquidityStatus)} wrap />
+                <Field label={bi("MM ENTRY", "MMエントリー")} value={provider.mmEntryLocked ? "LOCKED" : "UNKNOWN"} className={provider.mmEntryLocked ? "status-danger" : "status-warning"} wrap />
+                <Field label={bi("SELECTED SYMBOL", "選定銘柄")} value={providerSelected} className={statusClass(providerSelected)} wrap />
+                <Field label={bi("ORDER AUTHORITY", "注文権限")} value="NO — READ ONLY" className="status-safe" wrap />
+                {savedSnapshot && (
+                    <>
+                        <Field label={bi("DATA SOURCE", "データ取得区分")} value={provider.dataSource} className="status-warning" wrap />
+                        <Field label={bi("OBSERVED AT (UTC)", "観測時刻")} value={provider.observedAtUtc} wrap />
+                    </>
+                )}
+                <p className="ams-provider-note">
+                    UNIVERSE_COMPLETENESS=UNKNOWN の場合、0銘柄は「完全に空の適格ユニバース」ではありません。
+                    KuCoin候補やBybit全ユニバースで代替しません。
+                </p>
+            </section>}
         </section>
     );
 }
