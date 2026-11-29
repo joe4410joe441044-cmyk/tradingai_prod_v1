@@ -281,6 +281,7 @@ class LossRuntimeEvaluationBridge:
         reason_builder=build_reason_contract,
         trading_mode=TradingMode.PAPER,
         trading_mode_provider=None,
+        loss_rules_provider=None,
     ):
         self._config = config or LossLimitConfig()
         if not isinstance(self._config, LossLimitConfig):
@@ -295,6 +296,11 @@ class LossRuntimeEvaluationBridge:
         ):
             raise TypeError("trading mode provider must be callable")
         self._trading_mode_provider = trading_mode_provider
+        if loss_rules_provider is not None and not callable(
+            loss_rules_provider
+        ):
+            raise TypeError("loss rules provider must be callable")
+        self._loss_rules_provider = loss_rules_provider
         self._lock = RLock()
 
     def get_configuration(self):
@@ -308,6 +314,28 @@ class LossRuntimeEvaluationBridge:
             previous = self._config
             self._config = config
             return previous
+
+    def _enabled_loss_rules(self):
+        """Return loss-period names permitted by the user authority.
+
+        ``None`` keeps legacy call sites (no authority provider) unchanged.
+        When a provider is installed, an authority that is not an explicit
+        user ON disables every loss rule rather than implicitly applying
+        saved or backend-default thresholds.
+        """
+
+        if self._loss_rules_provider is None:
+            return None
+        try:
+            authority = self._loss_rules_provider()
+        except Exception:
+            return ()
+        if authority is None:
+            return None
+        if getattr(authority, "is_explicitly_enabled", False) is True:
+            getter = getattr(authority, "enabled_loss_periods", None)
+            return getter() if callable(getter) else ()
+        return ()
 
     def evaluate(self, metrics, runtime_snapshot, event_id):
         if (
@@ -405,6 +433,7 @@ class LossRuntimeEvaluationBridge:
                 equity_snapshot,
                 config,
                 _cash_flow_adjustment(previous.cash_flow_state),
+                enabled_loss_rules=self._enabled_loss_rules(),
             )
             decision = self._domain_evaluator(decision_input)
             reason = self._reason_builder(decision)

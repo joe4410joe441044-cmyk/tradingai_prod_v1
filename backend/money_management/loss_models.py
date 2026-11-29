@@ -59,6 +59,9 @@ class MoneyManagementLossDecisionInput:
     equity_snapshot: MoneyManagementEquitySnapshot
     config: LossLimitConfig
     cash_flow_adjustment_state: CashFlowAdjustmentState=CashFlowAdjustmentState.NONE
+    # Which loss rules the user authority allows to act. ``None`` preserves
+    # legacy behaviour (all rules). An empty tuple disables every loss rule.
+    enabled_loss_rules: Optional[Tuple[str,...]]=None
     def __post_init__(self):
         if self.schema_version!=PERIOD_SCHEMA_VERSION: raise ValueError("unsupported schema")
         object.__setattr__(self,"evaluated_at",_dt(self.evaluated_at))
@@ -73,6 +76,11 @@ class MoneyManagementLossDecisionInput:
             if not a.period.contains(self.evaluated_at): raise ValueError("evaluated_at outside period")
         if self.equity_snapshot.currency!=self.currency: raise ValueError("currency mismatch")
         object.__setattr__(self,"cash_flow_adjustment_state",CashFlowAdjustmentState(self.cash_flow_adjustment_state))
+        if self.enabled_loss_rules is not None:
+            allowed={"daily","weekly","monthly","drawdown"}
+            if not isinstance(self.enabled_loss_rules,tuple): raise TypeError("enabled_loss_rules must be a tuple")
+            if any(not isinstance(item,str) or item not in allowed for item in self.enabled_loss_rules): raise ValueError("enabled_loss_rules invalid")
+            if len(set(self.enabled_loss_rules))!=len(self.enabled_loss_rules): raise ValueError("enabled_loss_rules duplicate")
     def to_dict(self): return _ser(self)
 @dataclass(frozen=True)
 class MoneyManagementPeriodLossEvaluation:

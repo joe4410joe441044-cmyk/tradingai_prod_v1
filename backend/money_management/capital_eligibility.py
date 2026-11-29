@@ -159,6 +159,62 @@ def resolve_compounding_capital_basis(config, current_capital):
     return config.initial_reference_equity
 
 
+def _valid_runtime_capital(current_capital):
+    return (
+        isinstance(current_capital, Decimal)
+        and current_capital.is_finite()
+        and current_capital > 0
+    )
+
+
+def resolve_authority_capital_basis(config, current_capital, *, authority=None):
+    """Resolve the Effective Capital Basis through the MM authority chain.
+
+    USER SAVED CONFIG -> MM GLOBAL AUTHORITY -> COMPOUNDING RULE AUTHORITY ->
+    EFFECTIVE CAPITAL BASIS.
+
+    * Global MM explicitly OFF: no compounding-derived reference-capital
+      restriction is introduced; authoritative runtime capital is used.
+    * Global MM ON and Compounding rule ON: current runtime capital.
+    * Global MM ON and Compounding rule OFF: immutable initial reference
+      capital.
+    * Authority UNKNOWN / legacy: only the persisted compounding flag is
+      honoured; a rule is never silently invented.
+
+    ``authority=None`` preserves the legacy configuration-only behaviour for
+    callers that have not wired an authority provider.
+
+    Returns ``(capital_basis, compounding_applied)``.
+    """
+    from .authority import RULE_COMPOUNDING
+    from .models import MoneyManagementConfig
+
+    if not isinstance(config, MoneyManagementConfig):
+        return None, False
+
+    if authority is None:
+        basis = resolve_compounding_capital_basis(config, current_capital)
+        return basis, bool(config.compounding_enabled)
+
+    if getattr(authority, "is_explicitly_disabled", False):
+        if _valid_runtime_capital(current_capital):
+            return current_capital, False
+        return config.initial_reference_equity, False
+
+    if getattr(authority, "is_explicitly_enabled", False):
+        applied = bool(authority.rule_enabled(RULE_COMPOUNDING))
+        if applied:
+            if not _valid_runtime_capital(current_capital):
+                return None, True
+            return current_capital, True
+        return config.initial_reference_equity, False
+
+    # Legacy / unset / corrupt authority: use only the persisted compounding
+    # flag. A rule is never silently invented, so a missing flag stays OFF.
+    basis = resolve_compounding_capital_basis(config, current_capital)
+    return basis, bool(config.compounding_enabled)
+
+
 @dataclass(frozen=True)
 class PerMarketEligibilityResult:
     """MM-owned, read-only per-market capital + execution eligibility evidence.

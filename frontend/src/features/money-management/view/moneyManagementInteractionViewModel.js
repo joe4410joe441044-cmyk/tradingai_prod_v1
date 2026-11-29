@@ -315,6 +315,7 @@ export function createMoneyManagementInteractionViewModel(input = {}) {
   return Object.freeze({
     configuration: Object.freeze({
       revision: revision ?? "Revision unavailable",
+      source: configuration?.source ?? "UNKNOWN",
       draftStatus: input.isUpdatingConfiguration
         ? "SAVING CONFIGURATION"
         : configurationUnavailable

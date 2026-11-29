@@ -45,17 +45,19 @@ test("master panel does not hardcode MM thresholds", async () => {
     assert.doesNotMatch(source, /riskBudget\s*:\s*"/);
 });
 
-test("production page places the master panel above the existing sections", async () => {
+test("production page places the master panel above the four-tab workspace", async () => {
     const source = await readSource("../../pages/MoneyManagementPage.jsx");
-    const banner = source.indexOf("viewModel.banner");
-    const panel = source.indexOf("<MoneyManagementStatusCard");
-    const monitoring = source.indexOf("<MoneyManagementMonitoringView");
+    const banner = source.indexOf("{viewModel.banner &&");
+    const panel = source.indexOf("<MoneyManagementMasterControlStatusPanel");
+    const tabs = source.indexOf("<nav aria-label=\"Money Management sections\"");
     assert.ok(banner >= 0);
     assert.ok(panel > banner);
-    assert.ok(monitoring > panel);
+    assert.ok(tabs > panel);
     assert.match(source, /displayState=\{viewModel\.state\}/);
-    assert.match(source, /accountContext="NORMAL_TRADING"/);
-    assert.match(source, /mode="money-management"/);
+    assert.match(source, /CONFIGURATION/);
+    assert.match(source, /MONITORING/);
+    assert.match(source, /EXPLANATION/);
+    assert.match(source, /PROP_CHALLENGE/);
 });
 
 test("master panel CSS is full-width and responsive four/two/one columns", async () => {

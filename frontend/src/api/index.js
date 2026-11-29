@@ -151,6 +151,25 @@ export const API = {
     join("/money-management/history"),
 
   // ==========================
+  // PROP CHALLENGE CONFIGURATION
+  // ==========================
+
+  propConfigurationProviders: () =>
+    join("/prop-configuration/providers"),
+
+  propConfigurationChallenges: () =>
+    join("/prop-configuration/challenges"),
+
+  propConfigurationPhases: () =>
+    join("/prop-configuration/phases"),
+
+  propConfigurationConfiguration: () =>
+    join("/prop-configuration/configuration"),
+
+  propConfigurationStatus: () =>
+    join("/prop-configuration/status"),
+
+  // ==========================
   // PARAMETER SETTINGS
   // ==========================
 

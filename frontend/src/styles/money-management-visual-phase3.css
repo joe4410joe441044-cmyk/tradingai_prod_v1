@@ -1,0 +1,40 @@
+/* Phase 3 identity accents and isolated EXAMPLE mode. */
+.market-intelligence .mm-setting-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.market-intelligence .mm-setting-card { --mm-setting-accent: var(--mi-accent); position: relative; display: grid; align-content: start; min-width: 0; min-height: 100px; gap: 8px; padding: 11px; overflow: hidden; border: 1px solid var(--mm-setting-accent); border-radius: 8px; background: var(--mi-surface); }
+.market-intelligence .mm-setting-card::before { position: absolute; inset: 0 0 auto; height: 3px; background: var(--mm-setting-accent); content: ""; }
+.market-intelligence .mm-setting-card[data-setting-id="risk"] { --mm-setting-accent: var(--status-color-info); }
+.market-intelligence .mm-setting-card[data-setting-id="daily"] { --mm-setting-accent: var(--status-color-yellow); }
+.market-intelligence .mm-setting-card[data-setting-id="drawdown"] { --mm-setting-accent: var(--status-color-red); }
+.market-intelligence .mm-setting-card[data-setting-id="survival"] { --mm-setting-accent: var(--status-color-green); }
+.market-intelligence .mm-setting-card > header { display: flex; align-items: center; gap: 8px; }
+.market-intelligence .mm-setting-card > header > span { display: grid; flex: 0 0 auto; place-items: center; width: 25px; height: 25px; border: 1px solid currentColor; border-radius: 50%; color: var(--mm-setting-accent); font: 750 11px/1 var(--mi-font-mono); }
+.market-intelligence .mm-setting-card h3 { margin: 0; color: var(--mi-text); font: 750 9px/1.15 var(--mi-font-ui); }
+.market-intelligence .mm-setting-card p { margin: 2px 0 0; color: var(--mi-text-muted); font: 400 7px/1.15 var(--mi-font-ui); }
+.market-intelligence .mm-setting-card > strong { color: var(--mm-setting-accent); font: 750 18px/1.1 var(--mi-font-mono); text-align: center; overflow-wrap: anywhere; }
+.market-intelligence .mm-setting-card > small { color: var(--mi-text-muted); font: 700 6px/1 var(--mi-font-mono); text-align: center; }
+
+/* Item identity is separate from Backend safety state, which remains in the zone badge. */
+.market-intelligence .mm-compact-risk { --mm-risk-identity: var(--status-color-info); border-top-color: var(--mm-risk-identity); }
+.market-intelligence .mm-compact-risk[data-gauge-id="leverage"] { --mm-risk-identity: color-mix(in srgb, var(--status-color-info) 60%, var(--status-color-red)); }
+.market-intelligence .mm-compact-risk[data-gauge-id="maximum-drawdown"] { --mm-risk-identity: var(--status-color-red); }
+.market-intelligence .mm-compact-risk[data-gauge-id="risk-per-trade"] { --mm-risk-identity: var(--status-color-info); }
+.market-intelligence .mm-compact-risk[data-gauge-id="exposure"] { --mm-risk-identity: var(--status-color-yellow); }
+.market-intelligence .mm-compact-risk[data-gauge-id="daily-loss"] { --mm-risk-identity: color-mix(in srgb, var(--status-color-yellow) 65%, var(--status-color-red)); }
+.market-intelligence .mm-compact-risk[data-gauge-id="account-survival"] { --mm-risk-identity: var(--status-color-green); }
+.market-intelligence .mm-compact-risk__track i,
+.market-intelligence .mm-compact-risk--safe .mm-compact-risk__track i,
+.market-intelligence .mm-compact-risk--caution .mm-compact-risk__track i,
+.market-intelligence .mm-compact-risk--danger .mm-compact-risk__track i { background: var(--mm-risk-identity); }
+
+.market-intelligence .mm-visual-mode-switch { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 7px; padding: 8px; border: 1px solid var(--mi-border-soft); border-radius: 7px; background: var(--mi-surface); }
+.market-intelligence .mm-visual-mode-switch button { min-height: 30px; padding: 5px 9px; border: 1px solid var(--mi-border-soft); border-radius: 5px; background: var(--mi-surface-raised); color: var(--mi-text-muted); font: 700 7px/1.2 var(--mi-font-ui); cursor: pointer; }
+.market-intelligence .mm-visual-mode-switch button[aria-pressed="true"] { border-color: var(--status-color-info); color: var(--mi-text); background: color-mix(in srgb, var(--status-color-info) 14%, var(--mi-surface-raised)); }
+.market-intelligence .mm-visual-mode-switch small { justify-self: end; color: var(--mi-text-muted); font: 400 7px/1.25 var(--mi-font-ui); text-align: right; }
+.market-intelligence .mm-effect-visualization[data-mode="EXAMPLE"] { border-color: var(--status-color-yellow); }
+.market-intelligence .mm-effect-visualization[data-mode="EXAMPLE"] > header { background: color-mix(in srgb, var(--status-color-yellow) 14%, var(--mi-surface-raised)); }
+.market-intelligence .mm-effect-visualization[data-mode="EXAMPLE"] > header p { padding: 4px 7px; border: 1px solid currentColor; border-radius: 999px; color: var(--status-color-yellow); }
+.market-intelligence .mm-visual-mode-switch button:focus-visible { outline: 2px solid var(--mi-focus); outline-offset: 2px; }
+
+@media (min-width: 1500px) { .market-intelligence .mm-setting-card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .market-intelligence .mm-setting-card-grid { grid-template-columns: minmax(0, 1fr); } .market-intelligence .mm-visual-mode-switch { grid-template-columns: minmax(0, 1fr); } .market-intelligence .mm-visual-mode-switch small { justify-self: start; text-align: left; } }
+@media (prefers-reduced-motion: reduce) { .market-intelligence .mm-setting-card::before { transition: none; } }

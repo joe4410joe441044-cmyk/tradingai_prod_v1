@@ -24,7 +24,7 @@ class FastApiMoneyManagementLifecycleTests(unittest.TestCase):
             asyncio.run(self.main.startup_event())
         startup.assert_called_once_with(
             self.main.app,
-            base_configuration_factory=ANY,
+            base_configuration=ANY,
             logger=self.main.logger,
         )
 
@@ -81,8 +81,9 @@ class FastApiSourceIntegrationTests(unittest.TestCase):
         self.assertIn('@app.on_event("startup")', source)
         self.assertIn('@app.on_event("shutdown")', source)
         self.assertIn("startup_money_management_application(", source)
-        self.assertIn("base_configuration_factory=", source)
+        self.assertIn("base_configuration=", source)
         self.assertIn("load_or_default_money_management_config", source)
+        self.assertIn("configure_money_management_authority_provider(", source)
         self.assertIn(
             "shutdown_money_management_application(app, logger=logger)", source
         )

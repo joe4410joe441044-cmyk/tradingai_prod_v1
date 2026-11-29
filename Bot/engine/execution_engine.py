@@ -13,6 +13,7 @@ from backend.money_management.loss_execution_guard_models import (
     LossExecutionOperation,
 )
 from backend.money_management.loss_execution_integration import (
+    LossExecutionAdmissionReason,
     LossExecutionAdmissionResult,
     LossExecutionIntent,
 )
@@ -25,6 +26,14 @@ from backend.runtime.runtime_state_contract import (
 )
 from backend.money_management.order_sizing import OrderSizingAuthority, SizingRejected, number
 from backend.money_management.models import MoneyManagementConfig
+from backend.money_management.authority import (
+    RULE_MAXIMUM_LEVERAGE,
+    RULE_MAXIMUM_POSITION_NOTIONAL,
+    RULE_RISK_PER_TRADE,
+    RULE_SINGLE_SYMBOL_EXPOSURE,
+    RULE_SMALL_ACCOUNT,
+    RULE_TOTAL_EXPOSURE,
+)
 
 import backend.config as backend_config
 import copy
@@ -88,6 +97,7 @@ class ExecutionEngine:
         self._sizing_contract_cache = None
         self.sizing_policy_provider = None
         self.sizing_contract_provider = None
+        self.money_management_authority_provider = None
         self.exchange = exchange
         self.logger = logger or app_logger
         self.portfolio = portfolio
@@ -209,6 +219,7 @@ class ExecutionEngine:
         self.real_position_state = "NOT_SYNCED"
         self.last_order_blocked_reason = None
         self.last_live_block_reasons = []
+        self.last_sizing_provenance = None
 
         # LIVE close observability.  A natural (non-emergency) LIVE exit must
         # submit a real reduceOnly exchange close and may only move local state
@@ -2181,6 +2192,19 @@ class ExecutionEngine:
             callback = self.execution_entry_guard
 
         if callback is None:
+            authority = self._money_management_authority_snapshot()
+            if (
+                authority is not None
+                and getattr(authority, "is_explicitly_disabled", False)
+            ):
+                # The user disabled MM: no MM-derived entry guard exists to
+                # consult. Non-MM execution safety is enforced elsewhere.
+                self.last_money_management_guard = {
+                    "decision": "ALLOW",
+                    "allowed": True,
+                    "reason": "MONEY_MANAGEMENT_DISABLED",
+                }
+                return True, None
             return False, self._entry_rejection(
                 "MONEY_MANAGEMENT_UNKNOWN"
             )
@@ -2215,6 +2239,8 @@ class ExecutionEngine:
                     result.revision is not None
                     and result.sequence is not None
                 )
+                or result.reason
+                is LossExecutionAdmissionReason.MONEY_MANAGEMENT_DISABLED
             )
             and result.submitted is False
             and result.order_created is False
@@ -2345,7 +2371,7 @@ class ExecutionEngine:
     def submit_signal(self, signal):
 
         if not signal:
-            return
+            return self._entry_rejection("SIGNAL_MISSING")
 
         signal_id = signal.get("id")
 
@@ -2355,7 +2381,7 @@ class ExecutionEngine:
 
                 runtime_debug("ExecutionEngine duplicate signal blocked")
 
-                return
+                return self._entry_rejection("DUPLICATE_SIGNAL")
 
             self.last_signal_id = signal_id
 
@@ -2373,7 +2399,7 @@ class ExecutionEngine:
 
             runtime_debug("ExecutionEngine early cooldown blocked signal")
 
-            return
+            return self._entry_rejection("ENTRY_COOLDOWN_ACTIVE")
 
         self.last_signal_time = time.time()
 
@@ -2898,6 +2924,39 @@ class ExecutionEngine:
         preview = self.get_result()["preview"]
 
         runtime_debug("ExecutionEngine preview=%s", preview)
+
+        # Read-only sizing provenance for the SAVED/EFFECTIVE/EXECUTED status
+        # contract. This records what sizing actually evaluated; it never
+        # grants or withholds execution authority by itself.
+        self.last_sizing_provenance = {
+            "sizingPolicyMode": (
+                preview.get("sizingPolicyMode")
+                if isinstance(preview, dict)
+                else None
+            ),
+            "smallAccountExceptionApplied": bool(
+                isinstance(preview, dict)
+                and preview.get("smallAccountExceptionApplied") is True
+            ),
+            "normalSizingResult": (
+                preview.get("normalSizingResult")
+                if isinstance(preview, dict)
+                else None
+            ),
+            "reason": (
+                preview.get("reason") if isinstance(preview, dict) else None
+            ),
+            "capitalBasis": (
+                preview.get("capitalBasis")
+                if isinstance(preview, dict)
+                else None
+            ),
+            "valid": bool(
+                isinstance(preview, dict) and preview.get("valid") is True
+            ),
+            "entryAuthority": entry_authority or None,
+            "at": time.time(),
+        }
 
         if entry_authority == "MANUAL":
             # Manual entry binds the exact quantity approved by the Money
@@ -4068,11 +4127,35 @@ class ExecutionEngine:
     # RESULT
     # =====================================
 
+    def _money_management_authority_snapshot(self):
+        provider = getattr(self, "money_management_authority_provider", None)
+        if not callable(provider):
+            return None
+        try:
+            return provider()
+        except Exception:
+            return None
+
     def _order_sizing_authority(self, *, price, rules=None, fresh=False, authority_context=None):
         """Read current MM policy and mode-specific order capital, never reference capital."""
+        authority = self._money_management_authority_snapshot()
+        explicit_off = bool(
+            authority is not None
+            and getattr(authority, "is_explicitly_disabled", False)
+        )
         policy = self.sizing_policy_provider() if callable(self.sizing_policy_provider) else None
         if not isinstance(policy, MoneyManagementConfig):
-            raise SizingRejected("SIZING_MM_POLICY_UNAVAILABLE")
+            if explicit_off:
+                # Money Management is explicitly OFF: sizing must remain
+                # independent of the MM runtime. Only the user quantity and
+                # exchange/margin constraints apply.
+                from backend.money_management.loss_application_registration import (
+                    build_default_money_management_config,
+                )
+
+                policy = build_default_money_management_config()
+            else:
+                raise SizingRejected("SIZING_MM_POLICY_UNAVAILABLE")
         live = self.mode == "live"
         if live:
             cached = self._sizing_account_cache
@@ -4118,7 +4201,26 @@ class ExecutionEngine:
                 or rules.get("settle_currency") != "USDT" or rules.get("quote_currency") != "USDT"):
             raise SizingRejected("SIZING_CONTRACT_MISMATCH")
         leverage = number(self.config.get("effective_leverage") if live else self.config.get("leverage"))
-        if leverage > min(policy.maximum_leverage, number(rules.get("max_leverage"))):
+        explicit_on = bool(
+            authority is not None
+            and getattr(authority, "is_explicitly_enabled", False)
+        )
+
+        def _rule_enabled(key):
+            if explicit_on:
+                return bool(authority.rule_enabled(key))
+            # Legacy / missing / corrupt authority is not an explicit user ON.
+            if authority is not None:
+                return False
+            # No authority provider: preserve legacy sizing behaviour.
+            return True
+
+        if explicit_off or (
+            explicit_on and not _rule_enabled(RULE_MAXIMUM_LEVERAGE)
+        ):
+            if leverage > number(rules.get("max_leverage")):
+                raise SizingRejected("SIZING_LEVERAGE_EXCEEDS_AUTHORITY")
+        elif leverage > min(policy.maximum_leverage, number(rules.get("max_leverage"))):
             raise SizingRejected("SIZING_LEVERAGE_EXCEEDS_AUTHORITY")
         raw_tick = rules.get("tick_size")
         try:
@@ -4133,20 +4235,46 @@ class ExecutionEngine:
             raise SizingRejected("SIZING_TICK_SIZE_UNAVAILABLE")
         context = authority_context if isinstance(authority_context, dict) else getattr(self, "_manual_sizing_authority_context", None)
         context = context if isinstance(context, dict) else {}
+        # EFFECTIVE CAPITAL BASIS: SAVED config -> global MM authority ->
+        # compounding rule authority. LIVE sizing always uses the real account
+        # equity; PAPER uses the authority-resolved basis. Legacy callers with
+        # no authority provider keep the current-capital behaviour.
+        if live or authority is None:
+            capital_basis = equity
+        else:
+            from backend.money_management.capital_eligibility import (
+                resolve_authority_capital_basis,
+            )
+            capital_basis, _ = resolve_authority_capital_basis(
+                policy, equity, authority=authority
+            )
+            if capital_basis is None:
+                raise SizingRejected("SIZING_CAPITAL_BASIS_UNAVAILABLE")
+            capital_basis = number(capital_basis)
         return OrderSizingAuthority(
-            symbol=symbol, price=price, equity=equity, available=available,
+            symbol=symbol, price=price, equity=capital_basis, available=available,
             risk_percent=min(number(self.config.get("risk_percent")), policy.risk_per_trade_pct),
             sl_percent=self.config.get("sl_percent"), leverage=leverage,
             fixed_notional=self.config.get("position_size"),
             position_cap=policy.maximum_position_notional,
-            symbol_capacity=equity * policy.single_symbol_exposure_pct / 100,
-            total_capacity=equity * policy.total_exposure_pct / 100,
+            symbol_capacity=capital_basis * policy.single_symbol_exposure_pct / 100,
+            total_capacity=capital_basis * policy.total_exposure_pct / 100,
+            capital_basis=capital_basis,
             multiplier=rules.get("multiplier"), minimum=rules.get("min_size"),
             step=rules.get("qty_step"), maximum=rules.get("max_size"),
             cost_percent=number(rules.get("taker_fee_rate"), zero=True) * 200,
             slippage_reserve_percent=policy.slippage_reserve_percent,
             tick_size=tick_size,
-            small_account_mode=policy.small_account_minimum_contract_mode,
+            small_account_mode=(
+                False
+                if explicit_off
+                else (
+                    policy.small_account_minimum_contract_mode
+                    and _rule_enabled(RULE_SMALL_ACCOUNT)
+                )
+                if explicit_on
+                else policy.small_account_minimum_contract_mode
+            ),
             small_account_allowed_symbol=policy.small_account_allowed_symbol,
             small_account_max_contracts=policy.small_account_max_contracts,
             small_account_max_risk_percent=policy.small_account_max_risk_percent,
@@ -4161,6 +4289,23 @@ class ExecutionEngine:
             margin_mode=str(context.get("actualMarginMode") or "UNKNOWN").upper(),
             margin_mode_compatible=context.get("marginModeCompatible") is True,
             leverage_explicit=self.config.get("effective_leverage") is not None,
+            mm_disabled=explicit_off,
+            mm_risk_enabled=(
+                _rule_enabled(RULE_RISK_PER_TRADE) if explicit_on else True
+            ),
+            mm_position_cap_enabled=(
+                _rule_enabled(RULE_MAXIMUM_POSITION_NOTIONAL)
+                if explicit_on
+                else True
+            ),
+            mm_symbol_capacity_enabled=(
+                _rule_enabled(RULE_SINGLE_SYMBOL_EXPOSURE)
+                if explicit_on
+                else True
+            ),
+            mm_total_capacity_enabled=(
+                _rule_enabled(RULE_TOTAL_EXPOSURE) if explicit_on else True
+            ),
         )
 
     def _validate_final_entry_quantity(self, *, symbol, contracts, price, rules,
