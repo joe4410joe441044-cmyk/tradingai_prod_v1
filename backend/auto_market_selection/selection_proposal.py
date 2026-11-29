@@ -172,7 +172,7 @@ def build_selection_proposal(
     ranking_result, audit_event, *, active_symbol_authority,
     position_state, pending_order_state, mm_authority, emergency_safe,
     proposed_at=None, maximum_proposal_age_seconds=300,
-    allow_initial_selection=False,
+    allow_initial_selection=False, selected_candidate_symbol=None,
 ):
     """Build a deterministic proposal. No switch, I/O, or runtime mutation occurs."""
     if not isinstance(ranking_result, RankingCycleResult):
@@ -187,6 +187,16 @@ def build_selection_proposal(
         raise ValueError("maximum_proposal_age_seconds must be positive")
 
     top = ranking_result.top_candidate
+    if selected_candidate_symbol is not None:
+        requested = str(selected_candidate_symbol).strip().upper()
+        chosen = next(
+            (item for item in ranking_result.ranked_candidates
+             if item.symbol == requested),
+            None,
+        )
+        if chosen is None:
+            raise ValueError("selected candidate not present in ranking result")
+        top = chosen
     proposed_symbol = top.symbol if top else None
     exchange_by_symbol = {item.symbol: item.exchange_symbol for item in audit_event.candidates}
     if proposed_symbol is not None and proposed_symbol not in exchange_by_symbol:

@@ -225,12 +225,15 @@ function DetailsPanel({ account, onClose }) {
             <dl>
                 <div><dt>Account ID</dt><dd>{account.accountSummary.accountId}</dd></div>
                 <div><dt>Safe reason</dt><dd>{account.connection.safeReasonCode}</dd></div>
+                <div><dt>Connection config</dt><dd>{account.connection.configValidation}</dd></div>
+                <div><dt>Missing config</dt><dd>{account.connection.missingConfigFields.join(" / ") || "なし"}</dd></div>
                 <div><dt>Observation source</dt><dd>{account.observation.source}</dd></div>
                 <div><dt>Oldest source</dt><dd>{displayTimestamp(account.observation.oldestSourceAt)}</dd></div>
                 <div><dt>Newest source</dt><dd>{displayTimestamp(account.observation.newestSourceAt)}</dd></div>
                 <div><dt>Missing fields</dt><dd>{account.observation.missingFields.join(" / ") || "なし"}</dd></div>
                 <div><dt>Position quality</dt><dd>{account.positions.quality}</dd></div>
                 <div><dt>Open-order quality</dt><dd>{account.openOrders.quality}</dd></div>
+                <div><dt>Conditional-order quality</dt><dd>{account.conditionalOrders.quality}</dd></div>
             </dl>
         </aside>
     );
@@ -368,6 +371,11 @@ export function PropAccountsView({
                     <OrderTable collection={account.openOrders} />
                     {account.openOrders.quality === "PARTIAL" && <p className="cc-prop-accounts__missing">部分取得: {account.openOrders.missingFields.join(" / ")}</p>}
                 </section>
+                <section className="cc-prop-accounts__card" data-testid="conditional-orders-card">
+                    <header className="cc-prop-accounts__card-header"><div><span>CONDITIONAL ORDERS</span><h2>条件注文（模擬read）</h2></div><b>{account.conditionalOrders.quality}</b></header>
+                    <OrderTable collection={account.conditionalOrders} />
+                    {account.conditionalOrders.quality === "PARTIAL" && <p className="cc-prop-accounts__missing">部分取得: {account.conditionalOrders.missingFields.join(" / ")}</p>}
+                </section>
             </div>
 
             <RulesCard account={account} />
@@ -385,6 +393,7 @@ export function PropAccountsView({
 
             <section className="cc-prop-accounts__authority" data-testid="readiness-authority-card">
                 <div><span>Observer connection</span><strong>{connection.state}</strong><small>サンプル上の接続状態</small></div>
+                <div><span>Connection config</span><strong>{connection.configValidation}</strong><small>{connection.missingConfigFields.join(" / ") || "fixture内で設定済み"}</small></div>
                 <div><span>Key eligibility</span><strong>{connection.keyEligibility}</strong><small>外部確認が必要</small></div>
                 <div><span>PROP rules</span><strong>{account.propRules.readiness}</strong><small>UNKNOWNは取引可能にしません</small></div>
                 <div><span>Execution authority</span><strong className="is-disabled">DISABLED</strong><small>{account.executionCapability.reasons.join(" / ")}</small></div>

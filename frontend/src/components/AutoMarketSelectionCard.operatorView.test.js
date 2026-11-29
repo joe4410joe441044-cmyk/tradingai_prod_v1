@@ -18,11 +18,8 @@ const transformCard = async ({ stubReact = false } = {}) => {
     const output = join(temporary, "AutoMarketSelectionCard.mjs");
     const modelUrl = pathToFileURL(join(directory,
         "../features/auto-market-selection/autoMarketSelectionModel.js")).href;
-    const operationModelUrl = pathToFileURL(join(directory,
-        "./operation/operationPreparationModel.js")).href;
     let code = transformed.code
-        .replace('from "../features/auto-market-selection/autoMarketSelectionModel.js";', `from "${modelUrl}";`)
-        .replace('from "./operation/operationPreparationModel.js";', `from "${operationModelUrl}";`);
+        .replace('from "../features/auto-market-selection/autoMarketSelectionModel.js";', `from "${modelUrl}";`);
     if (stubReact) {
         const reactStub = moduleUrl(`
 export function useState(initial){
@@ -42,6 +39,12 @@ const walk = (node, visit) => {
     if (node === null || node === undefined || typeof node === "boolean") return;
     if (Array.isArray(node)) { node.forEach((child) => walk(child, visit)); return; }
     if (typeof node !== "object") return;
+    if (typeof node.type === "function") {
+        // Expand local presentational components (Accordion / Field / PrimaryCard)
+        // so their rendered host elements are visible to the walker.
+        walk(node.type(node.props), visit);
+        return;
+    }
     visit(node);
     if (node.props) walk(node.props.children, visit);
 };
@@ -75,6 +78,31 @@ const criticalStatus = {
         remainingExposure: "0.0000", remainingPositionCapacity: "1",
         mmRegime: "CAPITAL_PROTECTION_STANDARD",
     },
+    executionEligibility: {
+        availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
+        marketTopSymbol: "DYMUSDT", selectedSymbol: "DYMUSDT", fallbackApplied: false,
+        marketEligibleCount: 7, marketRejectedCount: 113,
+        executionEligibleCount: 1, executionRejectedCount: 6,
+        capitalEligibleCount: 1, capitalRejectedCount: 6,
+        equity: "7.9184", availableCapital: "7.9184", riskPercent: "0.5",
+        riskBudget: "0.0396", effectiveLeverage: "1",
+        selectedCandidate: {
+            symbol: "DYMUSDT", minimumQuantity: "1", minimumOrderNotional: "0.6",
+            estimatedLoss: "0.006", requiredMargin: "0.6", availableMargin: "7.9184",
+            marginSufficient: true, riskBudgetSufficient: true, liquidityStatus: "SUFFICIENT",
+            rejectionReason: null,
+        },
+        candidates: [
+            { symbol: "DYMUSDT", rank: 1, marketEligible: true, executionEligible: true,
+                eligibility: "ELIGIBLE", minimumQuantity: "1", minimumOrderNotional: "0.6",
+                estimatedLoss: "0.006", requiredMargin: "0.6", marginSufficient: true,
+                riskBudgetSufficient: true, liquidityStatus: "SUFFICIENT", rejectionReason: null },
+            { symbol: "ETHUSDT", rank: 2, marketEligible: true, executionEligible: false,
+                minimumOrderNotional: "60", requiredMargin: "60", liquidityStatus: "SUFFICIENT",
+                rejectionReason: "MINIMUM_NOTIONAL_EXCEEDS_CAPITAL" },
+        ],
+        reasonCodes: [], orderAuthority: false,
+    },
     freshness: { universe: "FRESH", scanner: "FRESH", ranking: "FRESH", mm: "FRESH" },
 };
 
@@ -87,133 +115,211 @@ const renderStatic = async (props) => {
     }
 };
 
-test("ESSENTIAL VIEW exposes only operator-critical values", async () => {
+const renderStateful = async (statusOverride = criticalStatus) => {
+    globalThis.__AMS_HOOK_STORE__ = [];
+    globalThis.__AMS_HOOK_INDEX__ = 0;
+    const { module, temporary } = await transformCard({ stubReact: true });
+    return {
+        module,
+        render: () => {
+            globalThis.__AMS_HOOK_INDEX__ = 0;
+            return module.default({ status: statusOverride, collapsible: true });
+        },
+        cleanup: async () => {
+            delete globalThis.__AMS_HOOK_STORE__;
+            delete globalThis.__AMS_HOOK_INDEX__;
+            await rm(temporary, { recursive: true, force: true });
+        },
+    };
+};
+
+test("selection control exposes mode, always-on capital safety, and evaluation status", async () => {
     const html = await renderStatic({ status: criticalStatus, collapsible: true });
     for (const expected of [
-        "ACTIVE SYMBOL", "XRPUSDTM",
+        "SELECTION CONTROL / 選定コントロール",
+        "MARKET MODE / 市場モード", "AUTO",
+        "CAPITAL SAFETY / 資金安全", "ALWAYS ON / 常時有効", "NOT OPERATOR-DISABLEABLE",
+        "EXECUTION ELIGIBILITY / 実行適格性", "ELIGIBLE",
+    ]) {
+        assert.ok(html.includes(expected), `selection control must include ${expected}`);
+    }
+});
+
+test("ESSENTIAL VIEW exposes only primary operator-critical values", async () => {
+    const html = await renderStatic({ status: criticalStatus, collapsible: true });
+    for (const expected of [
+        "ACTIVE SYMBOL / 現在銘柄", "XRPUSDTM",
         "TOP CANDIDATE / 最有力候補 · PREVIEW", "DYMUSDT",
-        ">STATUS / 状態<", "OBSERVING",
-        "LAST EVALUATED", "2026-09-26 22:44:44",
-        "SKIP / RESELECT",
-        "CAPITAL", "ELIGIBLE", "AVAILABLE CAPITAL", "7.9184", "RISK BUDGET", "0.0396",
-        "CURRENT REASONS",
+        "EXECUTION ELIGIBILITY / 実行適格性", "ELIGIBLE",
+        "AVAILABLE CAPITAL / 利用可能資金", "7.9184",
+        "RISK BUDGET / リスク予算", "0.0396",
+        "CURRENT REASON / 現在の理由",
+        "SKIP / RESELECT", "スキップ / 再選定",
     ]) {
         assert.ok(html.includes(expected), `essential view must include ${expected}`);
     }
 });
 
-test("DETAILS / DIAGNOSTICS is collapsed by default and hides diagnostic bulk", async () => {
+test("accordions are collapsed by default and hide diagnostic bulk", async () => {
     const html = await renderStatic({ status: criticalStatus, collapsible: true });
-    assert.match(html, /data-testid="auto-market-selection-details-toggle"/);
-    assert.match(html, /DETAILS \/ DIAGNOSTICS/);
-    assert.match(html, /aria-expanded="false"/);
-    assert.doesNotMatch(html, /data-testid="auto-market-selection-details"/);
+    assert.equal((html.match(/aria-expanded="false"/g) || []).length, 3);
+    assert.doesNotMatch(html, /data-testid="auto-market-selection-capital-toggle-panel"/);
+    assert.doesNotMatch(html, /data-testid="auto-market-selection-ranking-toggle-panel"/);
+    assert.doesNotMatch(html, /data-testid="auto-market-selection-diagnostics-toggle-panel"/);
     for (const hidden of [
         "SELECTION MODE", "NEXT REQUESTED SYMBOL", "AUTO RUNTIME MODE",
         "CYCLE STATUS", "CYCLE ID", "REJECTED", "TOP SCORE",
         "REMAINING EXPOSURE", "SYMBOL SWITCH", "LAST CYCLE REASONS",
     ]) {
-        assert.ok(!html.includes(hidden), `collapsed diagnostics must not expose ${hidden}`);
+        assert.ok(!html.includes(hidden), `collapsed accordions must not expose ${hidden}`);
     }
 });
 
-test("DETAILS / DIAGNOSTICS reveals every diagnostic group when expanded", async () => {
-    const html = await renderStatic({ status: criticalStatus, collapsible: false });
-    assert.match(html, /aria-expanded="true"/);
-    assert.match(html, /data-testid="auto-market-selection-details"/);
-    for (const expected of [
-        "SELECTION MODE", "NEXT REQUESTED SYMBOL", "MEWUSDT", "AUTO RUNTIME MODE",
-        "CYCLE STATUS", "CYCLE ID",
-        "SCANNER", "REJECTED", "113",
-        "RANKING", "TOP SCORE",
-        "CAPITAL DETAILS", "REMAINING EXPOSURE", "POSITION CAPACITY", "MM REGIME",
-        "SYMBOL SWITCH", "NEW ENTRIES PAUSED",
-        "ams-freshness", "UNIVERSE / 対象市場: FRESH",
-        "LAST CYCLE REASONS", "MM_STALE",
-    ]) {
-        assert.ok(html.includes(expected), `expanded diagnostics must include ${expected}`);
+test("CAPITAL DETAILS expands to contract constraints, margin and risk evidence", async () => {
+    const state = await renderStateful();
+    try {
+        let tree = state.render();
+        findByTestId(tree, "auto-market-selection-capital-toggle").props.onClick();
+        tree = state.render();
+        const panel = findByTestId(tree, "auto-market-selection-capital-toggle-panel");
+        assert.ok(panel, "capital panel must expand");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
+        for (const expected of [
+            "CONTRACT CONSTRAINTS / 契約制約", "MIN VALID QUANTITY", "MINIMUM NOTIONAL", "REQUIRED MARGIN",
+            "ESTIMATED RISK &amp; FEES", "ESTIMATED LOSS", "ESTIMATED FEES", "LIQUIDITY STATUS",
+            "GLOBAL MM STATUS", "CAPITAL_PROTECTION_STANDARD",
+        ]) {
+            assert.ok(html.includes(expected), `capital details must include ${expected}`);
+        }
+    } finally {
+        await state.cleanup();
+    }
+});
+
+test("RANKING expands to ranked candidates, eligibility and rejection reasons", async () => {
+    const state = await renderStateful();
+    try {
+        let tree = state.render();
+        findByTestId(tree, "auto-market-selection-ranking-toggle").props.onClick();
+        tree = state.render();
+        const panel = findByTestId(tree, "auto-market-selection-ranking-toggle-panel");
+        assert.ok(panel, "ranking panel must expand");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
+        for (const expected of [
+            "SELECTION RESULT", "MARKET TOP", "EXECUTION SELECTED",
+            "FALLBACK APPLIED", "RANKED CANDIDATES", "1. DYMUSDT", "2. ETHUSDT",
+            "EXECUTABLE", "NOT EXECUTABLE", "MINIMUM_NOTIONAL_EXCEEDS_CAPITAL",
+        ]) {
+            assert.ok(html.includes(expected), `ranking must include ${expected}`);
+        }
+    } finally {
+        await state.cleanup();
+    }
+});
+
+test("DIAGNOSTICS expands to freshness, MM/liquidity, missing evidence and reasons", async () => {
+    const state = await renderStateful();
+    try {
+        let tree = state.render();
+        findByTestId(tree, "auto-market-selection-diagnostics-toggle").props.onClick();
+        tree = state.render();
+        const panel = findByTestId(tree, "auto-market-selection-diagnostics-toggle-panel");
+        assert.ok(panel, "diagnostics panel must expand");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
+        for (const expected of [
+            "LAST EVALUATED", "2026-09-26 22:44:44",
+            "SELECTION MODE", "FRESHNESS", "UNIVERSE / 対象市場",
+            "GLOBAL MM STATUS", "LIQUIDITY STATUS", "MISSING EVIDENCE",
+            "SYMBOL SWITCH", "TECHNICAL REASONS", "LAST CYCLE REASONS",
+            "MM_STALE", "ORDER AUTHORITY", "NO — ELIGIBILITY ONLY",
+        ]) {
+            assert.ok(html.includes(expected), `diagnostics must include ${expected}`);
+        }
+    } finally {
+        await state.cleanup();
+    }
+});
+
+test("accordions open and close as independent keyboard-operable disclosures", async () => {
+    const state = await renderStateful();
+    try {
+        let tree = state.render();
+        let capital = findByTestId(tree, "auto-market-selection-capital-toggle");
+        let ranking = findByTestId(tree, "auto-market-selection-ranking-toggle");
+        assert.equal(capital.type, "button");
+        assert.equal(capital.props["aria-expanded"], false);
+        assert.equal(capital.props["aria-controls"], "ams-capital-details");
+        assert.equal(ranking.props["aria-expanded"], false);
+
+        capital.props.onClick();
+        tree = state.render();
+        capital = findByTestId(tree, "auto-market-selection-capital-toggle");
+        ranking = findByTestId(tree, "auto-market-selection-ranking-toggle");
+        assert.equal(capital.props["aria-expanded"], true);
+        assert.ok(findByTestId(tree, "auto-market-selection-capital-toggle-panel"));
+        // independence: ranking stays collapsed
+        assert.equal(ranking.props["aria-expanded"], false);
+        assert.equal(findByTestId(tree, "auto-market-selection-ranking-toggle-panel"), null);
+
+        capital.props.onClick();
+        tree = state.render();
+        capital = findByTestId(tree, "auto-market-selection-capital-toggle");
+        assert.equal(capital.props["aria-expanded"], false);
+        assert.equal(findByTestId(tree, "auto-market-selection-capital-toggle-panel"), null);
+    } finally {
+        await state.cleanup();
     }
 });
 
 test("critical operator values render in full without applying ellipsis", async () => {
-    const html = await renderStatic({ status: criticalStatus, collapsible: false });
-    for (const value of ["XRPUSDTM", "DYMUSDT", "MEWUSDT", "LIVE_READ_ONLY", "CAPITAL_PROTECTION_STANDARD"]) {
+    const html = await renderStatic({ status: criticalStatus, collapsible: true });
+    for (const value of ["XRPUSDTM", "DYMUSDT"]) {
         assert.ok(html.includes(value), `full value ${value} must render`);
     }
-    assert.match(html, /class="ams-field ams-field--wrap"/);
-    // Active symbol / top candidate / next requested / runtime mode / MM regime must wrap.
+    assert.match(html, /class="ams-primary-value[^"]*"/);
     const css = await readFile(new URL("../styles/dashboard.css", import.meta.url), "utf8");
     const wrapBlock = css.match(/\.ams-field--wrap \.ams-field-value\s*\{[^}]*\}/);
     assert.ok(wrapBlock, "critical wrap rule must exist");
     assert.match(wrapBlock[0], /white-space:\s*normal/);
     assert.match(wrapBlock[0], /text-overflow:\s*clip/);
     assert.doesNotMatch(wrapBlock[0], /text-overflow:\s*ellipsis/);
+    const primaryBlock = css.match(/\.ams-primary-value\s*\{[^}]*\}/);
+    assert.ok(primaryBlock);
+    assert.match(primaryBlock[0], /overflow-wrap:\s*anywhere/);
 });
 
-test("long machine identifiers stay single-line but expose the full value via title", async () => {
-    const html = await renderStatic({ status: criticalStatus, collapsible: false });
-    assert.ok(html.includes('title="ams-cycle-0123456789abcdef0123456789abcdef"'));
-    assert.ok(html.includes('title="txn-0123456789abcdef"'));
-    const cycleField = html.match(/<div class="ams-field(?! ams-field--wrap)[^"]*"[^>]*>.*?CYCLE ID/s);
-    assert.ok(cycleField, "CYCLE ID field must not force critical wrapping");
-    const css = await readFile(new URL("../styles/dashboard.css", import.meta.url), "utf8");
-    assert.match(css, /\.ams-field-value\s*\{[^}]*text-overflow:\s*ellipsis/);
-});
-
-test("opening and closing DETAILS / DIAGNOSTICS is keyboard-operable stateful disclosure", async () => {
-    globalThis.__AMS_HOOK_STORE__ = [];
-    globalThis.__AMS_HOOK_INDEX__ = 0;
-    const { module, temporary } = await transformCard({ stubReact: true });
+test("long machine identifiers in diagnostics stay single-line but expose the full value via title", async () => {
+    const state = await renderStateful();
     try {
-        const render = () => {
-            globalThis.__AMS_HOOK_INDEX__ = 0;
-            return module.default({ status: criticalStatus, collapsible: true });
-        };
-        let tree = render();
-        let toggle = findByTestId(tree, "auto-market-selection-details-toggle");
-        assert.equal(toggle.type, "button");
-        assert.equal(toggle.props["aria-expanded"], false);
-        assert.equal(toggle.props["aria-controls"], "ams-card-details");
-        assert.equal(findByTestId(tree, "auto-market-selection-details"), null);
-
-        toggle.props.onClick();
-        tree = render();
-        toggle = findByTestId(tree, "auto-market-selection-details-toggle");
-        assert.equal(toggle.props["aria-expanded"], true);
-        assert.ok(findByTestId(tree, "auto-market-selection-details"));
-
-        toggle.props.onClick();
-        tree = render();
-        toggle = findByTestId(tree, "auto-market-selection-details-toggle");
-        assert.equal(toggle.props["aria-expanded"], false);
-        assert.equal(findByTestId(tree, "auto-market-selection-details"), null);
+        let tree = state.render();
+        findByTestId(tree, "auto-market-selection-diagnostics-toggle").props.onClick();
+        tree = state.render();
+        const panel = findByTestId(tree, "auto-market-selection-diagnostics-toggle-panel");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
+        assert.ok(html.includes('title="ams-cycle-0123456789abcdef0123456789abcdef"'));
+        assert.ok(html.includes('title="txn-0123456789abcdef"'));
     } finally {
-        delete globalThis.__AMS_HOOK_STORE__;
-        delete globalThis.__AMS_HOOK_INDEX__;
-        await rm(temporary, { recursive: true, force: true });
+        await state.cleanup();
     }
 });
 
 test("AUTHORITY: active symbol source, top candidate preview, and SKIP handler are unchanged", async () => {
-    globalThis.__AMS_HOOK_STORE__ = [];
-    globalThis.__AMS_HOOK_INDEX__ = 0;
-    const { module, temporary } = await transformCard({ stubReact: true });
+    const state = await renderStateful();
     try {
         let calls = 0;
-        const tree = module.default({
+        globalThis.__AMS_HOOK_INDEX__ = 0;
+        const tree = state.module.default({
             status: criticalStatus,
             collapsible: true,
             onReselect: () => { calls += 1; },
         });
         const reselect = findByTestId(tree, "auto-market-selection-reselect");
-        assert.ok(reselect, "SKIP / RESELECT must render in the essential view");
+        assert.ok(reselect, "SKIP / RESELECT must render in the primary view");
         assert.equal(reselect.props.disabled, false);
         reselect.props.onClick();
         assert.equal(calls, 1);
     } finally {
-        delete globalThis.__AMS_HOOK_STORE__;
-        delete globalThis.__AMS_HOOK_INDEX__;
-        await rm(temporary, { recursive: true, force: true });
+        await state.cleanup();
     }
 
     // Active symbol never falls back to requested/top candidate, and the top
@@ -239,22 +345,31 @@ test("AUTHORITY: SKIP / RESELECT disabled logic is unchanged", async () => {
     assert.match(html, /ams-reselect--disabled/);
 });
 
-test("AUTHORITY: current reasons and last-cycle reasons stay semantically separate", async () => {
+test("AUTHORITY: current reasons remain in the primary view, historical reasons only in diagnostics", async () => {
     const currentStatus = {
         ...criticalStatus,
         switch: { ...criticalStatus.switch, reasonCodes: ["POSITION_NOT_FLAT"] },
         reasons: ["NO_ELIGIBLE_MARKET"],
     };
     const collapsed = await renderStatic({ status: currentStatus, collapsible: true });
-    assert.match(collapsed, /CURRENT REASONS/);
+    assert.match(collapsed, /CURRENT REASON \/ 現在の理由/);
     assert.ok(collapsed.includes("POSITION_NOT_FLAT"));
     assert.ok(!collapsed.includes("LAST CYCLE REASONS"));
     assert.ok(!collapsed.includes("MM_STALE"));
 
-    const expanded = await renderStatic({ status: currentStatus, collapsible: false });
-    assert.match(expanded, /LAST CYCLE REASONS/);
-    assert.ok(expanded.includes("MM_STALE"));
-    assert.ok(expanded.includes("CURRENT REASONS"));
+    const state = await renderStateful();
+    try {
+        let tree = state.render();
+        findByTestId(tree, "auto-market-selection-diagnostics-toggle").props.onClick();
+        tree = state.render();
+        const panel = findByTestId(tree, "auto-market-selection-diagnostics-toggle-panel");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
+        assert.match(html, /LAST CYCLE REASONS/);
+        assert.ok(html.includes("MM_STALE"));
+        assert.ok(html.includes("CURRENT REASONS"));
+    } finally {
+        await state.cleanup();
+    }
 });
 
 test("NO BACKEND / NO API CONTRACT CHANGE: reselect route and handler wiring are intact", async () => {
@@ -264,4 +379,91 @@ test("NO BACKEND / NO API CONTRACT CHANGE: reselect route and handler wiring are
     assert.match(panelSource, /authenticatedControlRequest\(API\.paperAutoReselect\(\),\s*\{\s*method:\s*"POST"\s*\}\)/);
     const cardSource = await readFile(new URL("./AutoMarketSelectionCard.jsx", import.meta.url), "utf8");
     assert.doesNotMatch(cardSource, /from\s+["'][^"']*backend/);
+});
+
+const executionOverride = (execution) => ({
+    ...criticalStatus,
+    executionEligibility: {
+        ...criticalStatus.executionEligibility,
+        ...execution,
+    },
+});
+
+test("missing execution counts are UNAVAILABLE, never a fabricated zero", async () => {
+    const state = await renderStateful(executionOverride({
+        availability: "UNAVAILABLE", status: "UNAVAILABLE", countsAvailable: false,
+        marketEligibleCount: 0, marketRejectedCount: 0,
+        executionEligibleCount: 0, executionRejectedCount: 0,
+        capitalEligibleCount: 0, capitalRejectedCount: 0,
+        fallbackApplied: null, candidates: [], candidateListStatus: "UNAVAILABLE",
+        selectedCandidate: {},
+    }));
+    try {
+        let tree = state.render();
+        findByTestId(tree, "auto-market-selection-ranking-toggle").props.onClick();
+        tree = state.render();
+        const panel = findByTestId(tree, "auto-market-selection-ranking-toggle-panel");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
+        assert.match(html, /MARKET ELIGIBLE \/ REJECTED/);
+        assert.match(html, /UNAVAILABLE \/ UNAVAILABLE/);
+        assert.match(html, /CANDIDATE LIST UNAVAILABLE \/ NOT EVALUATED/);
+        assert.doesNotMatch(html, /0 \/ 0/);
+        assert.doesNotMatch(html, />YES</);
+    } finally {
+        await state.cleanup();
+    }
+});
+
+test("a completed evaluation renders a real zero and NO_EXECUTABLE_SYMBOL without candidates", async () => {
+    const state = await renderStateful(executionOverride({
+        availability: "AVAILABLE", status: "NO_EXECUTABLE_SYMBOL", countsAvailable: true,
+        marketEligibleCount: 0, marketRejectedCount: 0,
+        executionEligibleCount: 0, executionRejectedCount: 0,
+        capitalEligibleCount: 0, capitalRejectedCount: 0,
+        fallbackApplied: false, candidates: [], candidateListStatus: "EMPTY",
+        selectedSymbol: null, selectedCandidate: {},
+    }));
+    try {
+        let tree = state.render();
+        findByTestId(tree, "auto-market-selection-ranking-toggle").props.onClick();
+        tree = state.render();
+        const panel = findByTestId(tree, "auto-market-selection-ranking-toggle-panel");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
+        assert.match(html, /0 \/ 0/);
+        assert.match(html, /NO EXECUTABLE CANDIDATE/);
+        assert.doesNotMatch(html, /CANDIDATE LIST UNAVAILABLE/);
+    } finally {
+        await state.cleanup();
+    }
+});
+
+test("diagnostics expose REAL/PAPER account context and evidence freshness provenance", async () => {
+    const status = {
+        ...criticalStatus,
+        capitalEligibility: {
+            ...criticalStatus.capitalEligibility,
+            capitalSource: "PAPER_ACCOUNT",
+            evaluatedAt: "2026-09-26T22:44:44Z",
+            sourceUpdatedAt: "2026-09-24T08:27:33Z",
+        },
+        executionEligibility: {
+            ...criticalStatus.executionEligibility,
+            evaluationScope: { accountContext: "PAPER" },
+        },
+    };
+    const state = await renderStateful(status);
+    try {
+        let tree = state.render();
+        findByTestId(tree, "auto-market-selection-diagnostics-toggle").props.onClick();
+        tree = state.render();
+        const panel = findByTestId(tree, "auto-market-selection-diagnostics-toggle-panel");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
+        assert.match(html, /ACCOUNT CONTEXT \/ 口座コンテキスト/);
+        assert.match(html, /PAPER/);
+        assert.match(html, /CAPITAL SOURCE \/ 資金ソース/);
+        assert.match(html, /PAPER_ACCOUNT/);
+        assert.match(html, /2026-09-24T08:27:33Z/);
+    } finally {
+        await state.cleanup();
+    }
 });

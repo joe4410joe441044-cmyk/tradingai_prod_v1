@@ -155,3 +155,103 @@ test("reselect blocker surfaces position, pending order, and emergency boundarie
     assert.deepEqual(deriveReselectBlocker({ position_active: false, pendingOrder: false }),
         { disabled: false, reason: null });
 });
+
+test("capital-aware execution eligibility is passed through with explicit defaults", () => {
+    const status = {
+        activeSymbol: "BTCUSDT",
+        capitalEligibility: { status: "ELIGIBLE", availableCapital: "500" },
+        executionEligibility: {
+            availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
+            marketTopSymbol: "BTCUSDT", selectedSymbol: "ETHUSDT", fallbackApplied: true,
+            marketEligibleCount: 3, marketRejectedCount: 1,
+            executionEligibleCount: 2, executionRejectedCount: 2,
+            capitalEligibleCount: 2, capitalRejectedCount: 2,
+            equity: "500", riskPercent: "0.5", riskBudget: "2.5",
+            selectedCandidate: { symbol: "ETHUSDT", minimumQuantity: "1", estimatedLoss: "0.6", requiredMargin: "60" },
+            candidates: [{ symbol: "BTCUSDT", executionEligible: false }],
+            reasonCodes: ["CAPITAL_AUTHORITY_STALE"], orderAuthority: false,
+        },
+    };
+    const model = buildAutoMarketSelectionModel(status);
+    assert.equal(model.executionEligibility.status, "ELIGIBLE");
+    assert.equal(model.executionEligibility.marketStatus, "ELIGIBLE");
+    assert.equal(model.executionEligibility.selectedSymbol, "ETHUSDT");
+    assert.equal(model.executionEligibility.fallbackApplied, true);
+    assert.equal(model.executionEligibility.capitalEligibleCount, 2);
+    assert.equal(model.executionEligibility.selectedCandidate.minimumQuantity, "1");
+    assert.equal(model.executionEligibility.orderAuthority, false);
+
+    const unavailable = buildAutoMarketSelectionModel(null);
+    assert.equal(unavailable.executionEligibility.status, "UNAVAILABLE");
+    assert.equal(unavailable.executionEligibility.orderAuthority, false);
+    assert.deepEqual(unavailable.executionEligibility.candidates, []);
+});
+
+test("execution reason codes appear in current reasons, not historical", () => {
+    const model = buildAutoMarketSelectionModel({
+        autoRuntime: { reasonCodes: ["MM_STALE"] },
+        executionEligibility: { reasonCodes: ["CAPITAL_AUTHORITY_STALE"] },
+        switch: { reasonCodes: [] }, reasons: [],
+    });
+    const reasons = buildAutoMarketSelectionReasons(model);
+    assert.deepEqual(reasons.historical, ["MM_STALE"]);
+    assert.deepEqual(reasons.current, ["CAPITAL_AUTHORITY_STALE"]);
+});
+
+test("missing execution counts stay null and are never coerced to zero", () => {
+    const model = buildAutoMarketSelectionModel({
+        executionEligibility: {
+            availability: "UNAVAILABLE", status: "UNAVAILABLE",
+            marketEligibleCount: 0, marketRejectedCount: 0,
+            executionEligibleCount: 0, executionRejectedCount: 0,
+            capitalEligibleCount: 0, capitalRejectedCount: 0,
+            candidates: [], candidateListStatus: "UNAVAILABLE",
+        },
+    });
+    const execution = model.executionEligibility;
+    assert.equal(execution.countsAvailable, false);
+    assert.equal(execution.marketEligibleCount, null);
+    assert.equal(execution.marketRejectedCount, null);
+    assert.equal(execution.executionEligibleCount, null);
+    assert.equal(execution.capitalEligibleCount, null);
+    assert.equal(execution.fallbackApplied, null);
+    assert.equal(execution.candidateListStatus, "UNAVAILABLE");
+});
+
+test("a completed evaluation preserves actual zero counts and scope", () => {
+    const model = buildAutoMarketSelectionModel({
+        executionEligibility: {
+            availability: "AVAILABLE", status: "NO_EXECUTABLE_SYMBOL",
+            countsAvailable: true, candidateListStatus: "EMPTY",
+            marketEligibleCount: 0, marketRejectedCount: 4,
+            executionEligibleCount: 0, executionRejectedCount: 4,
+            capitalEligibleCount: 0, capitalRejectedCount: 4,
+            evaluatedCount: 4, zeroEvaluated: false,
+            candidates: [], evaluationScope: { accountContext: "PAPER" },
+        },
+    });
+    const execution = model.executionEligibility;
+    assert.equal(execution.countsAvailable, true);
+    assert.equal(execution.marketEligibleCount, 0);
+    assert.equal(execution.marketRejectedCount, 4);
+    assert.equal(execution.executionEligibleCount, 0);
+    assert.equal(execution.capitalEligibleCount, 0);
+    assert.equal(execution.candidateListStatus, "EMPTY");
+    assert.equal(execution.evaluationScope.accountContext, "PAPER");
+    assert.equal(model.evaluationScope.accountContext, "PAPER");
+});
+
+test("a completed zero-universe evaluation is distinct from missing evidence", () => {
+    const model = buildAutoMarketSelectionModel({
+        executionEligibility: {
+            availability: "AVAILABLE", status: "NO_ELIGIBLE_MARKET",
+            countsAvailable: true, evaluatedCount: 0, zeroEvaluated: true,
+            marketEligibleCount: 0, marketRejectedCount: 0,
+            candidates: [], candidateListStatus: "EMPTY",
+        },
+    });
+    assert.equal(model.executionEligibility.zeroEvaluated, true);
+    assert.equal(model.executionEligibility.evaluatedCount, 0);
+    assert.equal(model.executionEligibility.marketEligibleCount, 0);
+    assert.equal(model.executionEligibility.candidateListStatus, "EMPTY");
+});

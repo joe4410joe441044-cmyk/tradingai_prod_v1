@@ -91,6 +91,21 @@ from .config_persistence import (
     normalize_small_account_symbol,
     validate_small_account_profile,
 )
+from .authority import (
+    ALL_RULE_KEYS,
+    MoneyManagementAuthoritySource,
+    build_authority,
+    build_default_authority,
+    build_legacy_authority,
+    get_authority,
+    rule_evaluation_states,
+    set_authority,
+)
+from .authority_provenance import (
+    build_authority_provenance,
+    classify_small_account,
+    unused_field_classification,
+)
 
 
 APPLICATION_STATE_ATTRIBUTE = "money_management_http_boundary"
@@ -296,6 +311,8 @@ class MoneyManagementConfigurationResponse:
     small_account_require_flat_before_entry: bool = True
     small_account_require_no_pending: bool = True
     small_account_require_manual_selection: bool = True
+    slippage_reserve_percent: Optional[Decimal] = None
+    authority: Optional[object] = None
 
     def to_dict(self):
         return {
@@ -334,6 +351,8 @@ class MoneyManagementConfigurationResponse:
             "smallAccountRequireFlatBeforeEntry": self.small_account_require_flat_before_entry,
             "smallAccountRequireNoPending": self.small_account_require_no_pending,
             "smallAccountRequireManualSelection": self.small_account_require_manual_selection,
+            "slippageReservePercent": _serialize(self.slippage_reserve_percent),
+            "authority": self.authority,
             "revision": self.revision,
             "source": self.source,
             "updatedAt": _serialize(self.updated_at),
@@ -371,6 +390,8 @@ class MoneyManagementStatusResponse:
     baseline_session_id: object = None
     baseline_complete: bool = False
     mode: Optional[str] = None
+    provenance: object = None
+    small_account_authority: object = None
 
     def to_dict(self):
         return {
@@ -404,6 +425,8 @@ class MoneyManagementStatusResponse:
             "runtimeInstanceId": self.runtime_instance_id,
             "baselineSessionId": self.baseline_session_id,
             "baselineComplete": self.baseline_complete,
+            "provenance": self.provenance,
+            "smallAccountAuthority": self.small_account_authority,
         }
 
 
@@ -535,6 +558,7 @@ _BASE_CONFIG_FIELDS = {
     "singleSymbolExposurePercent": "single_symbol_exposure_pct",
     "maximumDrawdownPercent": "maximum_drawdown_pct",
     "compoundingEnabled": "compounding_enabled",
+    "slippageReservePercent": "slippage_reserve_percent",
 }
 _SMALL_ACCOUNT_FIELDS = {
     "smallAccountMinimumContractMode": "small_account_minimum_contract_mode",
@@ -553,6 +577,7 @@ _REQUEST_FIELDS = frozenset((
     *_BASE_CONFIG_FIELDS,
     *_SMALL_ACCOUNT_FIELDS,
     "enabled",
+    "rules",
     "expectedRevision",
 ))
 
@@ -718,7 +743,97 @@ class MoneyManagementHttpBoundary:
         self._configuration_updated_at = self._now()
         self._recovery_in_progress = False
         self._lock = RLock()
+        self._seed_persisted_authority()
         self._seed_persisted_configuration_revision()
+
+    def _seed_persisted_authority(self):
+        """Load the saved per-rule authority for display only.
+
+        The saved authority never rewrites the existing runtime enabled flag,
+        the dispatcher configuration, or the base configuration provider. This
+        release exposes and persists the authority contract without changing
+        the established execution policy.
+        """
+        if self._config_store is None:
+            self._authority = build_default_authority()
+            set_authority(self._app, self._authority)
+            return
+        try:
+            state = self._config_store.load()
+        except Exception:
+            self._authority = build_authority(
+                global_enabled=False,
+                rules={},
+                source=MoneyManagementAuthoritySource.CORRUPT,
+            )
+            set_authority(self._app, self._authority)
+            return
+        if state is None:
+            self._authority = build_default_authority()
+        elif state.authority is None:
+            # Legacy v1 envelope: never infer an explicit ON/OFF. The current
+            # runtime enabled flag is preserved untouched.
+            self._authority = build_legacy_authority(
+                global_enabled=self._enabled
+            )
+        else:
+            self._authority = state.authority
+        set_authority(self._app, self._authority)
+
+    def _authority_payload(self, base_config=None):
+        authority = self._authority
+        payload = authority.to_dict()
+        payload["ruleStates"] = rule_evaluation_states(authority, base_config)
+        payload["unusedFieldClassification"] = unused_field_classification(
+            authority
+        )
+        payload["runtimeEffective"] = "UNKNOWN"
+        if authority.is_explicitly_disabled:
+            payload["entryEffect"] = "MM_DISABLED"
+        elif authority.needs_reconfirmation:
+            payload["entryEffect"] = "AUTHORITY_UNKNOWN"
+        else:
+            payload["entryEffect"] = "MM_EVALUATED"
+        return payload
+
+    def _readonly_provenance(
+        self,
+        *,
+        runtime_mode=None,
+        runtime_available=False,
+        saved_revision=None,
+        saved_source=None,
+        saved_updated_at=None,
+    ):
+        """Build SAVED / EFFECTIVE / EXECUTED provenance.
+
+        EFFECTIVE and EXECUTED stay UNKNOWN because the established runtime in
+        this release does not consume the per-rule authority. ``runtimeAvailable``
+        still reports the real runtime connectivity so the UI never claims a
+        saved value is active.
+        """
+        provenance = build_authority_provenance(
+            authority=self._authority,
+            saved_revision=(
+                self._configuration_revision
+                if saved_revision is None
+                else saved_revision
+            ),
+            saved_source=(
+                self._configuration_source
+                if saved_source is None
+                else saved_source
+            ),
+            saved_updated_at=(
+                self._configuration_updated_at
+                if saved_updated_at is None
+                else saved_updated_at
+            ),
+            runtime_mode=runtime_mode,
+            runtime_available=False,
+        )
+        provenance["runtimeAvailable"] = bool(runtime_available)
+        return provenance
 
     def _seed_persisted_configuration_revision(self):
         if self._config_store is None:
@@ -752,7 +867,30 @@ class MoneyManagementHttpBoundary:
         store = self._timeline_recorder.store.monitoring if self._timeline_recorder else None
         # Durable observations are last-known, never a claim of active runtime.
         # This path deliberately needs no runtime, capital or execution provider.
-        return monitoring_response(store, view_authority, self._now())
+        response = monitoring_response(store, view_authority, self._now())
+        # Provenance separation: a durable observation is LAST_KNOWN and is
+        # never promoted to CURRENT. Without a connected runtime the effective
+        # and executed authority remain UNKNOWN.
+        with self._lock:
+            provenance = self._readonly_provenance(
+                runtime_mode=None,
+                runtime_available=False,
+            )
+            authority_payload = self._authority_payload()
+        response["authority"] = authority_payload
+        response["provenance"] = provenance
+        response["savedAuthority"] = provenance["savedAuthorityState"]
+        response["effectiveAuthority"] = "UNKNOWN"
+        response["executedAuthority"] = "UNKNOWN"
+        response["currentRuntime"] = "UNKNOWN"
+        response["lastKnownRuntime"] = (
+            "AVAILABLE" if response.get("snapshot") else "UNAVAILABLE"
+        )
+        response["historicalDecision"] = (
+            "LAST_KNOWN" if response.get("snapshot") else "UNAVAILABLE"
+        )
+        response["currentMMBlock"] = "UNKNOWN"
+        return response
 
     @property
     def configuration_revision(self):
@@ -875,6 +1013,8 @@ class MoneyManagementHttpBoundary:
             small_account_require_flat_before_entry=base_config.small_account_require_flat_before_entry if base_config is not None else True,
             small_account_require_no_pending=base_config.small_account_require_no_pending if base_config is not None else True,
             small_account_require_manual_selection=base_config.small_account_require_manual_selection if base_config is not None else True,
+            slippage_reserve_percent=base_config.slippage_reserve_percent if base_config is not None else None,
+            authority=self._authority_payload(base_config),
         )
 
     def get_configuration(self):
@@ -1710,6 +1850,124 @@ class MoneyManagementHttpBoundary:
             and metrics.runtime_instance_id == correlation_runtime
             and correlation_baseline == correlation_session
         )
+        runtime_available = bool(
+            registration_ready
+            and lifecycle_running
+            and bot_session_running
+            and hook_registration is not None
+        )
+        provenance = self._readonly_provenance(
+            runtime_mode=(
+                actual_runtime_mode.value
+                if actual_runtime_mode is not None
+                else None
+            ),
+            runtime_available=runtime_available,
+            saved_revision=config_revision,
+            saved_source=config_source,
+            saved_updated_at=config_updated,
+        )
+        engine = getattr(bot_manager, "engine", None)
+        last_sizing = getattr(engine, "last_sizing_provenance", None)
+        if isinstance(last_sizing, dict):
+            sized_at = last_sizing.get("at")
+            if (
+                not isinstance(sized_at, (int, float))
+                or isinstance(sized_at, bool)
+                or now.timestamp() - float(sized_at) > 300
+            ):
+                # A stale sizing observation is not current evidence.
+                last_sizing = None
+        sizing_context = getattr(
+            engine, "_manual_sizing_authority_context", None
+        )
+        sizing_context = (
+            sizing_context if isinstance(sizing_context, dict) else {}
+        )
+        configured_symbol = sizing_context.get("configuredSymbol")
+        if configured_symbol is None:
+            getter = getattr(bot_manager, "get_configured_symbol", None)
+            if callable(getter):
+                try:
+                    configured_symbol = getter()
+                except Exception:
+                    configured_symbol = None
+        loop_state = getattr(bot_manager, "loop_state", None)
+        small_account_authority = classify_small_account(
+            configured=bool(
+                base_config is not None
+                and base_config.small_account_minimum_contract_mode
+            ),
+            runtime_mode=(
+                actual_runtime_mode.value
+                if actual_runtime_mode is not None
+                else None
+            ),
+            runtime_available=runtime_available,
+            entry_authority=(
+                sizing_context.get("entryAuthority")
+                or getattr(bot_manager, "control_authority", None)
+            ),
+            loop_enabled=(
+                sizing_context.get("loopEnabled")
+                if "loopEnabled" in sizing_context
+                else (loop_state == "RUNNING" if loop_state is not None else None)
+            ),
+            position_flat=(
+                sizing_context.get("positionFlat")
+                if "positionFlat" in sizing_context
+                else (
+                    getattr(engine, "actual_position", None) is None
+                    if engine is not None
+                    else None
+                )
+            ),
+            pending_known=(
+                sizing_context.get("pendingKnown")
+                if "pendingKnown" in sizing_context
+                else (True if engine is not None else None)
+            ),
+            pending=(
+                sizing_context.get("pending")
+                if "pending" in sizing_context
+                else (
+                    bool(getattr(engine, "pending_order", False))
+                    if engine is not None
+                    else None
+                )
+            ),
+            margin_mode_known=sizing_context.get("marginModeKnown"),
+            margin_mode=sizing_context.get("actualMarginMode"),
+            margin_mode_compatible=sizing_context.get("marginModeCompatible"),
+            leverage_explicit=(
+                sizing_context.get("leverageExplicit")
+                if "leverageExplicit" in sizing_context
+                else (
+                    isinstance(getattr(engine, "config", None), dict)
+                    and engine.config.get("effective_leverage") is not None
+                    if engine is not None
+                    else None
+                )
+            ),
+            leverage=(
+                getattr(engine, "config", {}).get("effective_leverage")
+                if isinstance(getattr(engine, "config", None), dict)
+                else None
+            ),
+            max_leverage=(
+                base_config.small_account_max_leverage
+                if base_config is not None
+                else None
+            ),
+            symbol=getattr(engine, "symbol", None),
+            allowed_symbol=(
+                base_config.small_account_allowed_symbol
+                if base_config is not None
+                else None
+            ),
+            configured_symbol=configured_symbol,
+            last_sizing=last_sizing,
+        )
         return MoneyManagementStatusResponse(
             available,
             enabled,
@@ -1758,6 +2016,8 @@ class MoneyManagementHttpBoundary:
             correlation_baseline,
             correlation_complete,
             mode=actual_runtime_mode.value if actual_runtime_mode is not None else None,
+            provenance=provenance,
+            small_account_authority=small_account_authority,
         )
 
     def preview_execution_entry(self):
@@ -2026,6 +2286,30 @@ class MoneyManagementHttpBoundary:
                 "CONFIGURATION_INVALID",
                 "Enabled must be a strict boolean.",
             )
+        rules_update = None
+        if "rules" in payload:
+            raw_rules = payload["rules"]
+            if not isinstance(raw_rules, Mapping):
+                self._error(
+                    422,
+                    "CONFIGURATION_INVALID",
+                    "Rules must be a JSON object.",
+                )
+            if set(raw_rules) - set(ALL_RULE_KEYS):
+                self._error(
+                    422,
+                    "CONFIGURATION_INVALID",
+                    "Rules contain unsupported fields.",
+                )
+            rules_update = {}
+            for key, value in raw_rules.items():
+                if type(value) is not bool:
+                    self._error(
+                        422,
+                        "CONFIGURATION_INVALID",
+                        "Each rule switch must be a strict boolean.",
+                    )
+                rules_update[key] = value
         normalized = {}
         try:
             for external, internal in _CONFIG_FIELDS.items():
@@ -2047,6 +2331,16 @@ class MoneyManagementHttpBoundary:
                         if type(payload[external]) is not bool:
                             raise ValueError("compoundingEnabled invalid")
                         base_update[internal] = payload[external]
+                        continue
+                    if external == "slippageReservePercent":
+                        value = _strict_nonnegative_percentage(
+                            external, payload[external]
+                        )
+                        if value > Decimal("1"):
+                            raise ValueError(
+                                "slippageReservePercent exceeds 1 percent per side"
+                            )
+                        base_update[internal] = value
                         continue
                     parser = (
                         _strict_positive_decimal
@@ -2082,6 +2376,7 @@ class MoneyManagementHttpBoundary:
             enabled if "enabled" in payload else None,
             normalized,
             base_update,
+            rules_update,
         )
 
     def _set_application_enabled(self, enabled):
@@ -2178,6 +2473,7 @@ class MoneyManagementHttpBoundary:
             enabled_update,
             normalized,
             base_update,
+            rules_update,
         ) = self._normalize_update(payload)
         now = self._now()
         with self._lock:
@@ -2205,9 +2501,48 @@ class MoneyManagementHttpBoundary:
                     "Money Management runtime is unavailable.",
                     True,
                 )
-            target_enabled = (
-                self._enabled if enabled_update is None else enabled_update
+            previous_authority = self._authority
+            # A threshold-only edit (or a client echoing the current global
+            # switch) is not an explicit authority decision. From a legacy /
+            # missing / corrupt state, only a rule toggle or a rules+global
+            # snapshot creates PERSISTED authority. An explicit authority may
+            # change its global switch on its own.
+            authority_explicit_update = bool(
+                rules_update is not None
+                or (
+                    enabled_update is not None
+                    and (
+                        previous_authority.explicit
+                        or previous_authority.source
+                        is MoneyManagementAuthoritySource.RUNTIME_ONLY
+                    )
+                )
             )
+            if authority_explicit_update:
+                if enabled_update is not None:
+                    target_enabled = enabled_update
+                elif previous_authority.explicit:
+                    target_enabled = previous_authority.global_enabled
+                else:
+                    # A rule-only edit is still an explicit user choice; it
+                    # does not silently keep a legacy/unknown global state.
+                    target_enabled = True
+                target_rules = {
+                    key: previous_authority.rule_saved_enabled(key)
+                    for key in ALL_RULE_KEYS
+                }
+                if rules_update:
+                    target_rules.update(rules_update)
+                target_authority = build_authority(
+                    global_enabled=target_enabled,
+                    rules=target_rules,
+                    source=MoneyManagementAuthoritySource.PERSISTED,
+                )
+            else:
+                target_enabled = (
+                    self._enabled if enabled_update is None else enabled_update
+                )
+                target_authority = previous_authority
             if target_enabled and self._base_registration is None:
                 self._error(
                     503,
@@ -2273,6 +2608,7 @@ class MoneyManagementHttpBoundary:
                 candidate == self._configuration
                 and target_enabled == self._enabled
                 and base_candidate == current_base_config
+                and target_authority.to_dict() == previous_authority.to_dict()
             ):
                 status = self.get_status()
                 return MoneyManagementConfigurationUpdateResponse(
@@ -2288,7 +2624,11 @@ class MoneyManagementHttpBoundary:
             )
             if self._config_store is not None and persist_config is not None:
                 try:
-                    self._config_store.save(persist_config, next_revision)
+                    self._config_store.save(
+                        persist_config,
+                        next_revision,
+                        authority=target_authority,
+                    )
                 except Exception:
                     self._error(
                         503,
@@ -2309,6 +2649,8 @@ class MoneyManagementHttpBoundary:
                     True,
                 )
             self._configuration = candidate
+            self._authority = target_authority
+            set_authority(self._app, target_authority)
             if (
                 base_update
                 and self._base_config_provider is not None
@@ -2317,7 +2659,11 @@ class MoneyManagementHttpBoundary:
             self._enabled = target_enabled
             self._configuration_revision = next_revision
             revision = next_revision
-            self._configuration_source = "RUNTIME_OVERRIDE"
+            self._configuration_source = (
+                "PERSISTED"
+                if self._config_store is not None and persist_config is not None
+                else "RUNTIME_OVERRIDE"
+            )
             self._configuration_updated_at = now
         reevaluation = (
             self._reevaluate(f"configuration-{revision}", now)

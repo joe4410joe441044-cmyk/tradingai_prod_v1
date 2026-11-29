@@ -1,6 +1,7 @@
 """MM-owned projection of the canonical PAPER account into capital eligibility."""
 
 from datetime import datetime, timezone
+import math
 from decimal import Decimal, InvalidOperation
 
 from .capital_eligibility import (
@@ -24,9 +25,18 @@ def _decimal(value, *, nonnegative=False):
 
 
 def _timestamp(value):
+    # Booleans are ints in Python; a persisted time must never accept them.
+    if value is None or isinstance(value, bool):
+        return None
     try:
-        return datetime.fromtimestamp(float(value), timezone.utc)
+        timestamp = float(value)
     except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(timestamp) or timestamp <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(timestamp, timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 
@@ -42,6 +52,21 @@ def build_paper_capital_eligibility(
 
     The canonical PAPER account (written by SET PAPER CAPITAL) is the sole
     source.  An unavailable PAPER balance never falls back to a live account.
+
+    Freshness semantics are deliberately separated:
+
+    * ``updatedAt`` is the persisted account *mutation* time.  A durable PAPER
+      balance may legitimately be days old without becoming invalid, because
+      it is canonical state, not a time-sensitive market snapshot.
+    * ``evaluated_at``/``observed_at`` describe when this process actually read
+      and evaluated that canonical state.
+    * ``authority_fresh`` reflects the completeness/validity of the observed
+      account and the presence of a valid persisted timestamp.  It is not
+      derived from the mutation age.
+
+    ``source_updated_at`` preserves the persisted timestamp so callers can see
+    that the observation is current while the underlying account was last
+    mutated earlier.  Missing/invalid timestamps still fail closed.
     """
     if not isinstance(config, MoneyManagementConfig):
         raise RuntimeError("PAPER_MM_CONFIG_UNAVAILABLE")
@@ -79,7 +104,13 @@ def build_paper_capital_eligibility(
         reserved_risk,
     )
     updated_at = _timestamp(paper_state.get("updatedAt"))
-    evaluated_at = mm_evaluated_at or updated_at or datetime.now(timezone.utc)
+    observed_at = mm_evaluated_at or datetime.now(timezone.utc)
+    if not isinstance(observed_at, datetime) or observed_at.tzinfo is None:
+        raise RuntimeError("PAPER_MM_OBSERVED_AT_INVALID")
+    observed_at = observed_at.astimezone(timezone.utc)
+    # The observation/evaluation time is when this canonical state was read.
+    # The persisted mutation time remains a separate, preserved input.
+    evaluated_at = observed_at
     authority_fresh = bool(
         updated_at is not None
         and equity is not None
@@ -110,6 +141,9 @@ def build_paper_capital_eligibility(
         mm_regime=config.profile.value,
         policy_version=policy_version,
         evaluated_at=evaluated_at,
+        observed_at=observed_at,
+        source_updated_at=updated_at,
+        freshness_basis="PERSISTED_CANONICAL_PAPER_ACCOUNT",
         authority_fresh=authority_fresh,
         execution_entry_allowed=entry_allowed,
         capital_source="PAPER_ACCOUNT",

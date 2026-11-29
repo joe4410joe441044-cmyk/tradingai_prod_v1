@@ -6,6 +6,7 @@ import {
     subscribeOperatorAuthStatus,
 } from "../../features/auth/operatorAuth";
 import OperatorLogin from "./OperatorLogin";
+import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
 
 export default function OperationAuthGate({
     authClient = null,
@@ -18,6 +19,8 @@ export default function OperationAuthGate({
     useEffect(() => (
         subscribeOperatorAuthStatus((next) => setStatus(next))
     ), []);
+
+    if (HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW) return children;
 
     const authenticated = status === OPERATOR_AUTH_STATE.AUTHENTICATED;
 

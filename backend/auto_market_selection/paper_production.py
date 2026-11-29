@@ -14,6 +14,7 @@ from backend.auto_market_selection.market_scanner import TickerSnapshot
 from backend.market.kucoin_futures_public import (
     KucoinFuturesPublicClient,
     MarketUniverseSnapshot,
+    canonicalize_futures_symbol,
 )
 from backend.money_management.capital_eligibility import (
     evaluate_market_capital_eligibility,
@@ -285,8 +286,18 @@ def attach_production_paper_auto_selection(bot_manager):
 
     public_client = KucoinFuturesPublicClient()
 
-    def eligibility_provider(universe, capital):
+    def eligibility_provider(universe, capital, ticker_snapshot=None):
+        from backend.auto_market_selection.live_read_only import (
+            compute_top_book_notional,
+        )
+
         evaluated_at = datetime.now(timezone.utc)
+        ticker_by_symbol = {
+            canonicalize_futures_symbol(item.exchange_symbol): item
+            for item in (
+                ticker_snapshot.tickers if ticker_snapshot is not None else ()
+            )
+        }
         return {
             contract.canonical_symbol: evaluate_market_capital_eligibility(
                 contract,
@@ -295,6 +306,13 @@ def attach_production_paper_auto_selection(bot_manager):
                 effective_cost_percent=Decimal("0.1"),
                 risk_percent=Decimal("0.5"),
                 evaluated_at=evaluated_at,
+                # Align the canonical PAPER path with the live read-only path:
+                # authoritative top-book notional replaces an always-missing
+                # NOT_EVALUATED liquidity advisory when public evidence exists.
+                top_book_notional=compute_top_book_notional(
+                    contract,
+                    ticker_by_symbol.get(contract.canonical_symbol),
+                ),
             )
             for contract in universe.contracts
         }

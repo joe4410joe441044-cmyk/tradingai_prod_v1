@@ -23,6 +23,35 @@ from .selection_audit import build_selection_audit_event
 from .selection_proposal import build_selection_proposal
 
 
+def _positive(value):
+    return isinstance(value, Decimal) and value.is_finite() and value > 0
+
+
+def compute_top_book_notional(metadata, ticker):
+    """Authoritative top-book notional for one contract, or None.
+
+    KuCoin Futures bid/ask sizes are contract counts. Notional is therefore
+    ``size * contract_multiplier * price``. Omitting the multiplier would
+    overstate liquidity by 1/multiplier and wrongly admit thin markets.
+    """
+    if metadata is None or ticker is None:
+        return None
+    price = (
+        ticker.last_price if _positive(ticker.last_price)
+        else metadata.last_price
+    )
+    if not (
+        _positive(ticker.bid_size) and _positive(ticker.ask_size)
+        and _positive(price) and _positive(metadata.contract_multiplier)
+    ):
+        return None
+    return (
+        min(ticker.bid_size, ticker.ask_size)
+        * metadata.contract_multiplier
+        * price
+    )
+
+
 @dataclass(frozen=True)
 class LiveReadOnlyObservation:
     timestamp: str
@@ -144,21 +173,27 @@ class LiveReadOnlyValidation:
         tickers = self.client.get_all_tickers()
         universe = MarketUniverseSnapshot(contracts, now, "FRESH")
         ticker_snapshot = TickerSnapshot(tickers, now, "FRESH")
+        ticker_by_symbol = {
+            canonicalize_futures_symbol(item.exchange_symbol): item for item in tickers
+        }
         capital = (
             self.capital_provider(now)
             if len(signature(self.capital_provider).parameters) else self.capital_provider()
         )
         if not isinstance(capital, CapitalEligibilityContract):
             raise RuntimeError("LIVE_READ_ONLY_MM_UNAVAILABLE")
-        eligibility = {
-            item.canonical_symbol: evaluate_market_capital_eligibility(
+        eligibility = {}
+        for item in contracts:
+            ticker = ticker_by_symbol.get(item.canonical_symbol)
+            top_book_notional = compute_top_book_notional(item, ticker)
+            eligibility[item.canonical_symbol] = evaluate_market_capital_eligibility(
                 item, capital, stop_loss_percent=self.stop_loss_percent,
                 effective_cost_percent=self.effective_cost_percent,
                 risk_percent=self.risk_percent,
                 effective_leverage=self.effective_leverage,
                 evaluated_at=now,
-            ) for item in contracts
-        }
+                top_book_notional=top_book_notional,
+            )
         scanner = self.scanner.scan(ScannerInput(
             universe, ticker_snapshot, capital, eligibility, now, now,
         ))

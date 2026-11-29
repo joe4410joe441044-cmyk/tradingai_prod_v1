@@ -8,6 +8,7 @@ import * as React from "react";
 import { transformWithOxc } from "vite";
 
 const moduleUrl = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
+const statusCardSource = 'export default function MoneyManagementStatusCard(p){const c=p.capitalStatus||{};return {type:"div",props:{"data-testid":p.mode==="navigation"?"dashboard-mm-navigation":"dashboard-mm-status-card",children:"MM MASTER CONFIGURATION EFFECTIVE RUNTIME ACTIVE RULES BLOCK REASONS CAPITAL AUTHORITY "+(c.authority||"UNKNOWN")+" AVAILABLE CAPITAL "+(c.availableCapital||"UNAVAILABLE")+" CAPITAL BASIS "+(c.capitalBasis||"UNAVAILABLE")+" RISK BUDGET "+(c.riskBudget||"UNAVAILABLE")+" COMPOUNDING"}}}';
 
 const sourceUrl = new URL("./OperationPreparation.jsx", import.meta.url);
 const sourceDir = dirname(fileURLToPath(sourceUrl));
@@ -219,6 +220,10 @@ const loadComponent = async () => {
             .replace(
                 'from "./operationPreparationGuidance";',
                 `from "${new URL("./operationPreparationGuidance.js", sourceUrl).href}";`,
+            )
+            .replace(
+                'from "../money-management/MoneyManagementStatusCard.jsx";',
+                "from \"" + moduleUrl(statusCardSource) + "\";",
             );
         await writeFile(output, code);
         return (await import(`${pathToFileURL(output).href}?t=${Date.now()}`)).default;
@@ -340,9 +345,10 @@ test("renders the five preparation sections, controls, derived fields, collapsib
     // is not READY, so READY TO START must not be shown here.
     assert.equal(content.includes("READY TO START"), false);
     [
-        "CAPITAL AUTHORITY", "AVAILABLE CAPITAL", "RISK BUDGET",
-        "SIZING READINESS", "MM RUNTIME", "MM Leverage Limit（MMレバレッジ上限）",
-        "Effective Leverage（有効レバレッジ）", "REAL ORDER", "Pending Order Authority（保留注文権限）",
+        "MM MASTER", "CONFIGURATION", "EFFECTIVE", "RUNTIME",
+        "ACTIVE RULES", "BLOCK REASONS", "AVAILABLE CAPITAL", "RISK BUDGET",
+        "MM Leverage Limit（MMレバレッジ上限）", "Effective Leverage（有効レバレッジ）",
+        "REAL ORDER", "Pending Order Authority（保留注文権限）",
     ].forEach((label) => assert.equal(content.includes(label), true, label));
     assert.equal(findButton(renderer.root, "PAPER").props["aria-pressed"], true);
     assert.equal(findButton(renderer.root, "AUTO").props["aria-pressed"], true);
@@ -353,9 +359,8 @@ test("renders the five preparation sections, controls, derived fields, collapsib
     assert.equal(descendants(renderer.root).some(
         (node) => node.type === "a" && node.props.href === "/market-intelligence",
     ), true);
-    assert.equal(descendants(renderer.root).some(
-        (node) => node.type === "a" && node.props.href === "/money-management",
-    ), true);
+    assert.ok(findTestId(renderer.root, "dashboard-mm-navigation"));
+    assert.ok(findTestId(renderer.root, "dashboard-mm-status-card"));
 });
 
 test("renders the approved sequential flow with Start Bot as the final preparation action", async () => {
@@ -556,12 +561,9 @@ test("MM lifecycle RUNNING with entry not allowed stays non-ready in details and
         children: { type: "button", props: { children: "START BOT" } },
     });
     expandSafetyDetails(renderer);
-    const section3 = normalizedText(descendants(findTestId(renderer.root, "money-management-section")));
     const details = normalizedText(descendants(findTestId(renderer.root, "safety-readiness-details")));
     const readyToStart = normalizedText(findTestId(renderer.root, "ready-to-start"));
-    assert.equal(section3.includes("MM RUNTIME"), true);
-    assert.equal(section3.includes("RUNNING"), true);
-    assert.equal(section3.includes("WAITING"), true);
+    assert.ok(findTestId(renderer.root, "dashboard-mm-navigation"));
     assert.equal(details.includes("ENTRY PERMISSION"), true);
     assert.equal(readyToStart.includes("READY TO START"), false);
 });
@@ -655,140 +657,54 @@ test("preparation model keeps UI-review defaults separate from legacy execution 
     );
 });
 
-test("MM RISK/Exposure/Drawdown display authoritative draft and route changes to onMmDraftChange", async () => {
-    const draftChanges = [];
-    const Component = await loadComponent();
-    const renderer = createRenderer(Component, {
-        config: { mode: "PAPER", selectionMode: "AUTO" },
-        mmDraft: mmDraft({
-            riskPerTradePercent: "0.75",
-            totalExposurePercent: "40",
-            maximumDrawdownPercent: "7",
-        }),
-        mmConfiguration: mmConfig({
-            riskPerTradePercent: "0.75",
-            totalExposurePercent: "40",
-            maximumDrawdownPercent: "7",
-        }),
-        onMmDraftChange: (patch) => draftChanges.push(patch),
-    });
-
-    const risk = findSelect(renderer.root, "operation-prep-risk");
-    const exposure = findSelect(renderer.root, "operation-prep-exposure");
-    const drawdown = findSelect(renderer.root, "operation-prep-drawdown");
-    assert.equal(risk.props.disabled, false);
-    assert.equal(risk.props.value, 0.75);
-    assert.equal(exposure.props.value, 40);
-    assert.equal(drawdown.props.value, 7);
-
-    risk.props.onChange({ target: { value: "1" } });
-    assert.deepEqual(draftChanges.at(-1), { riskPerTradePercent: "1" });
-    exposure.props.onChange({ target: { value: "30" } });
-    assert.deepEqual(draftChanges.at(-1), { totalExposurePercent: "30" });
-    drawdown.props.onChange({ target: { value: "5" } });
-    assert.deepEqual(draftChanges.at(-1), { maximumDrawdownPercent: "5" });
-});
-
-test("Save MM button removed; Reset MM preserved; auto-save state is surfaced", async () => {
-    let reset = 0;
+test("Dashboard MM section is navigation-only and exposes no MM writer controls", async () => {
     const Component = await loadComponent();
     const renderer = createRenderer(Component, {
         config: { mode: "PAPER", selectionMode: "AUTO" },
         mmDraft: mmDraft(),
         mmConfiguration: mmConfig(),
-        onMmReset: () => { reset += 1; },
     });
-    assert.equal(findButton(renderer.root, "Save MM"), undefined, "manual Save MM button must not render");
-    const resetButton = findButton(renderer.root, "Reset MM");
-    assert.ok(resetButton, "Reset MM remains");
-    assert.equal(resetButton.props.disabled, false);
-    resetButton.props.onClick();
-    assert.equal(reset, 1);
-    const content = normalizedText(descendants(renderer.root));
-    assert.equal(content.includes("SAVED"), true, "save-state feedback remains");
-    assert.equal(content.includes("manual Save is optional"), false, "manual-save guidance removed");
+    const section = findTestId(renderer.root, "money-management-section");
+    assert.ok(findTestId(section, "dashboard-mm-navigation"));
+    assert.equal(findSelect(section, "operation-prep-risk"), undefined);
+    assert.equal(findSelect(section, "operation-prep-exposure"), undefined);
+    assert.equal(findSelect(section, "operation-prep-drawdown"), undefined);
+    assert.equal(findButton(section, "Save MM"), undefined);
+    assert.equal(findButton(section, "Reset MM"), undefined);
 });
 
-test("Compounding shows saved policy and edits only the MM draft", async () => {
-    const draftChanges = [];
+test("Final Preparation delegates MM status to the shared read-only card", async () => {
     const Component = await loadComponent();
     const renderer = createRenderer(Component, {
         config: { mode: "PAPER", selectionMode: "AUTO" },
-        mmDraft: mmDraft(),
         mmConfiguration: mmConfig(),
+        capitalAuthorityLabel: "PAPER_ACCOUNT",
+        availableCapital: "10000",
         capitalBasis: "1000",
-        onMmDraftChange: (patch) => draftChanges.push(patch),
+        riskBudget: "5",
     });
-    assert.equal(normalizedText(descendants(renderer.root)).includes("OFF — INITIAL REFERENCE CAPITAL"), true);
-    assert.equal(normalizedText(descendants(renderer.root)).includes("CAPITAL BASIS 1000"), true);
-    const compoundingGroup = descendants(renderer.root).find(
-        (node) => node.props?.["aria-label"] === "Compounding",
+    const section = findTestId(renderer.root, "final-prep-money-management");
+    const layout = findTestId(section, "mm-card-layout");
+    assert.ok(layout);
+    assert.equal(layout.props.className, "operation-prep-mm-card");
+    const card = findTestId(layout, "dashboard-mm-status-card");
+    assert.ok(card);
+    const content = normalizedText(card);
+    for (const label of ["MM MASTER", "CONFIGURATION", "EFFECTIVE", "RUNTIME", "ACTIVE RULES", "BLOCK REASONS", "AVAILABLE CAPITAL", "CAPITAL BASIS", "RISK BUDGET", "COMPOUNDING"]) {
+        assert.equal(content.includes(label), true, label);
+    }
+});
+
+test("Final Preparation MM layout wrapper spans the parent grid without changing shared cards", async () => {
+    const styles = await readFile(
+        new URL("../../styles/operation-preparation.css", import.meta.url),
+        "utf8",
     );
-    const onButton = descendants(compoundingGroup).find(
-        (node) => node.type === "button" && normalizedText(node) === "ON",
-    );
-    onButton.props.onClick();
-    renderer.render();
-    assert.deepEqual(draftChanges, [{ compoundingEnabled: true }]);
-});
-
-test("saved ON policy remains distinct from an unsaved OFF draft", async () => {
-    const Component = await loadComponent();
-    const renderer = createRenderer(Component, {
-        config: { mode: "PAPER" },
-        mmDraft: mmDraft({ compoundingEnabled: false }),
-        mmConfiguration: mmConfig({ compoundingEnabled: true }),
-        capitalBasis: "1200",
-    });
-    const content = normalizedText(descendants(renderer.root));
-    assert.equal(content.includes("ON — CURRENT AVAILABLE CAPITAL"), true);
-    assert.equal(content.includes("PENDING AUTO-SAVE"), true);
-});
-
-test("MM controls are disabled and honest when configuration is unavailable", async () => {
-    const Component = await loadComponent();
-    const renderer = createRenderer(Component, {
-        config: { mode: "PAPER", selectionMode: "AUTO" },
-    });
-    assert.equal(findSelect(renderer.root, "operation-prep-risk").props.disabled, true);
-    assert.equal(findButton(renderer.root, "Save MM"), undefined, "no Save MM button when MM unavailable");
-    assert.equal(normalizedText(descendants(renderer.root)).includes("UNAVAILABLE"), true);
-    assert.equal(
-        normalizedText(descendants(findTestId(renderer.root, "operation-preparation-summary"))).includes("NOT CONNECTED"),
-        true,
-    );
-});
-
-test("MM update error is surfaced without a fake saved state", async () => {
-    const Component = await loadComponent();
-    const renderer = createRenderer(Component, {
-        config: { mode: "PAPER", selectionMode: "AUTO" },
-        mmDraft: mmDraft(),
-        mmConfiguration: mmConfig(),
-        mmUpdateError: { message: "Revision conflict" },
-    });
-    assert.equal(normalizedText(findTestId(renderer.root, "mm-save-state")), "SAVE FAILED");
-    assert.equal(normalizedText(descendants(renderer.root)).includes("Revision conflict"), true);
-});
-
-test("MM conflict and dirty states are reported instead of a fake saved state", async () => {
-    const Component = await loadComponent();
-    const dirtyRenderer = createRenderer(Component, {
-        config: { mode: "PAPER", selectionMode: "AUTO" },
-        mmDraft: mmDraft({ riskPerTradePercent: "1" }),
-        mmConfiguration: mmConfig({ riskPerTradePercent: "0.50" }),
-    });
-    assert.equal(normalizedText(findTestId(dirtyRenderer.root, "mm-save-state")), "PENDING AUTO-SAVE");
-
-    const conflictRenderer = createRenderer(Component, {
-        config: { mode: "PAPER", selectionMode: "AUTO" },
-        mmDraft: mmDraft(),
-        mmConfiguration: mmConfig(),
-        mmConflict: { active: true },
-    });
-    assert.equal(normalizedText(findTestId(conflictRenderer.root, "mm-save-state")), "CONFLICT");
-    assert.equal(findButton(conflictRenderer.root, "Save MM"), undefined, "no Save MM button when in conflict");
-    assert.equal(findButton(conflictRenderer.root, "Reset MM").props.disabled, true);
+    const rule = styles.match(/\.operation-prep-mm-card\s*\{([^}]*)\}/)?.[1] ?? "";
+    assert.match(rule, /grid-column:\s*1\s*\/\s*-1/);
+    assert.match(rule, /min-width:\s*0/);
+    assert.match(rule, /width:\s*100%/);
+    assert.doesNotMatch(styles, /\.mm-dashboard-status-card\s*\{[^}]*grid-column/);
 });
 
 test("requested, MM maximum, and Backend effective leverage remain distinct", async () => {
@@ -1111,63 +1027,14 @@ const readyProps = (overrides = {}) => ({
     ...overrides,
 });
 
-test("SMALL ACCOUNT status stays read-only outside the MANUAL panel", async () => {
+test("SMALL ACCOUNT authority is represented only by the shared read-only MM status", async () => {
     const Component = await loadComponent();
     const renderer = createRenderer(Component, readyProps({
-        controlAuthority: "BOT",
-        mmConfiguration: {
-            smallAccountMinimumContractMode: true,
-            smallAccountAllowedSymbol: "XRPUSDTM",
-            smallAccountMaxContracts: "1",
-            smallAccountMaxRiskPercent: "2.0",
-            smallAccountMaxAbsoluteRiskUsdt: "0.158",
-            smallAccountMaxLeverage: "3",
-        },
-    }));
-    const block = normalizedText(descendants(findTestId(renderer.root, "small-account-policy-display")));
-    assert.equal(block.includes("SMALL ACCOUNT CONFIGURED ON"), true);
-    assert.equal(block.includes("SMALL ACCOUNT EFFECTIVE UNKNOWN"), true);
-    assert.equal(block.includes("SMALL ACCOUNT RUNTIME UNKNOWN"), true);
-    assert.equal(block.includes("ACCOUNT MODE PAPER"), true);
-    assert.equal(block.includes("ALLOWED SYMBOL XRPUSDTM"), true);
-    assert.equal(block.includes("MAXIMUM RISK 2.0%"), true);
-    assert.equal(block.includes("ABSOLUTE RISK CAP 0.158 USDT"), true);
-    assert.equal(block.includes("MAXIMUM LEVERAGE 3x"), true);
-    assert.equal(block.includes("BLOCKING REASONS NOT REPORTED BY THIS VIEW"), true);
-    assert.equal(block.includes("READY CHECK REQUIRED"), false);
-    const manualPanel = findTestId(renderer.root, "manual-trading-panel");
-    assert.equal(
-        descendants(manualPanel).some((node) => node?.props?.["data-testid"] === "small-account-policy-display"),
-        false,
-    );
-    const note = normalizedText(findTestId(renderer.root, "small-account-control-note"));
-    assert.equal(note.includes("does not start the bot"), true);
-
-    const missing = createRenderer(Component, readyProps({ controlAuthority: "BOT" }));
-    const missingBlock = normalizedText(descendants(findTestId(missing.root, "small-account-policy-display")));
-    assert.equal(missingBlock.includes("SMALL ACCOUNT CONFIGURED UNKNOWN"), true);
-    assert.equal(missingBlock.includes("0.158"), false);
-    assert.equal(missingBlock.includes("2.0%"), false);
-
-    const loading = createRenderer(Component, readyProps({
-        controlAuthority: "BOT",
-        mmLoading: true,
         mmConfiguration: { smallAccountMinimumContractMode: true },
     }));
-    const loadingBlock = normalizedText(descendants(findTestId(loading.root, "small-account-policy-display")));
-    assert.equal(loadingBlock.includes("SMALL ACCOUNT CONFIGURED LOADING"), true);
-    assert.equal(loadingBlock.includes("SMALL ACCOUNT CONFIGURED ON"), false);
-    assert.equal(loadingBlock.includes("SMALL ACCOUNT EFFECTIVE UNKNOWN"), true);
-    assert.equal(loadingBlock.includes("SMALL ACCOUNT RUNTIME UNKNOWN"), true);
-
-    const failed = createRenderer(Component, readyProps({
-        controlAuthority: "BOT",
-        mmConfigurationError: { message: "unavailable" },
-        mmConfiguration: { smallAccountMinimumContractMode: true },
-    }));
-    const failedBlock = normalizedText(descendants(findTestId(failed.root, "small-account-policy-display")));
-    assert.equal(failedBlock.includes("SMALL ACCOUNT CONFIGURED UNKNOWN"), true);
-    assert.equal(failedBlock.includes("SMALL ACCOUNT CONFIGURED ON"), false);
+    assert.ok(findTestId(renderer.root, "dashboard-mm-status-card"));
+    assert.equal(findTestId(renderer.root, "small-account-policy-display"), undefined);
+    assert.equal(findTestId(renderer.root, "small-account-control-note"), undefined);
 });
 
 test("OPERATION label is not rendered in the top band", async () => {
@@ -1753,7 +1620,7 @@ test("FINAL PREPARATION setting values carry a dedicated warm-gold class; readin
     // Operator-configured values (MODE..AUTO TRADE ON START) use the warm-gold
     // setting class and are never semantic statuses.
     const settingLabels = [
-        "MODE", "MARKET", "SYMBOL", "RISK / Trade（1取引リスク）",
+        "MODE", "MARKET", "SYMBOL",
         "REQUESTED LEVERAGE", "POSITION SIZE (0 = RISK %)", "STOP LOSS", "TAKE PROFIT",
         "TRAILING STOP", "TIMEFRAME", "LOOP ON START", "AUTO TRADE ON START",
     ];
@@ -1800,26 +1667,20 @@ test("Trade Settings ①–⑤ suppress provenance/source bars but preserve auth
         (node) => String(node?.props?.className || "").includes("operation-prep-source"),
     );
     assert.equal(sourceBars.length, 0, "TRADE SETTINGS provenance/source bars are not rendered");
-    // 2. Actual authoritative status values remain visible (label + value pairs).
+    // 2. Trade execution authority remains visible while MM is navigation-only.
     const text = normalizedText(bodyNodes);
     for (const expected of [
-        "CAPITAL AUTHORITY AVAILABLE",
-        "AVAILABLE CAPITAL 100.00",
-        "COMPOUNDING POLICY OFF — INITIAL REFERENCE CAPITAL",
-        "CAPITAL BASIS 1000",
-        "RISK BUDGET 5.00",
-        "SIZING READINESS",
-        "MM RUNTIME STOPPED",
+        "MM MASTER CONFIGURATION",
         "Effective Leverage（有効レバレッジ） 5x",
         "Execution（執行） SIMULATION",
         "REAL ORDER DISABLED",
         "AUTO SELECTION START SELECT MODE",
     ]) {
-        assert.equal(text.includes(expected), true, `value preserved: ${expected}`);
+        assert.equal(text.includes(expected), true, `value preserved`);
     }
-    // 3. Save MM remains absent; Reset MM remains present.
-    assert.equal(findButton(renderer.root, "Save MM"), undefined, "Save MM remains absent in TRADE SETTINGS");
-    assert.ok(findButton(renderer.root, "Reset MM"), "Reset MM preserved in TRADE SETTINGS");
+    // 3. Dashboard exposes no MM save or reset writer controls.
+    assert.equal(findButton(renderer.root, "Save MM"), undefined);
+    assert.equal(findButton(renderer.root, "Reset MM"), undefined);
 });
 
 test("Trade Settings rows render label+value only, with the source bar omitted", async () => {
@@ -2731,31 +2592,23 @@ test("SAVE SETTINGS UI polish: SAVE and CLOSE are bilingual with icons", async (
     assert.equal(closeText.includes("▲"), true, "CLOSE keeps its collapse indicator icon");
 });
 
-test("SAVE SETTINGS UI polish: old auto-save wording removed, new SAVE instruction present", async () => {
+test("SAVE SETTINGS remains trade-only while MM points to its sole writer", async () => {
     const Component = await loadComponent();
     const renderer = createRenderer(Component, {
         config: { mode: "PAPER", symbol: "XRPUSDTM", selectionMode: "AUTO" },
         emergencyState: "READY",
-        settingsDirty: false,
-        settingsRevision: 0,
         onSaveSettings: () => {},
     });
-    const topToggle = findTestId(renderer.root, "trade-settings-toggle");
-    topToggle.props.onClick();
+    findTestId(renderer.root, "trade-settings-toggle").props.onClick();
     renderer.render();
     const content = normalizedText(descendants(renderer.root));
-    assert.equal(content.includes("auto-persists"), false, "old auto-persists wording removed");
-    assert.equal(content.includes("自動保存"), false, "old auto-save Japanese wording removed");
-    assert.equal(
-        content.includes("Changes require SAVE SETTINGS before START"),
-        true,
-        "new SAVE instruction present (English)",
-    );
-    assert.equal(
-        content.includes("変更後は SAVE SETTINGS を押して確定してください"),
-        true,
-        "new SAVE instruction present (Japanese)",
-    );
+    assert.equal(content.includes("auto-persists"), false);
+    assert.equal(content.includes("自動保存"), false);
+    assert.ok(findTestId(renderer.root, "save-settings-button"));
+    assert.ok(findTestId(renderer.root, "dashboard-mm-navigation"));
+    assert.equal(findSelect(renderer.root, "operation-prep-risk"), undefined);
+    assert.equal(findSelect(renderer.root, "operation-prep-exposure"), undefined);
+    assert.equal(findSelect(renderer.root, "operation-prep-drawdown"), undefined);
 });
 
 /* =================================================
@@ -2764,17 +2617,7 @@ test("SAVE SETTINGS UI polish: old auto-save wording removed, new SAVE instructi
    presented as current LIVE capital, and reference capital stays separate.
 ================================================= */
 
-const scopedRowValue = (section, label) => {
-    const row = descendants(section).find((node) =>
-        node?.props?.className === "operation-prep-derived-row"
-        && descendants(node).some((child) => child?.type === "span" && text(child) === label),
-    );
-    if (!row) return null;
-    const strong = descendants(row).find((child) => child?.type === "strong");
-    return strong ? text(strong).trim() : null;
-};
-
-test("CAPITAL AUTHORITY (LIVE): Final Preparation shows REAL account capital and a LIVE risk budget", async () => {
+test("CAPITAL AUTHORITY (LIVE): shared MM card uses the mode-safe live presentation", async () => {
     const Component = await loadComponent();
     const renderer = createRenderer(Component, readyProps({
         config: { mode: "LIVE", selectionMode: "MANUAL", symbol: "XRPUSDTM" },
@@ -2784,27 +2627,17 @@ test("CAPITAL AUTHORITY (LIVE): Final Preparation shows REAL account capital and
         capitalBasis: "1000",
         riskBudget: "0.0395918483",
         liveAccountCapital: 7.91836966,
-        liveCapitalAuthority: {
-            source: "REAL_LIVE_ACCOUNT",
-            value: 7.91836966,
-            available: true,
-            stale: false,
-        },
+        liveCapitalAuthority: { source: "REAL_LIVE_ACCOUNT", value: 7.91836966, available: true, stale: false },
     }));
-    const mm = findTestId(renderer.root, "final-prep-money-management");
-    assert.equal(scopedRowValue(mm, "CAPITAL AUTHORITY"), "REAL_LIVE_ACCOUNT");
-    assert.equal(scopedRowValue(mm, "AVAILABLE CAPITAL"), "7.91836966");
-    assert.equal(scopedRowValue(mm, "CURRENT LIVE RISK BUDGET"), "0.0395918483");
-    assert.equal(scopedRowValue(mm, "REFERENCE CAPITAL"), "1000");
-    // The PAPER/reference concepts are absent while LIVE.
-    assert.equal(scopedRowValue(mm, "CAPITAL BASIS"), null);
-    assert.equal(scopedRowValue(mm, "RISK BUDGET"), null);
-    assert.equal(normalizedText(mm).includes("10000"), false, "PAPER capital is not shown while LIVE");
-    const modeSection = findTestId(renderer.root, "final-prep-trading-mode");
-    assert.equal(scopedRowValue(modeSection, "LIVE CAPITAL"), "7.91836966 USDT");
+    const card = findTestId(renderer.root, "dashboard-mm-status-card");
+    const content = normalizedText(card);
+    for (const value of ["REAL_LIVE_ACCOUNT", "7.91836966", "1000", "0.0395918483"]) {
+        assert.equal(content.includes(value), true, value);
+    }
+    assert.equal(rowValue(findTestId(renderer.root, "final-prep-trading-mode"), "LIVE CAPITAL"), "7.91836966 USDT");
 });
 
-test("CAPITAL AUTHORITY (LIVE): unavailable REAL capital shows UNAVAILABLE with no PAPER fallback", async () => {
+test("CAPITAL AUTHORITY (LIVE): unavailable values stay unavailable without PAPER fallback", async () => {
     const Component = await loadComponent();
     const renderer = createRenderer(Component, readyProps({
         config: { mode: "LIVE", selectionMode: "MANUAL", symbol: "XRPUSDTM" },
@@ -2813,62 +2646,27 @@ test("CAPITAL AUTHORITY (LIVE): unavailable REAL capital shows UNAVAILABLE with 
         availableCapital: undefined,
         capitalBasis: "1000",
         riskBudget: undefined,
-        liveCapitalAuthority: {
-            source: "REAL_LIVE_ACCOUNT",
-            value: null,
-            available: false,
-            stale: true,
-        },
+        liveCapitalAuthority: { source: "REAL_LIVE_ACCOUNT", value: null, available: false, stale: true },
     }));
-    const mm = findTestId(renderer.root, "final-prep-money-management");
-    assert.equal(scopedRowValue(mm, "CAPITAL AUTHORITY"), "REAL_LIVE_ACCOUNT");
-    assert.equal(scopedRowValue(mm, "AVAILABLE CAPITAL"), "UNAVAILABLE");
-    assert.equal(scopedRowValue(mm, "CURRENT LIVE RISK BUDGET"), "UNAVAILABLE");
-    assert.equal(scopedRowValue(mm, "REFERENCE CAPITAL"), "1000");
-    assert.equal(normalizedText(mm).includes("10000"), false, "no PAPER fallback while LIVE");
-    const modeSection = findTestId(renderer.root, "final-prep-trading-mode");
-    assert.equal(scopedRowValue(modeSection, "LIVE CAPITAL"), "UNAVAILABLE");
+    const content = normalizedText(findTestId(renderer.root, "dashboard-mm-status-card"));
+    assert.equal(content.includes("REAL_LIVE_ACCOUNT"), true);
+    assert.equal(content.includes("AVAILABLE CAPITAL UNAVAILABLE"), true);
+    assert.equal(content.includes("RISK BUDGET UNAVAILABLE"), true);
+    assert.equal(content.includes("10000"), false);
 });
 
-test("CAPITAL AUTHORITY (PAPER): PAPER account authority remains separate from reference capital", async () => {
+test("CAPITAL AUTHORITY (PAPER): shared MM card keeps PAPER authority separate", async () => {
     const Component = await loadComponent();
     const renderer = createRenderer(Component, readyProps({
-        config: { mode: "PAPER", selectionMode: "MANUAL", symbol: "XRPUSDTM" },
-        savedConfig: { mode: "PAPER", selectionMode: "MANUAL", symbol: "XRPUSDTM" },
         capitalAuthorityLabel: "PAPER_ACCOUNT",
         availableCapital: "10000.00",
         capitalBasis: "1000",
         riskBudget: "5.00",
     }));
-    const mm = findTestId(renderer.root, "final-prep-money-management");
-    assert.equal(scopedRowValue(mm, "CAPITAL AUTHORITY"), "PAPER_ACCOUNT");
-    assert.equal(scopedRowValue(mm, "AVAILABLE CAPITAL"), "10000.00");
-    assert.equal(scopedRowValue(mm, "CAPITAL BASIS"), "1000");
-    assert.equal(scopedRowValue(mm, "RISK BUDGET"), "5.00");
-    assert.equal(scopedRowValue(mm, "REFERENCE CAPITAL"), null);
-    assert.equal(scopedRowValue(mm, "CURRENT LIVE RISK BUDGET"), null);
-});
-
-test("Final Preparation preserves saved elevated and arbitrary higher values without automatic actions", async () => {
-    const Component = await loadComponent();
-    for (const [risk, exposure] of [["2.1", "180"], ["2.37", "183"], ["5", "500"]]) {
-        const changes = [];
-        const renderer = createRenderer(Component, {
-            config: { mode: "PAPER", selectionMode: "AUTO" },
-            mmDraft: mmDraft({riskPerTradePercent: risk, totalExposurePercent: exposure}),
-            mmConfiguration: mmConfig({riskPerTradePercent: risk, totalExposurePercent: exposure}),
-            onMmDraftChange: patch => changes.push(patch),
-            onSaveSettings: () => changes.push("SAVE"),
-            handleLiveOrderEntryChange: () => changes.push("ARM"),
-            handleManualTrade: side => changes.push(side),
-            handleLoopChange: () => changes.push("LOOP"),
-            handleAutoTradeChange: () => changes.push("AUTO TRADE"),
-        });
-        assert.equal(findSelect(renderer.root, "operation-prep-risk").props.value, Number(risk));
-        assert.equal(findSelect(renderer.root, "operation-prep-exposure").props.value, Number(exposure));
-        const summary = findTestId(renderer.root, "final-prep-money-management");
-        assert.equal(rowValue(summary, "RISK / Trade（1取引リスク）"), `${Number(risk).toFixed(2)}%`);
-        assert.equal(rowValue(summary, "MAX EXPOSURE"), `${exposure}%`);
-        assert.deepEqual(changes, []);
+    const content = normalizedText(findTestId(renderer.root, "dashboard-mm-status-card"));
+    for (const value of ["PAPER_ACCOUNT", "10000.00", "1000", "5.00"]) {
+        assert.equal(content.includes(value), true, value);
     }
+    assert.equal(findSelect(renderer.root, "operation-prep-risk"), undefined);
+    assert.equal(findSelect(renderer.root, "operation-prep-exposure"), undefined);
 });

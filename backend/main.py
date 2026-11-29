@@ -75,11 +75,16 @@ from backend.auth.session_middleware import OperatorSessionMiddleware
 from backend.auth.csrf import OperatorCsrfProtection
 from backend.auth.api import create_operator_auth_router
 from backend.api.prop_synthetic_evaluation import create_prop_synthetic_router
+from backend.api.hyro_trial_read import create_hyro_trial_read_router
+from backend.api.hyro_observation_read import create_hyro_observation_read_router
 from backend.money_management.loss_application_registration import (
     get_money_management_config,
     start_money_management_cash_flow_runtime,
     shutdown_money_management_application,
     startup_money_management_application,
+)
+from backend.money_management.loss_application_settings import (
+    resolve_money_management_timeline_directory,
 )
 from backend.money_management.loss_runtime_hook import (
     register_money_management_runtime_hook,
@@ -567,6 +572,7 @@ async def startup_event():
     )
     register_money_management_http_boundary(
         app,
+        timeline_directory=resolve_money_management_timeline_directory(),
         capital_authority_provider=(
             lambda: get_bot_manager().get_official_mm_capital_authority()
         ),
@@ -738,6 +744,11 @@ if _auth_configured:
         "/api/prop-accounts/synthetic/accounts",
         "/api/prop-accounts/synthetic/accounts/revise",
         "/api/prop-accounts/synthetic/evaluate",
+        "/api/prop-accounts/hyro-trial/refresh",
+        # Knowledge Hub operator-login maintenance (write authorization).
+        "/api/knowledge-hub/g12/approve",
+        "/api/knowledge-hub/g12/import",
+        "/api/knowledge-hub/sources",
     })
     app.add_middleware(
         OperatorCsrfProtection,
@@ -830,6 +841,8 @@ app.include_router(
 )
 
 app.include_router(create_prop_synthetic_router())
+app.include_router(create_hyro_trial_read_router())
+app.include_router(create_hyro_observation_read_router())
 
 app.include_router(trading_trace_router)
 
@@ -919,6 +932,28 @@ if _auth_configured and _authenticator is not None and _session_manager is not N
             _session_manager,
             _auth_config,
         ),
+    )
+
+# ------------------------------------------------------------
+# KNOWLEDGE HUB OPERATOR MAINTENANCE
+# Disabled by default. When enabled, uses the existing Operator
+# session + CSRF path, not a separate password or manual HMAC.
+# ------------------------------------------------------------
+
+from backend.knowledge_hub.operator_ops import (
+    create_knowledge_hub_ops_router,
+    load_knowledge_hub_ops_config,
+)
+
+_knowledge_ops_config = load_knowledge_hub_ops_config()
+if (
+    _auth_configured
+    and _authenticator is not None
+    and _session_manager is not None
+    and _knowledge_ops_config.enabled
+):
+    app.include_router(
+        create_knowledge_hub_ops_router(_knowledge_ops_config),
     )
 
 # ------------------------------------------------------------
