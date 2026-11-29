@@ -319,6 +319,26 @@ class BridgeRuntimeConsumptionTests(unittest.TestCase):
         assert evidence.event_id == "evt-evidence"
         assert sink and sink[0] is evidence
 
+    def test_paper_and_live_share_the_same_mm_decision_contract(self):
+        authority = build_authority(
+            global_enabled=False,
+            rules={"dailyLoss": True, "monthlyLoss": True},
+        )
+        paper = resolve_money_management_authority(
+            authority, loss_config=CONFIG, runtime_mode="PAPER"
+        )
+        live = resolve_money_management_authority(
+            authority, loss_config=CONFIG, runtime_mode="LIVE"
+        )
+        assert paper.effective_rules == live.effective_rules == ()
+        assert paper.enabled_loss_periods() == live.enabled_loss_periods() == ()
+        decision = evaluate_loss_decision(decision_input(monthly="-50"))
+        paper_decision = apply_authority_to_loss_decision(decision, paper)
+        live_decision = apply_authority_to_loss_decision(decision, live)
+        assert paper_decision.risk_state is live_decision.risk_state
+        assert paper_decision.reasons == live_decision.reasons
+        assert paper_decision.risk_state is RiskState.NORMAL
+
     def test_prop_context_runtime_preserves_policy(self):
         authority = build_authority(
             global_enabled=True, rules={"monthlyLoss": True}
