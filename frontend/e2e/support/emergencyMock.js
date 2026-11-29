@@ -15,6 +15,8 @@ export const ENDPOINTS = {
     unlock: "/api/governance/emergency/unlock",
     mmConfig: "/api/money-management/configuration",
     mmStatus: "/api/money-management/status",
+    hyroSavedSnapshot: "/api/prop-accounts/hyro-trial/saved-snapshot",
+    hyroObservationReadModel: "/api/prop-accounts/hyro-trial/observation/read-model",
 };
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -808,6 +810,26 @@ export function createEmergencyMock() {
         if (path === ENDPOINTS.status) {
             increment(path);
             await jsonFulfill(route, buildStatus(state));
+            return;
+        }
+
+        if (path === ENDPOINTS.hyroSavedSnapshot) {
+            increment(path);
+            await jsonFulfill(
+                route,
+                { ok: false, error: { code: "HYRO_SNAPSHOT_NOT_FOUND" } },
+                404,
+            );
+            return;
+        }
+
+        if (path === ENDPOINTS.hyroObservationReadModel) {
+            increment(path);
+            await jsonFulfill(
+                route,
+                { ok: false, error: { code: "HYRO_OBSERVATION_NOT_FOUND" } },
+                404,
+            );
             return;
         }
 

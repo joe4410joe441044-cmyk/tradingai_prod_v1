@@ -1,4 +1,5 @@
 import { useHyroTrialOperator } from "../../state/hyro-trial/HyroTrialOperatorContext.jsx";
+import HyroSavedSnapshotPanel from "./HyroSavedSnapshotPanel.jsx";
 import "./prop-accounts.css";
 
 const shown = (value) => value || "未確認";
@@ -51,6 +52,7 @@ export default function HyroTrialAccountStatus() {
                     </dl>
                 </section>
             </article>
+            <HyroSavedSnapshotPanel />
         </section>
     );
 }

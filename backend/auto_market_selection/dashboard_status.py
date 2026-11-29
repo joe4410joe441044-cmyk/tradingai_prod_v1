@@ -21,6 +21,7 @@ def build_auto_market_selection_status(
     capital_eligibility=None, production_integration=None,
     executability_settings=None, execution_selection=None,
     scanner_result=None, ranking_result=None, observation_context=None,
+    provider_selection=None,
 ):
     audit = _mapping(audit_event.to_dict() if hasattr(audit_event, "to_dict") else audit_event)
     proposal_data = _mapping(proposal.to_dict() if hasattr(proposal, "to_dict") else proposal)
@@ -44,6 +45,11 @@ def build_auto_market_selection_status(
     canonical_ranking = _mapping(
         ranking_result.to_dict() if hasattr(ranking_result, "to_dict")
         else ranking_result
+    )
+    provider_data = _mapping(
+        provider_selection.to_read_model()
+        if hasattr(provider_selection, "to_read_model")
+        else provider_selection
     )
     scanner = _mapping(audit.get("scannerSummary"))
     ranking = _mapping(audit.get("rankingSummary"))
@@ -368,6 +374,7 @@ def build_auto_market_selection_status(
         },
         "liveReadOnly": deepcopy(live_data) if live_data else None,
         "liveAuto": live_auto,
+        "providerSelection": deepcopy(provider_data) if provider_data else None,
         "productionIntegration": deepcopy(integration_data),
         "executabilitySettings": deepcopy(executability_data),
         "liveAccountAuthority": deepcopy(account_data) if account_data else None,

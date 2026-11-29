@@ -256,3 +256,50 @@ test("AUTO card does not import backend code (UI-only contract)", async () => {
     const cardSource = await readFile(new URL("./AutoMarketSelectionCard.jsx", import.meta.url), "utf8");
     assert.doesNotMatch(cardSource, /from\s+["'][^"']*backend/);
 });
+
+test("AUTO card renders provider selection diagnostics for saved snapshots without execution authority", async () => {
+    const { default: Card } = await loadCard();
+    const snapshotStatus = {
+        ...status,
+        availability: "SAVED_SNAPSHOT",
+        activeSymbol: null,
+        providerSelection: {
+            provider: "HYROTRADER",
+            dataSource: "SAVED_SNAPSHOT",
+            notLiveObservation: true,
+            observedAtUtc: "2026-11-28T07:02:20.883Z",
+            stage: "CHALLENGE",
+            status: "NO_EXECUTABLE_SYMBOL",
+            selectedSymbol: null,
+            completeness: "UNKNOWN",
+            universeCompleteness: "UNKNOWN",
+            universeStatus: "UNKNOWN_UNIVERSE",
+            universeInstrumentCount: 0,
+            accountInstrumentAuthority: "UNAVAILABLE",
+            propRuleAuthority: "UNAVAILABLE",
+            marketDataSource: "BYBIT_DEMO_PUBLIC",
+            marketDataAvailable: false,
+            liquidityStatus: "NOT_EVALUATED",
+            mmEntryLocked: true,
+            orderAuthority: false,
+            reasonCodes: ["UNIVERSE_COMPLETENESS_UNKNOWN", "MM_ENTRY_LOCKED"],
+        },
+    };
+    const html = renderToStaticMarkup(createElement(Card, { status: snapshotStatus }));
+    assert.match(html, /SAVED_SNAPSHOT · NOT LIVE/);
+    assert.match(html, /PROVIDER SELECTION/);
+    assert.match(html, /HYROTRADER/);
+    assert.match(html, /UNIVERSE COMPLETENESS/);
+    assert.match(html, /ACCOUNT INSTRUMENT AUTHORITY/);
+    assert.match(html, /PROP RULE AUTHORITY/);
+    assert.match(html, /MARKET DATA SOURCE/);
+    assert.match(html, /BYBIT_DEMO_PUBLIC \/ UNAVAILABLE/);
+    assert.match(html, /LIQUIDITY STATUS/);
+    assert.match(html, /NOT_EVALUATED/);
+    assert.match(html, /MM ENTRY/);
+    assert.match(html, /LOCKED/);
+    assert.match(html, /NO_EXECUTABLE_SYMBOL/);
+    assert.match(html, /NO — READ ONLY/);
+    assert.match(html, /OBSERVED AT \(UTC\)/);
+    assert.doesNotMatch(html, /ORDER AUTHORITY<\/span><strong[^>]*>YES/);
+});
