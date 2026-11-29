@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 
 import MoneyManagementCardShell from "./MoneyManagementCardShell";
 import MoneyManagementConfigurationCard from "./MoneyManagementConfigurationCard";
@@ -16,6 +16,9 @@ export default function MoneyManagementBottomSection({
     moneyManagement,
     viewModel,
 }) {
+    const [configurationOpen, setConfigurationOpen] = useState(
+        () => globalThis.window?.location?.hash === "#configuration",
+    );
     const configured = moneyManagement.configuration?.smallAccountMinimumContractMode;
     const configuredLabel = moneyManagement.isInitialLoading
         ? "LOADING"
@@ -36,7 +39,12 @@ export default function MoneyManagementBottomSection({
                     Configuration / Analysis — Actual Runtime（実稼働）
                 </h2>
                 <StatisticsCard viewModel={viewModel} />
-                <details className="mm-disclosure">
+                <details
+                    className="mm-disclosure"
+                    id="configuration"
+                    onToggle={(event) => setConfigurationOpen(event.currentTarget.open)}
+                    open={configurationOpen}
+                >
                     <summary className="mm-disclosure__summary-row">
                         <span>Configuration（設定）</span>
                         <span className="mm-disclosure__meta">

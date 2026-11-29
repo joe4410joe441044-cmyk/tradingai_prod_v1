@@ -24,6 +24,9 @@ import {
     transformWithOxc,
 } from "vite";
 
+const moduleUrl = (source) => "data:text/javascript," + encodeURIComponent(source);
+const statusCardSource = 'export default function MoneyManagementStatusCard(){return null}';
+
 let botControlPromise;
 
 const sourceUrl = new URL("./BotControl.jsx", import.meta.url);
@@ -105,6 +108,9 @@ const loadBotControl = async () => {
             ).replace(
                 'from "./operationPreparationGuidance";',
                 `from "${new URL("./operation/operationPreparationGuidance.js", import.meta.url).href}";`,
+            ).replace(
+                'from "../money-management/MoneyManagementStatusCard.jsx";',
+                "from \"" + moduleUrl(statusCardSource) + "\";",
             ),
         );
 

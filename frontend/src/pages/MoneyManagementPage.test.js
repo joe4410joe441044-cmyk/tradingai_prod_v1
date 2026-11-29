@@ -49,6 +49,7 @@ test("page composes Header, Graph, Summary, Runtime, Main, and Lower sections", 
     const source = await readSource("./MoneyManagementPage.jsx");
     for (const expected of [
         "MoneyManagementHeader",
+        "MoneyManagementStatusCard",
         "MoneyManagementCapitalDrawdownSection",
         "MoneyManagementTopSummarySection",
         "MoneyManagementMainSection",
@@ -89,6 +90,7 @@ test("page render keeps Header, Graph, Summary, Runtime, Main, Lower order (R1/R
     let code = transformed.code;
     for (const [name, label] of [
         ["MoneyManagementHeader", "HEADER"],
+        ["MoneyManagementStatusCard", "MASTER"],
         ["MoneyManagementMonitoringView", "VIEW"],
         ["MoneyManagementCapitalDrawdownSection", "GRAPH"],
         ["MoneyManagementTopSummarySection", "SUMMARY"],
@@ -126,7 +128,7 @@ test("page render keeps Header, Graph, Summary, Runtime, Main, Lower order (R1/R
         const text = textOf(module.default());
         assert.equal(
             text.replace(/\s+/gu, " ").trim(),
-            "HEADER VIEW GRAPH SUMMARY RUNTIME MAIN BOTTOM",
+            "HEADER MASTER VIEW GRAPH SUMMARY RUNTIME MAIN BOTTOM",
         );
     } finally {
         await rm(temporary, { recursive: true, force: true });
