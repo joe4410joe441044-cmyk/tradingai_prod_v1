@@ -391,3 +391,43 @@ test("a failed save is reported and SAVED is never confirmed", async ({ page }) 
     await expect(column(page, "configuration").locator('[data-field="savedMm"]')).toContainText("ON");
     await expect(panel(page).locator(".mm-master-panel__feedback")).not.toContainText("SAVED（保存済み）");
 });
+
+const fullUiViewports = [
+    ["desktop-large", 1440, 1000],
+    ["desktop", 1280, 900],
+    ["laptop", 1024, 900],
+    ["tablet", 768, 1024],
+    ["mobile", 390, 844],
+    ["mobile-small", 320, 720],
+];
+
+for (const [name, width, height] of fullUiViewports) {
+    test(`four-tab full UI remains usable at ${name}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await setup(page);
+        await expect(panel(page)).toBeVisible();
+
+        const tabs = page.getByRole("tab");
+        await expect(tabs).toHaveCount(4);
+        const expectedTabs = ["configuration", "monitoring", "explanation", "prop_challenge"];
+        for (const tabId of expectedTabs) {
+            const tab = page.locator(`[role="tab"][data-tab="${tabId}"]`);
+            await expect(tab).toBeVisible();
+            await tab.click();
+            await expect(tab).toHaveAttribute("aria-selected", "true");
+            await expect(page.locator(`#mm-panel-${tabId}`)).toBeVisible();
+        }
+
+        const geometry = await tabs.evaluateAll((nodes) => nodes.map((node) => {
+            const rect = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            return { width: rect.width, wordBreak: style.wordBreak, overflowWrap: style.overflowWrap };
+        }));
+        for (const item of geometry) {
+            expect(item.width).toBeGreaterThan(48);
+            expect(item.wordBreak).not.toBe("break-all");
+        }
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow).toBeLessThanOrEqual(1);
+    });
+}

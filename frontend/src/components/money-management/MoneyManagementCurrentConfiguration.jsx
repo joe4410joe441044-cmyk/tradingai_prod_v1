@@ -32,9 +32,12 @@ function Summary({ rows }) {
 }
 
 function EffectiveValues({ fields }) {
+    const uniqueFields = Array.from(
+        new Map(fields.map((field) => [field.key, field])).values(),
+    );
     return (
         <div className="mm-current-config__fields">
-            {fields.map((field) => (
+            {uniqueFields.map((field) => (
                 <article className="mm-current-field" key={field.key}>
                     <h3>{field.label}</h3>
                     <dl>
@@ -63,6 +66,9 @@ export default function MoneyManagementCurrentConfiguration({
     overviewOnly = false,
 }) {
     const preview = reconciliation.preview;
+    const uniquePreviewRows = Array.from(
+        new Map(preview.rows.map((row) => [row.key, row])).values(),
+    );
     return (
         <section aria-label="Current Money Management configuration" className="mm-current-config">
             <header className="mm-current-config__header">
@@ -118,9 +124,9 @@ export default function MoneyManagementCurrentConfiguration({
                 <details className="mm-current-detail" data-panel="preview-changes" open={preview.active}>
                     <summary>PREVIEW CHANGES（変更プレビュー） <span>{preview.active ? "UNSAVED CHANGES" : preview.status}</span></summary>
                     <div className="mm-current-detail__body">
-                        {preview.rows.length ? (
+                        {uniquePreviewRows.length ? (
                             <div className="mm-preview-comparison">
-                                {preview.rows.map((row) => (
+                                {uniquePreviewRows.map((row) => (
                                     <article key={row.key}>
                                         <h3>{row.label}</h3>
                                         <p><span>CURRENT EFFECTIVE</span><strong>{String(row.current ?? "UNKNOWN")}</strong></p>

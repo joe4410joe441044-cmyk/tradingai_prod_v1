@@ -202,11 +202,14 @@ export default function MoneyManagementConfigurationCard({
     const showSmallAccount =
         !sections ||
         sections.includes(MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT);
-    const coreFields = configuration.fields.filter(
+    const uniqueFields = Array.from(
+        new Map(configuration.fields.map((field) => [field.key, field])).values(),
+    );
+    const coreFields = uniqueFields.filter(
         (field) =>
             field.section !== MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT,
     );
-    const smallAccountFields = configuration.fields.filter(
+    const smallAccountFields = uniqueFields.filter(
         (field) =>
             field.section === MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT,
     );

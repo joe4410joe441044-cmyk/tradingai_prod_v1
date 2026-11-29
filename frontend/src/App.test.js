@@ -27,6 +27,8 @@ const loadApp = async () => {
     const dashboardMarketProviderStub = moduleUrl(
         "export const DashboardMarketContextProvider=({children})=>children",
     );
+    const hyroProviderStub = moduleUrl("export const HyroTrialOperatorProvider=({children})=>children;");
+    const hyroFeatureStub = moduleUrl("export const HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW=false;");
     const runtimeStub = moduleUrl(
         "export const startWebSocketRuntime=()=>{globalThis.__wsStarts=(globalThis.__wsStarts||0)+1};"
         + "export const stopWebSocketRuntime=()=>{globalThis.__wsStops=(globalThis.__wsStops||0)+1};",
@@ -46,6 +48,8 @@ const loadApp = async () => {
         .replace('from "./pages/MarketRecorderPage";', `from "${marketRecorderStub}";`)
         .replace('from "./pages/SupervisorPage";', `from "${supervisorStub}";`)
         .replace('from "./state/dashboard-market/DashboardMarketContext";', `from "${dashboardMarketProviderStub}";`)
+        .replace('from "./state/hyro-trial/HyroTrialOperatorContext.jsx";', `from "${hyroProviderStub}";`)
+        .replace('from "./features/prop-accounts/hyroTrialOperatorFeature.js";', `from "${hyroFeatureStub}";`)
         .replace('from "./runtime/websocketRuntime";', `from "${runtimeStub}";`)
         .replace('import "./App.css";', "");
     try {
@@ -120,7 +124,8 @@ test("AI Advisor route explicitly stops the global trading WebSocket", async () 
         "utf8",
     );
 
-    assert.match(source, /runtimeSuppressed = currentPath === AI_ADVISOR_PATH/);
+    assert.match(source, /runtimeSuppressed = HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW/);
+    assert.match(source, /\|\| currentPath === AI_ADVISOR_PATH/);
     assert.match(source, /currentPath === PROP_ISOLATED_DEMO_PATH/);
     assert.match(source, /stopWebSocketRuntime\(\)/);
     assert.match(runtimeSource, /runtimeStopped = true/);

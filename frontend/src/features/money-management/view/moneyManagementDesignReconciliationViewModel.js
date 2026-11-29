@@ -15,7 +15,7 @@ const EFFECT_DEFINITIONS = Object.freeze([
   ["smallAccountMinimumContractMode", "Small Account", "Enables the persisted minimum-contract profile; runtime effectiveness remains separately reported."],
   [null, "Kelly Criterion", "NOT IMPLEMENTED / NOT CALIBRATED. No Kelly allocation is applied."],
   [null, "Balsara Risk of Ruin", "NOT IMPLEMENTED / NOT CALIBRATED. No probability is presented."],
-  ["maximumDrawdownPercent", "Account Survival", "Combines configured loss budgets with current runtime risk state when authoritative data exists."],
+  ["maximumDrawdownPercent", "Account Survival", "Combines configured loss budgets with current runtime risk state when authoritative data exists.", "accountSurvival"],
   ["compoundingEnabled", "Advanced MM", "Compounding is persisted independently; unsupported advanced controls remain UNKNOWN."],
 ]);
 
@@ -67,8 +67,8 @@ export function createMoneyManagementDesignReconciliationViewModel({
         effect: "Contract rules are read-only and are not connected to MM or Execution Authority.",
         authority: "PROP_VIEW_ONLY",
       }])
-    : frozenRows(EFFECT_DEFINITIONS.map(([key, label, effect]) => ({
-        id: key ?? label.toLowerCase().replaceAll(" ", "-"),
+    : frozenRows(EFFECT_DEFINITIONS.map(([key, label, effect, id]) => ({
+        id: id ?? key ?? label.toLowerCase().replaceAll(" ", "-"),
         label,
         configured: key ? text(configuration?.[key]) : "NOT_CONNECTED",
         preview: key ? text(draft?.[key] ?? configuration?.[key]) : "NOT_CONNECTED",

@@ -64,7 +64,7 @@ for (const [name, width, height] of viewports) {
 
         const wrapping = await card.locator("dd").evaluateAll((nodes) => nodes.slice(0, 4).map((node) => {
             const style = getComputedStyle(node);
-            const lineHeight = Number.parseFloat(style.lineHeight);
+            const lineHeight = Number.parseFloat(style.lineHeight) || (Number.parseFloat(style.fontSize) * 1.2);
             const rect = node.getBoundingClientRect();
             return {
                 lines: rect.height / lineHeight,

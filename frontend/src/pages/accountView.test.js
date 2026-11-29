@@ -27,6 +27,9 @@ const loadModule = async () => {
     const modelUrl = new URL("../components/runtime/accountRuntimeModel.js", import.meta.url).href;
     const featureUrl = new URL("../features/prop-accounts/propIsolatedDemoFeature.js", import.meta.url).href;
     const navigationUrl = new URL("../utils/appNavigation.js", import.meta.url).href;
+    const hyroAccountStatusStub = moduleUrl("export default()=>({type:'main',props:{children:'HYRO ACCOUNT STATUS'}});");
+    const hyroFeatureStub = moduleUrl("export const HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW=false;");
+    const hyroContextStub = moduleUrl("export const useHyroTrialOperator=()=>({enabled:false,accountMode:'KUCOIN'});");
     const statusMetricStub = moduleUrl(
         "export default (props)=>({type:'div',props:{children:[{type:'span',props:{'data-testid':props.testId,children:props.value}},props.label]}});",
     );
@@ -43,6 +46,9 @@ const loadModule = async () => {
             .replace('"../components/runtime/LastPositionEventCard.jsx"', '"./LastPositionEventCard.mjs"')
             .replace('from "../hooks/usePolling";', `from "${usePollingStub}";`)
             .replace('from "../features/prop-accounts/propIsolatedDemoFeature.js";', `from "${featureUrl}";`)
+            .replace('from "../components/prop-accounts/HyroTrialAccountStatus.jsx";', `from "${hyroAccountStatusStub}";`)
+            .replace('from "../features/prop-accounts/hyroTrialOperatorFeature.js";', `from "${hyroFeatureStub}";`)
+            .replace('from "../state/hyro-trial/HyroTrialOperatorContext.jsx";', `from "${hyroContextStub}";`)
             .replace('from "../utils/appNavigation.js";', `from "${navigationUrl}";`)
             .replace('from "../components/runtime/PaperCapitalControl";', `from "${paperCapitalStub}";`)
             .replace('from "../components/runtime/StatusMetric";', `from "${statusMetricStub}";`)

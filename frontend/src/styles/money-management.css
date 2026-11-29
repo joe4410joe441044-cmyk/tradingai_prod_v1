@@ -4700,3 +4700,61 @@
         transition: none;
     }
 }
+/* Shared read-only Dashboard projection. Authority and values are supplied by
+   the same V5.5 view model used by the Money Management master panel. */
+.market-intelligence .mm-dashboard-status-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.market-intelligence .mm-dashboard-status-card dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 10px;
+    margin: 0;
+}
+
+.market-intelligence .mm-dashboard-status-card__row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 4px 0;
+    border-bottom: 1px dotted var(--mi-border-soft);
+}
+
+.market-intelligence .mm-dashboard-status-card__row dt {
+    color: var(--mi-text-muted);
+    font: 700 8px/1.35 var(--mi-font-mono);
+}
+
+.market-intelligence .mm-dashboard-status-card__row dd {
+    margin: 0;
+    color: var(--mi-text);
+    font: 800 8px/1.35 var(--mi-font-mono);
+    overflow-wrap: anywhere;
+    text-align: right;
+}
+
+.market-intelligence .mm-dashboard-status-card__explanation,
+.market-intelligence .mm-dashboard-status-card--navigation > p {
+    margin: 0;
+    padding: 6px 8px;
+    border-left: 3px solid var(--mi-accent);
+    background: var(--mi-surface-raised);
+    color: var(--mi-text);
+    font: 600 8px/1.5 var(--mi-font-mono);
+}
+
+.market-intelligence .mm-dashboard-status-card--navigation dl {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 760px) {
+    .market-intelligence .mm-dashboard-status-card dl {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
