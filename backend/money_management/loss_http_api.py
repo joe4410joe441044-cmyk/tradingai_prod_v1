@@ -106,6 +106,7 @@ from .authority_provenance import (
     classify_small_account,
     unused_field_classification,
 )
+from .authority_resolver import get_runtime_authority_evidence
 
 
 APPLICATION_STATE_ATTRIBUTE = "money_management_http_boundary"
@@ -804,21 +805,52 @@ class MoneyManagementHttpBoundary:
         saved_revision=None,
         saved_source=None,
         saved_updated_at=None,
+        decision=None,
+        decision_fresh=False,
     ):
         """Build SAVED / EFFECTIVE / EXECUTED provenance.
 
-        EFFECTIVE and EXECUTED stay UNKNOWN because the established runtime in
-        this release does not consume the per-rule authority. ``runtimeAvailable``
-        still reports the real runtime connectivity so the UI never claims a
-        saved value is active.
+        EFFECTIVE / EXECUTED are promoted only from an actual runtime
+        authority evaluation that is fresh, connected, revision-matched and
+        backed by an *explicit* saved authority. Legacy / unknown authority
+        and disconnected runtimes always stay UNKNOWN.
         """
+        revision = (
+            self._configuration_revision
+            if saved_revision is None
+            else saved_revision
+        )
+        evidence = (
+            get_runtime_authority_evidence(self._app)
+            if runtime_available
+            else None
+        )
+        evidence_applies = bool(
+            evidence is not None
+            and evidence.resolution.applies
+            and runtime_available
+            and decision_fresh
+            and decision is not None
+            and (
+                revision is None
+                or evidence.resolution.config_revision in (None, revision)
+            )
+            and (
+                runtime_mode is None
+                or evidence.runtime_mode == runtime_mode
+            )
+        )
+        effective_decision = decision if evidence_applies else None
+        evaluated_rules = (
+            evidence.evaluated_rules if evidence_applies else ()
+        )
+        blocked_rules = evidence.blocked_rules if evidence_applies else ()
+        ineffective_rules = (
+            evidence.ineffective_rules if evidence_applies else ()
+        )
         provenance = build_authority_provenance(
             authority=self._authority,
-            saved_revision=(
-                self._configuration_revision
-                if saved_revision is None
-                else saved_revision
-            ),
+            saved_revision=revision,
             saved_source=(
                 self._configuration_source
                 if saved_source is None
@@ -830,9 +862,29 @@ class MoneyManagementHttpBoundary:
                 else saved_updated_at
             ),
             runtime_mode=runtime_mode,
-            runtime_available=False,
+            runtime_available=bool(evidence_applies),
+            decision=effective_decision,
+            decision_fresh=bool(decision_fresh),
+            evaluated_rules=evaluated_rules,
+            blocked_rules=blocked_rules,
+            ineffective_rules=ineffective_rules,
         )
         provenance["runtimeAvailable"] = bool(runtime_available)
+        if evidence_applies:
+            provenance["effectiveRules"] = list(
+                evidence.resolution.effective_rules
+            )
+            provenance["effectiveAuthorityRevision"] = (
+                evidence.resolution.authority_revision
+            )
+            provenance["executionEventId"] = evidence.event_id
+            provenance["authorityEvidenceAt"] = evidence.to_dict()[
+                "evaluatedAt"
+            ]
+        else:
+            provenance["effectiveAuthorityRevision"] = None
+            provenance["executionEventId"] = None
+            provenance["authorityEvidenceAt"] = None
         return provenance
 
     def _seed_persisted_configuration_revision(self):
@@ -1866,6 +1918,10 @@ class MoneyManagementHttpBoundary:
             saved_revision=config_revision,
             saved_source=config_source,
             saved_updated_at=config_updated,
+            decision=decision,
+            decision_fresh=bool(
+                metrics_fresh and projection_fresh and revisions_match
+            ),
         )
         engine = getattr(bot_manager, "engine", None)
         last_sizing = getattr(engine, "last_sizing_provenance", None)

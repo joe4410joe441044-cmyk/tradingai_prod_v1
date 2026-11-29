@@ -558,6 +558,11 @@ async def startup_event():
     get_bot_manager().configure_money_management_config_provider(
         saved_mm_config_provider
     )
+    from backend.money_management.authority import get_authority
+
+    get_bot_manager().configure_money_management_authority_provider(
+        lambda: get_authority(app)
+    )
     get_bot_manager().configure_production_ams_read_model(
         saved_mm_config_provider
     )

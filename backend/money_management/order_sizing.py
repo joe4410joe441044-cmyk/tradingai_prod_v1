@@ -68,6 +68,7 @@ class OrderSizingAuthority:
     cost_percent: Decimal = Decimal("0")
     slippage_reserve_percent: Decimal = Decimal("0")
     tick_size: Decimal = Decimal("0")
+    enforce_risk_budget: bool = True
     small_account_mode: bool = False
     small_account_allowed_symbol: str = ""
     small_account_max_contracts: Decimal = Decimal("1")
@@ -183,9 +184,15 @@ class OrderSizingAuthority:
 
     @property
     def notional_limit(self):
-        return min(self.risk_budget / self.risk_fraction, self.position_cap,
-                   self.symbol_capacity, self.total_capacity,
-                   margin_limited_notional(self.available, self.leverage))
+        limits = [
+            self.position_cap,
+            self.symbol_capacity,
+            self.total_capacity,
+            margin_limited_notional(self.available, self.leverage),
+        ]
+        if self.enforce_risk_budget:
+            limits.append(self.risk_budget / self.risk_fraction)
+        return min(limits)
 
     def validate(self, contracts, *, approved_base=None, sizing_policy_mode="NORMAL_MM"):
         contracts = number(contracts)
@@ -200,7 +207,10 @@ class OrderSizingAuthority:
         if sizing_policy_mode == "SMALL_ACCOUNT_MINIMUM_CONTRACT":
             self._validate_small_account_candidate(contracts, notional)
             return base, notional
-        if notional * self.risk_fraction + self._tick_rounding_risk(notional) > self.risk_budget:
+        if self.enforce_risk_budget and (
+            notional * self.risk_fraction + self._tick_rounding_risk(notional)
+            > self.risk_budget
+        ):
             raise SizingRejected("NO_VALID_QUANTITY_FOR_RISK_POLICY")
         if notional > min(self.position_cap, self.symbol_capacity, self.total_capacity):
             raise SizingRejected("NO_VALID_QUANTITY_FOR_MM_EXPOSURE")
@@ -216,7 +226,11 @@ class OrderSizingAuthority:
         if self.fixed_notional and requested / self.price / self.multiplier > self.maximum:
             raise SizingRejected("NO_VALID_QUANTITY_FOR_EXCHANGE_CONSTRAINTS")
         if self.fixed_notional and requested > self.notional_limit:
-            if requested * self.risk_fraction + self._tick_rounding_risk(requested) > self.risk_budget:
+            if self.enforce_risk_budget and (
+                requested * self.risk_fraction
+                + self._tick_rounding_risk(requested)
+                > self.risk_budget
+            ):
                 raise SizingRejected("NO_VALID_QUANTITY_FOR_RISK_POLICY")
             if requested > min(self.position_cap, self.symbol_capacity, self.total_capacity):
                 raise SizingRejected("NO_VALID_QUANTITY_FOR_MM_EXPOSURE")
@@ -224,7 +238,11 @@ class OrderSizingAuthority:
         contracts = floor_contracts(min(requested / self.price / self.multiplier, self.maximum), self.step)
         if contracts < self.minimum:
             minimum_notional = self.minimum * self.multiplier * self.price
-            if minimum_notional * self.risk_fraction + self._tick_rounding_risk(minimum_notional) > self.risk_budget:
+            if self.enforce_risk_budget and (
+                minimum_notional * self.risk_fraction
+                + self._tick_rounding_risk(minimum_notional)
+                > self.risk_budget
+            ):
                 raise SizingRejected("NO_VALID_QUANTITY_FOR_RISK_POLICY")
             if minimum_notional > min(self.position_cap, self.symbol_capacity, self.total_capacity):
                 raise SizingRejected("NO_VALID_QUANTITY_FOR_MM_EXPOSURE")
