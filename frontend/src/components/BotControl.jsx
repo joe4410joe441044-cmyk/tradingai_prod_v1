@@ -462,6 +462,7 @@ export default function BotControl({
         useRef(false);
     const unlockPendingRef =
         useRef(false);
+    const moneyManagement = useMoneyManagement({ enabled: moneyManagementEnabled });
     const {
         status: mmStatus,
         configuration: mmConfiguration,
@@ -472,10 +473,8 @@ export default function BotControl({
         configurationError: mmConfigurationError,
         updateError: mmUpdateError,
         configurationConflict: mmConflict,
-        updateConfigurationDraft,
         saveConfiguration,
-        resetConfigurationDraft,
-    } = useMoneyManagement({ enabled: moneyManagementEnabled });
+    } = moneyManagement;
     const lifecycleState = mmStatus?.lifecycleState;
     const capitalAuthorityStatus = mmStatus?.capitalAuthorityStatus;
     const executionEntryAllowed = mmStatus?.executionEntryAllowed;
@@ -484,9 +483,7 @@ export default function BotControl({
     const mmBlockReasons = mmStatus?.blockReasons ?? [];
     const mmRecoveryRequired = mmStatus?.recoveryRequired === true;
 
-    const handleMmDraftChange = (patch) => updateConfigurationDraft(patch);
     const handleMmSave = () => saveConfiguration();
-    const handleMmReset = () => resetConfigurationDraft();
 
     /* =======================================================
        STATUS
@@ -1825,6 +1822,7 @@ export default function BotControl({
                 manualTradeNotice={manualTradeNotice}
                 handleManualTrade={handleManualTrade}
                 activeSymbol={activeSymbol}
+                moneyManagement={moneyManagement}
                 mmDraft={mmDraft}
                 mmConfiguration={effectiveMmConfiguration}
                 mmDraftInvalid={mmDraftInvalid}
@@ -1835,9 +1833,6 @@ export default function BotControl({
                 mmConfigurationError={mmConfigurationError}
                 mmUpdateError={mmUpdateError}
                 mmConflict={mmConflict}
-                onMmDraftChange={handleMmDraftChange}
-                onMmSave={handleMmSave}
-                onMmReset={handleMmReset}
                 mmRuntime={lifecycleState || "UNKNOWN"}
                 lifecycleState={lifecycleState}
                 capitalAuthorityStatus={capitalAuthorityStatus}

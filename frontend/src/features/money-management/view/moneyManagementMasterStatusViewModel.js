@@ -455,6 +455,7 @@ export function createMoneyManagementMasterStatusViewModel({
   displayState = "UNAVAILABLE",
   isProp = false,
   isReadOnlyPreview = false,
+  accountContext = isProp ? "PROP" : "NORMAL_TRADING",
 } = {}) {
   const provenance = status?.provenance ?? null;
   const savedGlobal = resolveSavedGlobal({ configuration, provenance });
@@ -499,7 +500,52 @@ export function createMoneyManagementMasterStatusViewModel({
     configuration,
   });
 
+  const configuredRules = savedRules
+    ? MM_MASTER_RULES.filter((rule) => savedRules[rule.key] === true).map((rule) => rule.key)
+    : [];
+  const effectiveRules = ruleSummary.states
+    .filter((entry) => entry.state === MM_MASTER_RULE_STATE.ACTIVE)
+    .map((entry) => entry.rule.key);
+  const configurationStatus = configuration
+    ? savedGlobal.value === "UNKNOWN" ? "UNKNOWN" : "SAVED"
+    : "UNKNOWN";
+  const capitalEligibility = status?.capitalEligibility ?? null;
+  const capitalStatus = Object.freeze({
+    authority: status?.capitalAuthorityStatus ?? "UNKNOWN",
+    availableCapital: capitalEligibility?.availableCapital ?? null,
+    capitalBasis: capitalEligibility?.capitalBasis ?? null,
+    riskBudget: capitalEligibility?.riskBudget ?? null,
+  });
+  const blockingReasons = runtimeConnected && Array.isArray(status?.blockReasons)
+    ? Object.freeze([...status.blockReasons])
+    : Object.freeze([]);
+  const revision = Object.freeze({
+    saved: savedRevision,
+    effective: effectiveRevision,
+    executed: provenance?.executionRevision ?? null,
+  });
+  const freshness = Object.freeze({
+    displayState,
+    runtimeConnected,
+    lastSaved,
+    lastVerified: runtimeConnected ? lastVerified : null,
+  });
+
   return Object.freeze({
+    accountContext,
+    masterControl: savedGlobal.value,
+    configurationStatus,
+    savedAuthority: savedGlobal.savedState,
+    effectiveAuthority: runtimeStateLabel({ runtimeConnected, provenance }),
+    executionAuthority: provenance?.executionAuthority ?? "UNKNOWN",
+    runtimeStatus: runtimeStateLabel({ runtimeConnected, provenance }),
+    configuredRules: Object.freeze(configuredRules),
+    effectiveRules: Object.freeze(effectiveRules),
+    capitalStatus,
+    blockingReasons,
+    autoExplanation: explanation,
+    revision,
+    freshness,
     isProp: isProp === true,
     isReadOnlyPreview: isReadOnlyPreview === true,
     hasConfiguration: Boolean(configuration),
@@ -515,7 +561,6 @@ export function createMoneyManagementMasterStatusViewModel({
     runtimeConnected,
     runtimeState: runtimeStateLabel({ runtimeConnected, provenance }),
     runtimeAvailable: provenance?.runtimeAvailable === true,
-    executionAuthority: provenance?.executionAuthority ?? "UNKNOWN",
     executionRevision: provenance?.executionRevision ?? null,
     mmBlockStatus: blockStatus({ runtimeConnected, status }),
     warningStatus: warningStatus({ runtimeConnected, status }),

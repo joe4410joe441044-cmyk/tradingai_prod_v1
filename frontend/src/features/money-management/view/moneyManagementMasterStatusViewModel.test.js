@@ -420,3 +420,56 @@ test("unresolved saved authority never guesses ON or OFF", () => {
   assert.equal(vm.savedGlobal.value, "UNKNOWN");
   assert.match(vm.explanation, /再確認/);
 });
+
+
+test("shared contract exposes required fields and keeps SAVED, EFFECTIVE, and EXECUTED separate", () => {
+  const vm = createMoneyManagementMasterStatusViewModel({
+    accountContext: "NORMAL_TRADING",
+    configuration: configuration({ enabled: true, authority: { globalEnabled: true, explicit: true, rules: { dailyLoss: true }, effectiveRules: [] } }),
+    status: status({
+      blockReasons: ["MAXIMUM_DRAWDOWN"],
+      provenance: {
+        savedRevision: 24,
+        savedGlobalEnabled: true,
+        savedAuthorityState: "EXPLICIT_ON",
+        savedExplicit: true,
+        runtimeAvailable: true,
+        effectiveGlobalEnabled: false,
+        effectiveRevision: 23,
+        effectiveRuleStates: { dailyLoss: "NOT_APPLIED" },
+        executionAuthority: "UNKNOWN",
+        executionRevision: null,
+      },
+    }),
+    displayState: "READY",
+  });
+  for (const key of [
+    "accountContext", "masterControl", "configurationStatus", "savedAuthority",
+    "effectiveAuthority", "executionAuthority", "runtimeStatus", "configuredRules",
+    "effectiveRules", "capitalStatus", "blockingReasons", "autoExplanation",
+    "revision", "freshness",
+  ]) assert.equal(Object.hasOwn(vm, key), true, key);
+  assert.equal(vm.accountContext, "NORMAL_TRADING");
+  assert.equal(vm.masterControl, "ON");
+  assert.equal(vm.configurationStatus, "SAVED");
+  assert.equal(vm.savedAuthority, "EXPLICIT_ON");
+  assert.equal(vm.effectiveAuthority, "DISABLED");
+  assert.equal(vm.executionAuthority, "UNKNOWN");
+  assert.deepEqual(vm.revision, { saved: 24, effective: 23, executed: null });
+  assert.deepEqual(vm.blockingReasons, ["MAXIMUM_DRAWDOWN"]);
+});
+
+test("account context is explicit and never inferred from NORMAL configuration", () => {
+  const vm = createMoneyManagementMasterStatusViewModel({
+    accountContext: "PROP",
+    configuration: null,
+    status: null,
+    displayState: "UNAVAILABLE",
+    isProp: true,
+  });
+  assert.equal(vm.accountContext, "PROP");
+  assert.equal(vm.masterControl, "UNKNOWN");
+  assert.equal(vm.configurationStatus, "UNKNOWN");
+  assert.equal(vm.effectiveAuthority, "UNKNOWN / NOT_CONNECTED");
+  assert.equal(vm.executionAuthority, "UNKNOWN");
+});
