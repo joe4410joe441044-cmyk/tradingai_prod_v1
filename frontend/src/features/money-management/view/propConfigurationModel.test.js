@@ -26,13 +26,25 @@ function memoryStorage(initial = {}) {
   };
 }
 
-const PROFILE = Object.freeze({ provider: "HyroTrader", challenge: "CORE", phase: "EVALUATION" });
+const PROFILE = Object.freeze({ provider: "HYROTRADER", challenge: "CORE", phase: "PHASE_1" });
 
 test("profile keys separate provider, challenge, and phase", () => {
-  assert.equal(createPropProfileKey(PROFILE), "HyroTrader::CORE::EVALUATION");
+  assert.equal(createPropProfileKey(PROFILE), "HYROTRADER::CORE::PHASE_1");
   assert.throws(() => createPropProfileKey({ ...PROFILE, provider: "NOPE" }), /invalid provider/);
   assert.throws(() => createPropProfileKey({ ...PROFILE, challenge: "NOPE" }), /invalid challenge/);
   assert.throws(() => createPropProfileKey({ ...PROFILE, phase: "NOPE" }), /invalid phase/);
+});
+
+test("backend catalog provider/challenge/phase ids are accepted without translation", () => {
+  for (const profile of [
+    { provider: "HYROTRADER", challenge: "CORE", phase: "PHASE_1" },
+    { provider: "HYROTRADER", challenge: "ONE_STEP", phase: "FUNDED" },
+    { provider: "HYROTRADER", challenge: "TWO_STEP", phase: "PHASE_2" },
+    { provider: "HYROTRADER", challenge: "INSTANT", phase: "FUNDED" },
+  ]) {
+    assert.equal(typeof createPropProfileKey(profile), "string");
+    assert.equal(createDefaultPropConfiguration(profile).profileKey, createPropProfileKey(profile));
+  }
 });
 
 test("default configuration exposes five survival groups and contract rules independently", () => {
@@ -86,14 +98,14 @@ test("save and reload preserve profile isolation and revisions", () => {
   assert.equal(otherProfile.revision, 0);
   assert.notEqual(otherProfile.settings.maximumRiskPerTrade, "7.5");
 
-  const otherProvider = loadPropConfiguration(storage, { provider: "Cryptonite", challenge: "CORE", phase: "EVALUATION" });
-  assert.equal(otherProvider.revision, 0);
+  const otherChallenge = loadPropConfiguration(storage, { ...PROFILE, challenge: "INSTANT" });
+  assert.equal(otherChallenge.revision, 0);
 
   const otherPhase = loadPropConfiguration(storage, { ...PROFILE, phase: "FUNDED" });
   assert.equal(otherPhase.revision, 0);
 
   assert.equal(storage.getItem(normalKey), "NORMAL_SETTINGS_UNTOUCHED");
-  assert.ok(storage.getItem(PROP_CONFIGURATION_STORAGE_KEY).includes("HyroTrader::CORE::EVALUATION"));
+  assert.ok(storage.getItem(PROP_CONFIGURATION_STORAGE_KEY).includes("HYROTRADER::CORE::PHASE_1"));
 });
 
 test("save rejects stale revisions and invalid values", () => {

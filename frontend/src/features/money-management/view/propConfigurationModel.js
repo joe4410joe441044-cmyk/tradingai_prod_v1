@@ -6,9 +6,9 @@ export const PROP_CONFIGURATION_SCHEMA_VERSION = 1;
 export const PROP_ACCOUNT_UNLINKED = "UNLINKED";
 
 export const PROP_PROFILE_OPTIONS = Object.freeze({
-  providers: Object.freeze(["HyroTrader", "Cryptonite"]),
+  providers: Object.freeze(["HYROTRADER"]),
   challenges: Object.freeze(["CORE", "ONE_STEP", "TWO_STEP", "INSTANT"]),
-  phases: Object.freeze(["EVALUATION", "FUNDED"]),
+  phases: Object.freeze(["PHASE_1", "PHASE_2", "FUNDED"]),
 });
 
 const numeric = (key, label, unit, min, max, step, defaultValue, explanation) => Object.freeze({

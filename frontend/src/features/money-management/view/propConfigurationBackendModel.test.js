@@ -21,7 +21,7 @@ function memoryStorage(initial = {}) {
   };
 }
 
-const PROFILE = Object.freeze({ provider: "HyroTrader", challenge: "CORE", phase: "EVALUATION" });
+const PROFILE = Object.freeze({ provider: "HYROTRADER", challenge: "CORE", phase: "PHASE_1" });
 
 function backendConfiguration(overrides = {}) {
   const defaults = createDefaultPropConfiguration(PROFILE);

@@ -102,14 +102,14 @@ const DEFAULT_CONFIGURATION = Object.freeze({
   compoundingEnabled: false,
 });
 
-const PROP_PROVIDERS = Object.freeze(["HyroTrader", "Cryptonite"]);
+const PROP_PROVIDERS = Object.freeze(["HYROTRADER"]);
 const PROP_CHALLENGES = Object.freeze([
   "CORE",
   "ONE_STEP",
   "TWO_STEP",
   "INSTANT",
 ]);
-const PROP_PHASES = Object.freeze(["EVALUATION", "FUNDED"]);
+const PROP_PHASES = Object.freeze(["PHASE_1", "PHASE_2", "FUNDED"]);
 
 const DECIMAL_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
