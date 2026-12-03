@@ -109,6 +109,9 @@ export async function readHyroObservationReadModel({
             if (readModel) return { ok: true, status: response.status, readModel };
             return { ok: false, status: response.status, code: "HYRO_OBSERVATION_INVALID_RESPONSE" };
         }
+        if (response.status === 401) {
+            return { ok: false, status: 401, code: "HYRO_OBSERVATION_UNAUTHORIZED" };
+        }
         return {
             ok: false,
             status: response.status,

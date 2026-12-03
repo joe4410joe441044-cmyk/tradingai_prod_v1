@@ -75,3 +75,11 @@ body {
 .status-value.live {
     color: var(--status-color-live);
 }
+.status-item--scope .status-label {
+    color: #fbbf24;
+}
+
+.status-item--scope .status-value {
+    color: #94a3b8;
+    font-weight: 600;
+}

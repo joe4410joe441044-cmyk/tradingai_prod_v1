@@ -1,13 +1,74 @@
 const UNKNOWN = "未確認";
+const DECIMAL = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 
 const valueOrUnknown = (value) => (
     value === null || value === undefined || value === "" ? UNKNOWN : String(value)
 );
 
-export function formatObservedAt(iso) {
+const decimalText = (value) => {
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return DECIMAL.test(trimmed) ? trimmed : null;
+};
+
+const groupInteger = (integer) => integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+export function formatDecimalDisplay(value, { maxFractionDigits = 6 } = {}) {
+    const text = decimalText(value);
+    if (text === null) return UNKNOWN;
+    const negative = text.startsWith("-");
+    const unsigned = negative ? text.slice(1) : text;
+    const [integer, fraction = ""] = unsigned.split(".");
+    const sign = negative ? "−" : "";
+    const grouped = groupInteger(integer);
+    if (!fraction) return `${sign}${grouped}`;
+    const limit = Number.isInteger(maxFractionDigits) && maxFractionDigits >= 0
+        ? maxFractionDigits
+        : 6;
+    let shown = fraction.slice(0, limit);
+    if (/[1-9]/.test(fraction) && !/[1-9]/.test(`${integer}${shown}`)) {
+        shown = fraction;
+    }
+    shown = shown.replace(/0+$/, "");
+    return shown ? `${sign}${grouped}.${shown}` : `${sign}${grouped}`;
+}
+
+const fractionDigitsOf = (step) => {
+    const text = decimalText(step);
+    if (text === null) return null;
+    const [, fraction = ""] = text.split(".");
+    return fraction.length;
+};
+
+export function formatQuantityDisplay(value, step) {
+    const digits = fractionDigitsOf(step);
+    return formatDecimalDisplay(value, { maxFractionDigits: digits === null ? 18 : digits });
+}
+
+export function formatObservedAtUtc(iso) {
     const parsed = Date.parse(iso);
     if (!Number.isFinite(parsed)) return UNKNOWN;
-    return `${new Date(parsed).toISOString().replace("T", " ").replace(".000Z", "Z")}`;
+    return new Date(parsed).toISOString().replace("T", " ").replace(".000Z", "Z");
+}
+
+export function formatObservedAtJst(iso) {
+    const parsed = Date.parse(iso);
+    if (!Number.isFinite(parsed)) return UNKNOWN;
+    try {
+        const formatted = new Intl.DateTimeFormat("ja-JP", {
+            dateStyle: "medium",
+            timeStyle: "medium",
+            timeZone: "Asia/Tokyo",
+        }).format(new Date(parsed));
+        return `${formatted} JST`;
+    } catch {
+        return `${formatObservedAtUtc(iso)} UTC`;
+    }
+}
+
+export function formatObservedAt(iso) {
+    return formatObservedAtUtc(iso);
 }
 
 export function formatAge(seconds) {
@@ -18,6 +79,51 @@ export function formatAge(seconds) {
     const hours = Math.floor(total / 3600);
     const minutes = Math.floor((total % 3600) / 60);
     return `${hours}時間${minutes}分前`;
+}
+
+export const DATA_KINDS = Object.freeze({
+    REAL_OBSERVATION: "保存実観測",
+    SYNTHETIC: "合成検証",
+    UNKNOWN: "未確認",
+    REAL_PLUS_UNKNOWN: "保存実観測 + 未確認",
+    REAL_PLUS_SYNTHETIC: "保存実観測 + 合成検証",
+});
+
+export const BLOCKER_LABELS = Object.freeze({
+    FF_CONTRACT_ISOLATED_NOT_INTEGRATED: "FF正式契約が未統合（隔離候補のみ）",
+    NO_CONFIRMED_LIVE_MARKET_FEED: "ライブ市場データが未接続",
+    PROVIDER_UNIVERSE_UNKNOWN: "Provider全銘柄一覧が未取得",
+    RESTRICTED_TO_REGISTERED_ALLOWLIST: "登録銘柄のみに制限",
+    INSTRUMENT_CONTRACT_INCOMPLETE: "契約条件の一部が未取得",
+    ACCOUNT_ELIGIBILITY_NOT_PROVEN: "口座の取引適格性が未証明",
+    CONDITIONAL_ORDERS_UNCONFIRMED: "条件注文が未取得（0件と断定しない）",
+    NO_MARKET_DATA_COMPATIBILITY: "市場データ互換性が未確認",
+    NO_AUTHORITATIVE_CAPITAL_ELIGIBILITY: "正式な資金適格性が未確認",
+    AUTOPILOT_NOT_READY: "自動運転の準備が未完了",
+});
+
+export const REASON_LABELS = Object.freeze({
+    DATA_UNAVAILABLE: "判断に必要なデータがない",
+    NO_RANKABLE_MARKET: "選定可能な市場がない",
+    NO_EXECUTABLE_SYMBOL: "執行可能な銘柄がない",
+    NO_CONFIRMED_LIVE_MARKET_FEED_FOR_HYRO_UNIVERSE: "Hyro対象のライブ市場データが未接続",
+    PROVIDER_UNIVERSE_NOT_CONFIRMED: "Provider全銘柄一覧が未確認",
+});
+
+export function summarizeBlocker(code) {
+    return BLOCKER_LABELS[code] || valueOrUnknown(code);
+}
+
+export function summarizeReason(code) {
+    return REASON_LABELS[code] || valueOrUnknown(code);
+}
+
+export function summarizeBlockers(blockers) {
+    if (!Array.isArray(blockers)) return [];
+    return [...new Set(blockers)].map((code) => Object.freeze({
+        code,
+        label: summarizeBlocker(code),
+    }));
 }
 
 export const COMPLETENESS_LABELS = Object.freeze({
@@ -56,6 +162,12 @@ export function universeScopeLabel(scope) {
     };
 }
 
+const microEdgeLabel = (value) => (
+    value === "SYNTHETIC_ONLY_NOT_LIVE_READY"
+        ? "合成検証のみ（ライブ未接続）"
+        : valueOrUnknown(value)
+);
+
 function instrumentView(instrument) {
     return {
         symbol: valueOrUnknown(instrument?.symbol),
@@ -64,6 +176,8 @@ function instrumentView(instrument) {
         qtyStep: valueOrUnknown(instrument?.qtyStep),
         minQty: valueOrUnknown(instrument?.minQty),
         maxQty: valueOrUnknown(instrument?.maxQty),
+        minQtyText: formatQuantityDisplay(instrument?.minQty, instrument?.qtyStep),
+        maxQtyText: formatQuantityDisplay(instrument?.maxQty, instrument?.qtyStep),
         tickSize: valueOrUnknown(instrument?.tickSize),
         minNotional: valueOrUnknown(instrument?.minNotional),
         category: valueOrUnknown(instrument?.category),
@@ -82,6 +196,20 @@ export function ffContractLabel(ffContract) {
     return valueOrUnknown(ffContract?.current);
 }
 
+const metric = (label, value) => Object.freeze({ label, value });
+const section = ({ id, title, state, dataKind, evidence, metrics, missing = [], note = null }) => Object.freeze({
+    id,
+    title,
+    state,
+    dataKind,
+    evidence,
+    metrics: Object.freeze(metrics.filter(Boolean)),
+    missing: Object.freeze(missing.filter(Boolean)),
+    note,
+});
+
+const countText = (value) => (Number.isInteger(value) ? String(value) : UNKNOWN);
+
 export function buildHyroObservationView(model) {
     if (!model) return null;
     const account = model.account || {};
@@ -96,16 +224,186 @@ export function buildHyroObservationView(model) {
     const registeredInstruments = Array.isArray(universe.registeredScope?.instruments)
         ? universe.registeredScope.instruments
         : [];
+    const primaryInstrument = registeredInstruments.length
+        ? instrumentView(registeredInstruments[0])
+        : null;
+    const providerScope = universeScopeLabel(universe.providerScope);
+    const registeredScope = universeScopeLabel(universe.registeredScope);
+    const stale = model.freshness === "STALE" || model.stale === true;
+    const observedAtJstText = formatObservedAtJst(model.observedAt);
+    const observedAtUtcText = formatObservedAtUtc(model.observedAt);
+    const ageText = formatAge(model.ageSeconds);
+    const freshnessText = stale
+        ? "STALE（保存観測が古い）"
+        : "FRESH（保存観測）";
+    const evidenceLine = `観測: ${observedAtJstText}（${observedAtUtcText}）`;
+    const conditionalUnconfirmed = completeness.conditionalOpenOrders !== "COMPLETE";
+    const flatObserved = completeness.flatClaim === "FLAT_CONFIRMED";
+    const autopilotText = readiness.autopilotReady === true ? "準備完了" : "自動運転 未準備";
+    const liveFeedText = marketData.officialReadOnlyMarketFeedConfirmed === true
+        ? "接続済み"
+        : "未接続";
+    const microEdgeMMText = microEdgeLabel(readiness.microEdgeMM);
+    const blockerSummary = summarizeBlockers(model.blockers);
+    const primaryCodes = [
+        "NO_CONFIRMED_LIVE_MARKET_FEED",
+        "PROVIDER_UNIVERSE_UNKNOWN",
+        "FF_CONTRACT_ISOLATED_NOT_INTEGRATED",
+        "CONDITIONAL_ORDERS_UNCONFIRMED",
+        "AUTOPILOT_NOT_READY",
+    ];
+    const primaryBlockers = blockerSummary.filter(({ code }) => primaryCodes.includes(code));
+    const visiblePrimaryBlockers = primaryBlockers.length > 0
+        ? primaryBlockers
+        : blockerSummary.slice(0, 5);
+    const selectionText = valueOrUnknown(decision.selectionStatus || decision.reason);
+    const microEdgeConnected = readiness.liveMarketFeedConnected === true;
+
+    const sections = [
+        section({
+            id: "account-connection",
+            title: "① 口座・接続状態",
+            state: `${freshnessText} / 現在接続は未確認`,
+            dataKind: DATA_KINDS.REAL_OBSERVATION,
+            evidence: evidenceLine,
+            metrics: [
+                metric("Provider", valueOrUnknown(target.provider)),
+                metric("執行Venue", valueOrUnknown(target.executionVenue)),
+                metric("口座スコープ", valueOrUnknown(target.accountScope)),
+                metric("Identity", target.identityVerified === true ? "確認済み（観測時点）" : "未確認"),
+                metric("保存観測の鮮度", freshnessText),
+            ],
+            missing: [
+                "Hyroへの現在接続: 未確認（この画面は保存観測のGETのみ）",
+                "公式取得済み・保存観測であり、現在の接続状態ではありません",
+            ],
+        }),
+        section({
+            id: "market-selection",
+            title: "② Market Selection",
+            state: `${valueOrUnknown(decision.status)} / ${selectionText}`,
+            dataKind: DATA_KINDS.REAL_PLUS_UNKNOWN,
+            evidence: evidenceLine,
+            metrics: [
+                metric("Provider全銘柄", providerScope.symbolsText),
+                metric("登録銘柄", registeredScope.symbolsText),
+                metric("BTCUSDT登録", universe.btcPresentInRegisteredList === true ? "あり" : "確認できず"),
+                metric("選定結果", selectionText),
+                metric("主な理由", summarizeReason(decision.reason)),
+                primaryInstrument
+                    ? metric(`契約数量 ${primaryInstrument.symbol}`, `${primaryInstrument.minQtyText} / ${primaryInstrument.maxQtyText}`)
+                    : metric("契約数量", UNKNOWN),
+                primaryInstrument
+                    ? metric("数量ステップ / Tick", `${primaryInstrument.qtyStep} / ${primaryInstrument.tickSize}`)
+                    : metric("数量ステップ / Tick", UNKNOWN),
+                primaryInstrument
+                    ? metric("最小取引額", primaryInstrument.minNotional)
+                    : metric("最小取引額", UNKNOWN),
+            ],
+            missing: [
+                "Provider全銘柄一覧: 未取得（0銘柄とは判定しません）",
+                "口座の取引適格性: 未証明（掲載は取引適格性ではありません）",
+                "契約条件: 一部未取得",
+                "市場データ互換性: 未確認",
+            ],
+            note: "保存観測時点の選定結果です。現在のMarket Selectionではありません。",
+        }),
+        section({
+            id: "strategy-micro-edge",
+            title: "③ 戦略 / Microstructure Edge",
+            state: `${microEdgeMMText} / ライブ市場データ ${liveFeedText}`,
+            dataKind: DATA_KINDS.SYNTHETIC,
+            evidence: `検証根拠: FF契約 ${valueOrUnknown(model.ffContract?.contractVersion)} / 観測時点 ${valueOrUnknown(model.ffContract?.atObservation)}`,
+            metrics: [
+                metric("FF契約", ffContractLabel(model.ffContract)),
+                metric("FF orderAuthority", "false"),
+                metric("Micro Edge / MM", microEdgeMMText),
+                metric("ライブ市場データ", liveFeedText),
+            ],
+            missing: [
+                "FF正式契約: 未統合（隔離候補のみ）",
+                "ライブ市場データ: 未接続",
+                "執行可能な銘柄: 未確認（選定不可）",
+                "Microstructure Edge / MM: 設定連携未実装（実判定は未接続）",
+            ],
+            note: "Micro Edge / MM は合成検証のみです。実判定・実接続ではありません。",
+        }),
+        section({
+            id: "money-management",
+            title: "④ Money Management・PROP制約",
+            state: "PROP権限 未確認 / MM 合成検証のみ",
+            dataKind: DATA_KINDS.REAL_PLUS_UNKNOWN,
+            evidence: evidenceLine,
+            metrics: [
+                metric("Equity（通貨単位未確認）", formatDecimalDisplay(account.equity)),
+                metric("Current loss（通貨単位未確認）", formatDecimalDisplay(account.currentLoss)),
+                metric("Violations", countText(account.violationCount)),
+                metric("PROPルール", "未接続（公式ルール権限なし）"),
+                metric("MM判定", microEdgeMMText),
+            ],
+            missing: [
+                "PROPルール / リスク設定連携: 設定連携未実装（入力欄は表示しません）",
+                "正式な資金適格性: 未確認",
+                "MMライブ判定: 未接続（合成検証のみ）",
+            ],
+            note: "口座値は観測時点の保存実観測です。通貨単位は保存観測に含まれないため未確認と表示します。",
+        }),
+        section({
+            id: "execution-positions",
+            title: "⑤ 実行・建玉・注文",
+            state: flatObserved ? "FLAT確認済み（観測時点）" : "FLAT未確認",
+            dataKind: DATA_KINDS.REAL_OBSERVATION,
+            evidence: evidenceLine,
+            metrics: [
+                metric("ポジション件数", countText(account.positionCount)),
+                metric("通常注文件数", countText(account.openOrderCount)),
+                metric("条件注文", COMPLETENESS_LABELS[completeness.conditionalOpenOrders] || UNKNOWN),
+                metric("FLAT主張", COMPLETENESS_LABELS[completeness.flatClaim] || UNKNOWN),
+                metric("執行権限", "DISABLED / 未接続"),
+            ],
+            missing: [
+                conditionalUnconfirmed ? "条件注文: 未取得（0件と断定しません）" : null,
+                "現在のFLAT: 未確認（表示は観測時点のFLATです）",
+                "執行・注文経路: 未接続（この画面から実行しません）",
+            ],
+            note: "通常注文と条件注文は取得範囲・完全性が異なります。",
+        }),
+        section({
+            id: "trading-cycle",
+            title: "⑥ Trading Cycle・開始準備状態",
+            state: autopilotText,
+            dataKind: `${DATA_KINDS.UNKNOWN} / ${DATA_KINDS.SYNTHETIC}`,
+            evidence: `根拠: ${summarizeReason(readiness.reason)}（観測時点）`,
+            metrics: [
+                metric("Autopilot", autopilotText),
+                metric("ライブ市場データ", liveFeedText),
+                metric("Live eligibility", valueOrUnknown(readiness.liveEligibility)),
+                metric("実Hyro START", "未接続（この画面から操作不可）"),
+            ],
+            missing: [
+                "ライブ市場データ: 未接続",
+                "実行権限: DISABLED / 未接続",
+                "Trading Cycle開始準備: 未完了（自動運転未準備）",
+            ],
+            note: "開始・停止・モード変更はこの画面の対象外です。",
+        }),
+    ];
 
     return {
-        badge: "閲覧専用 / 取得済みスナップショット",
-        disclaimer: "過去に取得した公式読み取りです。現在の残高・FLAT・注文適格性として扱いません。",
+        badge: "公式取得済み・保存観測（閲覧専用）",
+        disclaimer: "過去に取得した公式読み取りです。現在の残高・FLAT・注文適格性・接続状態として扱いません。",
         sourceLine: `出典: ${valueOrUnknown(source.observationVersion)} / evidence ${String(source.evidenceSha256 || "").slice(0, 12)}…`,
-        observedAtText: formatObservedAt(model.observedAt),
-        ageText: formatAge(model.ageSeconds),
+        observedAtText: observedAtUtcText,
+        observedAtJstText,
+        observedAtUtcText,
+        ageText,
         freshness: model.freshness,
-        freshnessText: model.freshness === "STALE" ? "STALE（古い観測）" : "FRESH（新しい観測）",
+        freshnessText,
+        stale,
+        staleNote: "STALE は「保存観測が古い」ことを示します。現在の状態ではありません。",
         notLiveObservation: model.notLiveObservation === true,
+        dataKindSummary: "保存実観測 / 合成検証 / 未確認 を領域ごとに分離",
+        canExecute: "保存済み観測の再読込（GET）のみ",
         target: {
             provider: valueOrUnknown(target.provider),
             executionVenue: valueOrUnknown(target.executionVenue),
@@ -117,20 +415,20 @@ export function buildHyroObservationView(model) {
             opaqueKey: valueOrUnknown(target.opaqueKey),
         },
         account: {
-            equityText: valueOrUnknown(account.equity),
-            lossText: valueOrUnknown(account.currentLoss),
-            violationText: Number.isInteger(account.violationCount) ? String(account.violationCount) : UNKNOWN,
-            positionCountText: Number.isInteger(account.positionCount) ? String(account.positionCount) : UNKNOWN,
-            openOrderCountText: Number.isInteger(account.openOrderCount) ? String(account.openOrderCount) : UNKNOWN,
+            equityText: formatDecimalDisplay(account.equity),
+            lossText: formatDecimalDisplay(account.currentLoss),
+            violationText: countText(account.violationCount),
+            positionCountText: countText(account.positionCount),
+            openOrderCountText: countText(account.openOrderCount),
             positionsState: COMPLETENESS_LABELS[completeness.positions] || UNKNOWN,
             openOrdersState: COMPLETENESS_LABELS[completeness.openOrders] || UNKNOWN,
             conditionalOrdersState: COMPLETENESS_LABELS[completeness.conditionalOpenOrders] || UNKNOWN,
-            conditionalOrdersUnconfirmed: completeness.conditionalOpenOrders !== "COMPLETE",
+            conditionalOrdersUnconfirmed: conditionalUnconfirmed,
             flatClaim: COMPLETENESS_LABELS[completeness.flatClaim] || UNKNOWN,
         },
         universe: {
-            providerScope: universeScopeLabel(universe.providerScope),
-            registeredScope: universeScopeLabel(universe.registeredScope),
+            providerScope,
+            registeredScope,
             btcPresentInProviderList: universe.btcPresentInProviderList === true,
             btcPresentInRegisteredList: universe.btcPresentInRegisteredList === true,
             accountEligibilityIsNotListing: universe.accountEligibilityIsNotListing === true,
@@ -142,7 +440,7 @@ export function buildHyroObservationView(model) {
             executionVenue: valueOrUnknown(marketData.executionVenue),
             liveEligibility: valueOrUnknown(marketData.liveEligibility),
             liveFeedConnected: marketData.officialReadOnlyMarketFeedConfirmed === true,
-            liveFeedText: marketData.officialReadOnlyMarketFeedConfirmed === true ? "接続済み" : "未接続",
+            liveFeedText,
             producerKinds: Array.isArray(marketData.producerKindsImplemented)
                 ? marketData.producerKindsImplemented.join(", ")
                 : UNKNOWN,
@@ -157,15 +455,18 @@ export function buildHyroObservationView(model) {
             contractVersion: valueOrUnknown(model.ffContract?.contractVersion),
         },
         readiness: {
-            autopilotText: readiness.autopilotReady === true ? "準備完了" : "自動運転 未準備",
-            liveConnectedText: readiness.liveMarketFeedConnected === true ? "接続済み" : "live市場データ 未接続",
+            autopilotText,
+            liveConnectedText: microEdgeConnected ? "接続済み" : "live市場データ 未接続",
             microEdgeMM: valueOrUnknown(readiness.microEdgeMM),
+            microEdgeMMText,
             liveEligibility: valueOrUnknown(readiness.liveEligibility),
             reason: valueOrUnknown(readiness.reason),
         },
         decisionOnly: {
             status: valueOrUnknown(decision.status),
             reason: valueOrUnknown(decision.reason),
+            selectionStatus: valueOrUnknown(decision.selectionStatus),
+            reasonText: summarizeReason(decision.reason),
             orderSent: decision.orderSent === true,
             signal: decision.signal === null || decision.signal === undefined ? "none" : String(decision.signal),
             sizing: decision.sizing === null || decision.sizing === undefined ? "none" : String(decision.sizing),
@@ -175,10 +476,34 @@ export function buildHyroObservationView(model) {
             orderCallCount: Number.isInteger(safety.orderCallCount) ? safety.orderCallCount : UNKNOWN,
             productionImpact: valueOrUnknown(safety.productionImpact),
         },
+        blockerSummary: Object.freeze(blockerSummary),
+        primaryBlockers: Object.freeze(visiblePrimaryBlockers),
         blockers: Array.isArray(model.blockers) ? [...model.blockers] : [],
+        sections: Object.freeze(sections),
+        technical: Object.freeze({
+            schemaVersion: valueOrUnknown(model.schemaVersion),
+            readKind: valueOrUnknown(model.readKind),
+            observedAtUtc: observedAtUtcText,
+            ageSeconds: Number.isFinite(model.ageSeconds) ? String(model.ageSeconds) : UNKNOWN,
+            opaqueKey: valueOrUnknown(target.opaqueKey),
+            binding: valueOrUnknown(target.binding),
+            observationVersion: valueOrUnknown(source.observationVersion),
+            evidenceSha256: valueOrUnknown(source.evidenceSha256),
+            planSha256: valueOrUnknown(source.planSha256),
+            rawFreshness: valueOrUnknown(model.freshness),
+            rawBlockers: Object.freeze(Array.isArray(model.blockers) ? [...model.blockers] : []),
+            rawDecisionStatus: valueOrUnknown(decision.status),
+            rawReason: valueOrUnknown(decision.reason),
+            rawSelectionStatus: valueOrUnknown(decision.selectionStatus),
+            rawEquity: valueOrUnknown(account.equity),
+            rawCurrentLoss: valueOrUnknown(account.currentLoss),
+            rawViolationCount: countText(account.violationCount),
+            rawPositionCount: countText(account.positionCount),
+            rawOpenOrderCount: countText(account.openOrderCount),
+            rawConditionalOrders: valueOrUnknown(completeness.conditionalOpenOrders),
+            rawFlatClaim: valueOrUnknown(completeness.flatClaim),
+        }),
     };
 }
 
-// Re-exported for callers that need the raw unknown sentinel without importing
-// multiple modules.
 export { UNKNOWN as HYRO_UNKNOWN_LABEL };

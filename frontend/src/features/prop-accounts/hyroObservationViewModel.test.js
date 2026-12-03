@@ -4,6 +4,11 @@ import test from "node:test";
 import {
     buildHyroObservationView,
     formatAge,
+    formatDecimalDisplay,
+    formatObservedAtJst,
+    formatObservedAtUtc,
+    formatQuantityDisplay,
+    summarizeBlockers,
     universeScopeLabel,
 } from "./hyroObservationViewModel.js";
 
@@ -35,7 +40,11 @@ function model(overrides = {}) {
             providerScope: { status: "UNKNOWN_UNIVERSE", symbols: [], instruments: [] },
             registeredScope: {
                 status: "RESTRICTED_REGISTERED_UNIVERSE", symbols: ["BTCUSDT"],
-                instruments: [{ symbol: "BTCUSDT", contractType: "LinearPerpetual", venue: "HYRO_MCP" }],
+                instruments: [{
+                    symbol: "BTCUSDT", contractType: "LinearPerpetual", venue: "HYRO_MCP",
+                    qtyStep: "0.001", minQty: "0.001", maxQty: "1500.000",
+                    tickSize: "0.10", minNotional: "5",
+                }],
             },
         },
         marketData: { dataVenue: "UNKNOWN", executionVenue: "HYRO_MCP", liveEligibility: "UNKNOWN_BLOCKED", officialReadOnlyMarketFeedConfirmed: false, producerKindsImplemented: ["SYNTHETIC"], snapshotTaken: false, reason: "NO_FEED" },
@@ -50,11 +59,12 @@ function model(overrides = {}) {
 
 test("renders stale snapshot with explicit non-live disclaimer", () => {
     const view = buildHyroObservationView(model());
-    assert.equal(view.freshnessText, "STALE（古い観測）");
+    assert.equal(view.freshnessText, "STALE（保存観測が古い）");
     assert.match(view.ageText, /時間/);
-    assert.equal(view.badge, "閲覧専用 / 取得済みスナップショット");
-    assert.match(view.disclaimer, /現在の残高・FLAT・注文適格性として扱いません/);
+    assert.equal(view.badge, "公式取得済み・保存観測（閲覧専用）");
+    assert.match(view.disclaimer, /現在の残高・FLAT・注文適格性・接続状態として扱いません/);
     assert.equal(view.notLiveObservation, true);
+    assert.match(view.staleNote, /現在の状態ではありません/);
 });
 
 test("unknown provider scope is not shown as zero symbols", () => {
@@ -91,12 +101,74 @@ test("FF contract shows present/not-integrated and autopilot not ready", () => {
 
 test("missing instrument fields render as UNKNOWN and decimals are preserved", () => {
     const view = buildHyroObservationView(model());
-    assert.equal(view.account.equityText, "24999.834525573635");
+    assert.equal(view.account.equityText, "24,999.834525");
+    assert.equal(view.technical.rawEquity, "24999.834525573635");
     const instrument = view.universe.instruments[0];
     assert.equal(instrument.symbol, "BTCUSDT");
     assert.equal(instrument.category, "未確認");
     assert.equal(instrument.contractMultiplier, "未確認");
     assert.equal(instrument.takerFee, "未確認");
+    assert.equal(instrument.minQtyText, "0.001");
+    assert.equal(instrument.maxQtyText, "1,500");
+});
+
+test("six NORMAL-parity areas keep data kind, timestamp, main values and missing reasons", () => {
+    const view = buildHyroObservationView(model());
+    assert.deepEqual(view.sections.map(({ id }) => id), [
+        "account-connection",
+        "market-selection",
+        "strategy-micro-edge",
+        "money-management",
+        "execution-positions",
+        "trading-cycle",
+    ]);
+    for (const area of view.sections) {
+        assert.match(area.dataKind, /保存実観測|合成検証|未確認/);
+        assert.match(area.evidence, /観測|検証根拠|根拠/);
+        assert.ok(area.metrics.length > 0);
+        assert.ok(area.missing.length > 0);
+    }
+    const execution = view.sections.find(({ id }) => id === "execution-positions");
+    assert.match(execution.state, /観測時点/);
+    assert.doesNotMatch(execution.state, /現在FLAT/);
+    assert.match(execution.note, /取得範囲・完全性が異なります/);
+    const money = view.sections.find(({ id }) => id === "money-management");
+    assert.match(money.missing.join(" "), /設定連携未実装/);
+    assert.match(money.metrics.map(({ label }) => label).join(" "), /通貨単位未確認/);
+    const selection = view.sections.find(({ id }) => id === "market-selection");
+    const quantity = selection.metrics.find(({ label }) => label.startsWith("契約数量"));
+    assert.equal(quantity.value, "0.001 / 1,500");
+    assert.doesNotMatch(quantity.value, /^0 \/ 0$/);
+});
+
+test("JST is the primary observation time and UTC stays in technical detail", () => {
+    const view = buildHyroObservationView(model());
+    assert.match(view.observedAtJstText, /JST$/);
+    assert.match(view.technical.observedAtUtc, /^2026-11-28 01:13:46/);
+    assert.equal(formatObservedAtUtc("2026-11-28T01:13:46.830056Z"), "2026-11-28 01:13:46.830Z");
+    assert.match(formatObservedAtJst("2026-11-28T01:13:46.830056Z"), /2026/);
+    assert.equal(formatObservedAtUtc("invalid"), "未確認");
+});
+
+test("primary blockers are summarized in Japanese with raw codes kept for details", () => {
+    const view = buildHyroObservationView(model());
+    assert.match(view.primaryBlockers.map(({ label }) => label).join(" "), /ライブ市場データが未接続/);
+    assert.deepEqual(view.technical.rawBlockers, ["NO_CONFIRMED_LIVE_MARKET_FEED"]);
+    const summary = summarizeBlockers(["PROVIDER_UNIVERSE_UNKNOWN", "PROVIDER_UNIVERSE_UNKNOWN"]);
+    assert.equal(summary.length, 1);
+    assert.match(summary[0].label, /Provider全銘柄一覧が未取得/);
+    assert.equal(summarizeBlockers(null).length, 0);
+});
+
+test("amount and quantity formatting keeps precision and never shows non-zero as zero", () => {
+    assert.equal(formatDecimalDisplay("24999.834525573635"), "24,999.834525");
+    assert.equal(formatDecimalDisplay("0.0000001"), "0.0000001");
+    assert.equal(formatDecimalDisplay("-42.000009"), "−42.000009");
+    assert.equal(formatDecimalDisplay(null), "未確認");
+    assert.equal(formatDecimalDisplay("not-a-number"), "未確認");
+    assert.equal(formatQuantityDisplay("0.0004", "0.001"), "0.0004");
+    assert.equal(formatQuantityDisplay("12.34567", "0.001"), "12.345");
+    assert.notEqual(formatQuantityDisplay("0.0004", "0.001"), "0");
 });
 
 test("formatAge formats ranges", () => {

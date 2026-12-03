@@ -6,6 +6,7 @@ import {
     readHyroObservationReadModel,
     validateHyroObservationReadModel,
 } from "./hyroObservationReadApi.js";
+import { buildHyroObservationView } from "./hyroObservationViewModel.js";
 
 function baseModel() {
     return {
@@ -129,8 +130,28 @@ test("read failure surfaces safe error codes", async () => {
     });
     assert.equal(failed.code, "HYRO_OBSERVATION_STATE_NOT_FOUND");
 
+    const unauthorized = await readHyroObservationReadModel({
+        request: async () => response({ ok: false, error: { code: "UNAUTHORIZED" } }, { ok: false, status: 401 }),
+    });
+    assert.deepEqual(unauthorized, { ok: false, status: 401, code: "HYRO_OBSERVATION_UNAUTHORIZED" });
+
     const network = await readHyroObservationReadModel({
         request: async () => { throw new Error("boom"); },
     });
     assert.equal(network.code, "HYRO_OBSERVATION_NETWORK_FAILED");
+});
+
+test("partial and unknown completeness never become an empty or zero claim", () => {
+    const partial = baseModel();
+    partial.account.completeness.positions = "PARTIAL";
+    partial.account.completeness.conditionalOpenOrders = "UNKNOWN";
+    partial.freshness = "STALE";
+    partial.stale = true;
+    const validated = validateHyroObservationReadModel(partial);
+    assert.ok(validated);
+    const view = buildHyroObservationView(validated);
+    assert.equal(view.account.positionsState, "部分取得");
+    assert.match(view.account.conditionalOrdersState, /不明/);
+    assert.equal(view.stale, true);
+    assert.match(view.freshnessText, /STALE/);
 });

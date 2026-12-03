@@ -28,8 +28,8 @@ function AccountSwitch() {
     return (
         <section className="hyro-trial-switch" data-testid="trading-account-switch">
             <div>
-                <span>取引口座 / TRADING ACCOUNT</span>
-                <small>画面の表示対象だけを切り替えます。稼働先・注文権限は変更しません。</small>
+                <span>表示口座 / VIEW ACCOUNT</span>
+                <small>画面の表示対象だけを切り替えます。稼働先・注文権限・BOT設定は変更しません。</small>
             </div>
             <div aria-label="取引口座" className="hyro-trial-switch__buttons" role="group">
                 <button
@@ -175,17 +175,56 @@ function FinalPreparation({ operator }) {
     );
 }
 
-function HyroTrialPanel() {
-    const operator = useHyroTrialOperator();
+function HyroPropHeader() {
     return (
-        <div className="terminal-panel operation-console hyro-trial-console" data-testid="hyro-trial-operator-panel">
-            <header className="hyro-trial-hero"><span>FEATURE-GATED · SAMPLE SIMULATION ONLY</span><h2>HyroTrader 無料トライアル発行前シミュレーション</h2><p>この画面は架空データ専用です。実口座、公式ルール、MCP再照会、取引権限へ接続しません。</p></header>
-            <HyroObservationSnapshotPanel />
+        <header className="hyro-trial-hero hyro-prop-hero">
+            <span>READ-ONLY OBSERVATION · 公式取得済み・保存観測</span>
+            <h2>HyroTrader / PROP口座</h2>
+            <p>
+                公式に取得・保存した観測（閲覧専用）と、合成検証・未接続項目を領域ごとに分離して表示します。
+                この画面から注文・取消・決済・BOT操作・MCP再照会は行いません。
+            </p>
+            <p className="hyro-prop-hero__scope">
+                上部の共通ヘッダー（BOT / BROWSER WS / STRATEGY LOOP / MODE / CAPABILITY）は
+                共通実行基盤（KuCoin側を含む）の状態です。Hyroの接続・観測状態ではありません。
+            </p>
+            <p className="hyro-prop-hero__operations">
+                この画面で実行できる操作: 保存済み観測の再読込（GET）のみ。
+            </p>
+        </header>
+    );
+}
+
+function SampleSimulationPreview({ operator }) {
+    return (
+        <section
+            className="hyro-sample-preview"
+            data-testid="hyro-sample-preview"
+            aria-label="開発用サンプル接続・設定・START（隔離プレビュー）"
+        >
+            <header className="hyro-sample-preview__header">
+                <span>DEVELOPMENT PREVIEW ONLY — 本番通常表示ではありません</span>
+                <h3>サンプル接続・戦略設定・START（架空データ / 外部通信なし）</h3>
+                <p>
+                    この領域は隔離プレビューでのみ表示されます。実Hyro口座・実注文・MCP再照会には接続しません。
+                </p>
+            </header>
             <div className="hyro-trial-grid">
                 <ChallengeSelection operator={operator} />
                 <Settings operator={operator} />
                 <FinalPreparation operator={operator} />
             </div>
+        </section>
+    );
+}
+
+function HyroTrialPanel() {
+    const operator = useHyroTrialOperator();
+    return (
+        <div className="terminal-panel operation-console hyro-trial-console" data-testid="hyro-trial-operator-panel">
+            <HyroPropHeader />
+            <HyroObservationSnapshotPanel />
+            {HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW && <SampleSimulationPreview operator={operator} />}
         </div>
     );
 }

@@ -313,3 +313,79 @@
     font-size: 12px;
     margin: 8px 0 0;
 }
+
+/* CC read-only PROP observation organization. Kept separate from the
+   saved-snapshot panel styles above so the newer SAVED_SNAPSHOT UI is preserved. */
+.hyro-prop-hero__scope {
+    background: rgba(255, 255, 255, .04);
+    border-left: 3px solid #7fd4ff;
+    color: #cfe7f5;
+    margin-top: 10px;
+    padding: 8px 10px;
+}
+.hyro-prop-hero__operations {
+    background: rgba(38, 176, 120, .12);
+    border: 1px solid rgba(72, 214, 150, .4);
+    color: #baf5df;
+    margin-top: 10px;
+    padding: 8px 10px;
+}
+.hyro-observation__summary {
+    background: rgba(255, 255, 255, .035);
+    border: 1px solid rgba(135, 178, 205, .22);
+    margin: 14px 0;
+    padding: 12px 14px;
+}
+.hyro-observation__summary h4 { color: #bfe2f5; font-size: 13px; margin: 0 0 8px; }
+.hyro-observation__summary ul { color: #ffd68b; font-size: 12px; margin: 0; padding-left: 18px; }
+.hyro-observation__summary li + li { margin-top: 4px; }
+.hyro-readonly-grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hyro-readonly-section {
+    background: rgba(16, 40, 59, .45);
+    border: 1px solid rgba(117, 180, 220, .24);
+    border-radius: 10px;
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    padding: 14px;
+}
+.hyro-readonly-section__header { align-items: flex-start; display: flex; gap: 10px; justify-content: space-between; }
+.hyro-readonly-section__header h4 { color: #e7f5ff; font-size: 14px; margin: 0; }
+.hyro-readonly-section__state { color: #9bf0c6; font-size: 12px; overflow-wrap: anywhere; text-align: right; }
+.hyro-readonly-section__meta { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hyro-readonly-section__meta div { background: rgba(255, 255, 255, .035); border: 1px solid rgba(135, 178, 205, .16); padding: 8px; }
+.hyro-readonly-section__meta dt { color: #8eaabc; font-size: 11px; margin-bottom: 3px; }
+.hyro-readonly-section__meta dd { color: #e7f5ff; margin: 0; overflow-wrap: anywhere; }
+.hyro-readonly-section__metrics { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hyro-readonly-section__metrics > div { background: rgba(255, 255, 255, .035); border: 1px solid rgba(135, 178, 205, .16); min-width: 0; padding: 8px; }
+.hyro-readonly-section__metrics span { color: #8eaabc; display: block; font-size: 11px; margin-bottom: 3px; }
+.hyro-readonly-section__metrics strong { color: #e7f5ff; overflow-wrap: anywhere; }
+.hyro-readonly-section__missing { color: #ffc77a; font-size: 12px; margin: 0; padding-left: 18px; }
+.hyro-readonly-section__missing li + li { margin-top: 3px; }
+.hyro-observation__technical { background: rgba(7, 20, 34, .55); border: 1px solid rgba(117, 180, 220, .24); border-radius: 8px; margin-top: 14px; padding: 10px 12px; }
+.hyro-observation__technical summary { color: #9fc3d8; cursor: pointer; font-size: 12px; font-weight: 700; }
+.hyro-observation__technical .hyro-trial-definition-grid { margin-top: 10px; }
+.hyro-observation__technical code { overflow-wrap: anywhere; }
+.hyro-sample-preview {
+    background: rgba(255, 120, 120, .05);
+    border: 2px dashed rgba(255, 160, 120, .6);
+    border-radius: 12px;
+    display: grid;
+    gap: 14px;
+    margin-top: 18px;
+    padding: 16px;
+}
+.hyro-sample-preview__header { display: grid; gap: 4px; }
+.hyro-sample-preview__header span { color: #ffb38a; font-size: 11px; font-weight: 800; letter-spacing: .1em; }
+.hyro-sample-preview__header h3 { color: #ffe3d1; font-size: 15px; margin: 0; }
+.hyro-sample-preview__header p { color: #d9b9a9; font-size: 12px; margin: 0; }
+
+@media (max-width: 900px) {
+    .hyro-readonly-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+    .hyro-readonly-section__meta,
+    .hyro-readonly-section__metrics { grid-template-columns: 1fr; }
+    .hyro-readonly-section__header { flex-direction: column; }
+    .hyro-readonly-section__state { text-align: left; }
+}
