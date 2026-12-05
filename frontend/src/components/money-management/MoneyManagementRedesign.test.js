@@ -5,20 +5,21 @@ import test from "node:test";
 const readSource = (name) =>
     readFile(new URL(`./${name}`, import.meta.url), "utf8");
 
-test("NORMAL configuration workspace exposes all seven MM cards", async () => {
+test("NORMAL configuration workspace exposes all eight organized MM cards", async () => {
     const source = await readSource("MoneyManagementConfigurationWorkspace.jsx");
     for (const title of [
-        "BASIC MM",
+        "RISK CONTROL",
         "SMALL ACCOUNT MM",
         "POSITION SIZING",
         "KELLY CRITERION",
         "BALSARA RISK OF RUIN",
         "ACCOUNT SURVIVAL MM",
+        "EMERGENCY / FAIL-CLOSED",
         "ADVANCED MM",
     ]) {
         assert.match(source, new RegExp(title));
     }
-    for (const group of ["ACTIVE MONEY MANAGEMENT", "CAPITAL &amp; SIZING", "ANALYTICS / FUTURE"]) {
+    for (const group of ["RISK CONTROL", "CAPITAL &amp; SIZING", "ADVANCED MM / FUTURE"]) {
         assert.match(source, new RegExp(group));
     }
     assert.match(source, /RUNTIME EFFECTIVE（実行時適用）[\s\S]*?UNKNOWN/);
@@ -125,9 +126,10 @@ test("design reconciliation exposes compact explanations, interactions, preview 
     assert.match(risk, /ALL RISK GAUGES/);
 });
 
-test("configuration dual-profile refinement keeps seven independent NORMAL cards", async () => {
+test("configuration dual-profile refinement keeps eight independent NORMAL cards", async () => {
     const source = await readSource("MoneyManagementConfigurationWorkspace.jsx");
-    assert.equal([...source.matchAll(/cardId="[^"]+"/g)].length, 7);
+    assert.equal([...source.matchAll(/cardId="[^"]+"/g)].length, 8);
+    for (const group of ["RISK CONTROL", "CAPITAL &amp; SIZING", "ACCOUNT SURVIVAL MM", "EMERGENCY / FAIL-CLOSED", "ADVANCED MM"]) assert.match(source, new RegExp(group));
     assert.match(source, /data-config-card=\{cardId\}/);
     assert.match(source, /<details className="mm-config-accordion"/);
     assert.doesNotMatch(source, /exclusive|activeAccordion|setActiveAccordion/);

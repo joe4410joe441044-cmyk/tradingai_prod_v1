@@ -148,9 +148,9 @@ export default function MoneyManagementConfigurationWorkspace({
             <div className="mm-config-group-heading" data-config-group-heading="active">
                 <div>
                     <span>GROUP 1</span>
-                    <h2>ACTIVE MONEY MANAGEMENT</h2>
+                    <h2>RISK CONTROL</h2>
                 </div>
-                <p>日常運用の基本設定、少額口座保護、口座存続機能</p>
+                <p>日次・週次・月次損失、最大DD、取引リスクをDraftで編集</p>
             </div>
 
             <AccordionCard
@@ -159,7 +159,7 @@ export default function MoneyManagementConfigurationWorkspace({
                 meta={`REV ${interaction.configuration.revision}`}
                 state={headerState}
                 summary={`Risk ${readValue(configuration, "riskPerTradePercent") ?? "UNKNOWN"}% / Daily ${readValue(configuration, "dailyBlockPercent") ?? "UNKNOWN"}% / DD ${readValue(configuration, "maximumDrawdownPercent") ?? "UNKNOWN"}%`}
-                title="BASIC MM" titleJa="基本資金管理"
+                title="RISK CONTROL" titleJa="リスク制御"
             >
                 <MoneyManagementConfigurationCard
                     authoritativeConfiguration={configuration}
@@ -170,7 +170,7 @@ export default function MoneyManagementConfigurationWorkspace({
                     onSave={moneyManagement.saveConfiguration}
                     sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.CORE]}
                     showActions={false}
-                    title="BASIC MM" titleJa="基本資金管理"
+                    title="RISK CONTROL" titleJa="リスク制御"
                 />
             </AccordionCard>
 
@@ -230,7 +230,7 @@ export default function MoneyManagementConfigurationWorkspace({
             <div className="mm-config-group-heading" data-config-group-heading="analytics">
                 <div>
                     <span>GROUP 3</span>
-                    <h2>ANALYTICS / FUTURE</h2>
+                    <h2>ADVANCED MM / FUTURE</h2>
                 </div>
                 <p>未実装の分析機能。現在はREAD ONLY / NOT IMPLEMENTED</p>
             </div>
@@ -296,7 +296,25 @@ export default function MoneyManagementConfigurationWorkspace({
                 </div>
             </AccordionCard>
 
-            <AccordionCard cardId="advanced-mm" icon="07" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM" titleJa="高度資金管理">
+            <AccordionCard
+                cardId="emergency-fail-closed"
+                icon="07"
+                meta="RUNTIME AUTHORITY · READ ONLY"
+                summary="Emergency Stop / Authority / fail-closed boundaries"
+                state={{ ...headerState, mode: "READ ONLY" }}
+                title="EMERGENCY / FAIL-CLOSED" titleJa="緊急停止・安全側制御"
+            >
+                <div className="mm-operation-notice mm-operation-notice--danger">
+                    <strong>EXECUTION SAFETY IS NOT CONFIGURED HERE</strong>
+                    <p>
+                        Emergency Stop、Execution Authority、Pending Order Guard、Position Guardは
+                        独立したRuntime Authorityです。この画面は状態を推測せず、MM設定保存で解除・上書きしません。
+                    </p>
+                    <MoneyManagementZoneBadge label={headerState.blocked ? "BLOCKED" : "AUTHORITY CHECK REQUIRED"} zone={headerState.blocked ? "DANGER_ZONE" : "UNKNOWN"} />
+                </div>
+            </AccordionCard>
+
+            <AccordionCard cardId="advanced-mm" icon="08" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM" titleJa="高度資金管理">
                 <MetricList rows={advancedRows} />
                 <p className="mm-current-field__note">
                     Backend config responseに存在しない高度設定はUNKNOWNです。

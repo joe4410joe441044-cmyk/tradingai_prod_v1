@@ -20,7 +20,7 @@ test("Money Management shell defines the complete R1 card layout", () => {
 test("page composes the five authoritative workspaces and profile selector", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     for (const expected of [
-        "MoneyManagementHeader", "MoneyManagementMasterControlStatusPanel", "MoneyManagementOverviewWorkspace",
+        "MoneyManagementHeader", "MoneyManagementPriorityStatus", "MoneyManagementMasterControlStatusPanel", "MoneyManagementOverviewWorkspace",
         "MoneyManagementConfigurationWorkspace", "MoneyManagementPropTabWorkspace",
         "MoneyManagementMonitoringWorkspace",
         "MoneyManagementAnalysisWorkspace", "createCurrentConfigurationViewModel",
@@ -36,7 +36,7 @@ test("page composes the five authoritative workspaces and profile selector", asy
 test("page renders active MM status and five tabs before isolated workspaces", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     const markers = [
-        "<MoneyManagementHeader", "<MoneyManagementMasterControlStatusPanel",
+        "<MoneyManagementHeader", "<MoneyManagementPriorityStatus", "<MoneyManagementMasterControlStatusPanel",
         "<nav aria-label=\"Money Management sections\" className=\"mm-tabs\" role=\"tablist\">",
         "className=\"mm-tab-panel\"",
     ];
@@ -47,9 +47,24 @@ test("page renders active MM status and five tabs before isolated workspaces", a
     }
 });
 
+test("priority status separates MM state, trading authority, capital, risk and root blocker", async () => {
+    const source = await readSource("../components/money-management/MoneyManagementPriorityStatus.jsx");
+    for (const label of ["MM STATUS", "TRADING STATUS", "MODE", "ACCOUNT CAPITAL", "RISK PER TRADE", "DAILY LOSS LIMIT", "MAXIMUM DRAWDOWN", "ACTIVE MM RULES", "ROOT BLOCKER"]) {
+        assert.match(source, new RegExp(label));
+    }
+    assert.match(source, /MM OFFはTRADING READYを意味しません/);
+    assert.match(source, /current\?\.freshness === "FRESH"/);
+    assert.doesNotMatch(source, /fetch\(|saveConfiguration|placeOrder|createOrder/);
+});
+
 test("five-tab navigation preserves ARIA selection and keyboard operation", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     for (const expected of ["role=\"tablist\"", "role=\"tab\"", "role=\"tabpanel\"", "aria-selected", "aria-controls", "ArrowLeft", "ArrowRight", "Home", "End", "tabIndex"]) assert.match(source, new RegExp(expected));
+});
+
+test("configuration interaction remains draft-only until explicit Save", async () => {
+    const source = await readSource("./MoneyManagementPage.jsx");
+    assert.match(source, /useMoneyManagement\(\{ allowDraftPersistence: false \}\)/);
 });
 
 test("PROP profile uses a dedicated Overview and never receives NORMAL MM gauges", async () => {

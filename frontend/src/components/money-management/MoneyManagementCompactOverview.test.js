@@ -14,7 +14,7 @@ test("NORMAL Overview preserves the independent two-column and full-width visual
     assert.match(workspace, /MoneyManagementNormalVisualOverview/);
     for (const label of ["MM CONFIGURATION", "MM EFFECT &amp; RISK", "POSITION SIZING FLOW", "BEFORE / AFTER RISK", "ACCOUNT SURVIVAL MM", "TECHNICAL PROVENANCE &amp; AUDIT"]) assert.match(visual, new RegExp(label));
     assert.doesNotMatch(`${workspace}${visual}`, /MM STATUS SUMMARY/);
-    assert.match(risk, /model\.main\.map/);
+    assert.match(risk, /priorityIds/);
     assert.match(risk, /data-available=\{percent !== null\}/);
     assert.match(risk, /UNKNOWNは0%として描画しません/);
     assert.match(styles, /align-items: start/);
@@ -62,7 +62,7 @@ test("EXAMPLE mode is explicit, isolated, resets animation children, and never i
     assert.match(visual, /EXAMPLE（説明用）/);
     assert.match(visual, /実口座・保存設定・Runtime・注文へ反映しない説明専用データ/);
     assert.match(visual, /key=\{`position-\$\{visualMode\}`\}/);
-    assert.match(visual, /key=\{`comparison-\$\{visualMode\}`\}/);
+    assert.match(visual, /key="comparison-primary"/);
     assert.match(visual, /key=\{`survival-\$\{visualMode\}`\}/);
     assert.match(visual, /Position Quantity[\s\S]*value: "未算出"[\s\S]*SPEC REQUIRED/);
     assert.match(comparison, /const EXAMPLE_ROW/);
@@ -92,11 +92,11 @@ test("PROP Overview is dedicated, read-only, and never receives NORMAL visual co
     assert.doesNotMatch(prop, /MoneyManagementNormalVisualOverview|MoneyManagementCompactRiskVisualization|placeOrder|createOrder|saveConfiguration|fetch\(/);
 });
 
-test("Phase 4 visualization starts compact and mounts exactly one selected animation", async () => {
+test("Phase 4 visualization starts compact and mounts one selected explanatory animation", async () => {
     const visual = await readSource("MoneyManagementNormalVisualOverview.jsx");
     assert.match(visual, /const \[activeVisualization, setActiveVisualization\] = useState\(null\)/);
     assert.match(visual, /setActiveVisualization\(\(active\) => active === id \? null : id\)/);
-    for (const id of ["position", "comparison", "survival"]) {
+    for (const id of ["position", "survival"]) {
         assert.match(visual, new RegExp(`activeVisualization === "${id}"`));
     }
     assert.match(visual, /aria-expanded=\{activeVisualization === choice\.id\}/);

@@ -493,8 +493,8 @@ export function createRiskGaugeViewModel({
     }),
     gauge({
       id: "exposure",
-      label: "Exposure",
-      labelJa: "エクスポージャー",
+      label: "Capital Usage / Exposure",
+      labelJa: "資金使用率・エクスポージャー",
       group: MM_GAUGE_GROUP.LIMIT_UTILIZATION,
       unit: "%",
       configured: configuredOrNull(configuration, "totalExposurePercent"),

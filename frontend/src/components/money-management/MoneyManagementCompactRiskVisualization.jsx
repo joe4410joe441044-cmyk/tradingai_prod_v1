@@ -64,13 +64,17 @@ function CompactRiskCard({ gauge }) {
 }
 
 export default function MoneyManagementCompactRiskVisualization({ model }) {
+    const priorityIds = ["daily-loss", "maximum-drawdown", "risk-per-trade", "exposure"];
+    const priority = priorityIds.map((id) => model.main.find((gauge) => gauge.id === id)).filter(Boolean);
+    const secondary = model.main.filter((gauge) => !priorityIds.includes(gauge.id));
     return (
         <section aria-label="Compact MM Risk Dashboard" className="mm-compact-risk-dashboard">
             <header className="mm-compact-risk-dashboard__header">
                 <div><h3>RISK GAUGES（リスク指標）</h3><p>CurrentとLimit utilizationを分離。UNKNOWNは0%として描画しません。</p></div>
                 <span>FRESHNESS {model.freshness}</span>
             </header>
-            <div className="mm-compact-risk-grid">{model.main.map((gauge) => <CompactRiskCard gauge={gauge} key={gauge.id} />)}</div>
+            <div className="mm-compact-risk-grid mm-compact-risk-grid--priority">{priority.map((gauge) => <CompactRiskCard gauge={gauge} key={gauge.id} />)}</div>
+            {secondary.length > 0 && <details className="mm-visual-details"><summary>OTHER RISK INDICATORS（その他の指標）</summary><div className="mm-compact-risk-grid">{secondary.map((gauge) => <CompactRiskCard gauge={gauge} key={gauge.id} />)}</div></details>}
         </section>
     );
 }

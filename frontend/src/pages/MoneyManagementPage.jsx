@@ -5,6 +5,7 @@ import MoneyManagementHeader from "../components/money-management/MoneyManagemen
 import MoneyManagementMasterControlStatusPanel from "../components/money-management/MoneyManagementMasterControlStatusPanel";
 import MoneyManagementMonitoringWorkspace from "../components/money-management/MoneyManagementMonitoringWorkspace";
 import MoneyManagementOverviewWorkspace from "../components/money-management/MoneyManagementOverviewWorkspace";
+import MoneyManagementPriorityStatus from "../components/money-management/MoneyManagementPriorityStatus";
 import MoneyManagementPropTabWorkspace from "../components/money-management/MoneyManagementPropTabWorkspace";
 import MoneyManagementProfileSelector from "../components/money-management/MoneyManagementProfileSelector";
 import MoneyManagementSimulationWorkspace from "../components/money-management/MoneyManagementSimulationWorkspace";
@@ -33,7 +34,10 @@ function readTradeSettingsRevision() {
 }
 
 export default function MoneyManagementPage() {
-    const moneyManagement = useMoneyManagement();
+    // Configuration controls are draft-only until the operator explicitly
+    // selects Save Configuration. Profile/tab/slider interaction must never
+    // auto-persist or mutate Runtime authority.
+    const moneyManagement = useMoneyManagement({ allowDraftPersistence: false });
     const [selection, setSelection] = useState(null);
     const [profile, setProfile] = useState(MM_PROFILE.NORMAL_TRADING);
     const [tab, setTab] = useState("OVERVIEW");
@@ -69,13 +73,17 @@ export default function MoneyManagementPage() {
         <main className="mi-page mm-page">
             <MoneyManagementHeader header={viewModel.header} onRefresh={refresh} refresh={interaction.refresh} />
             {viewModel.banner && viewModel.state !== "UNAVAILABLE" && <p className={["mm-page__state", `mm-page__state--${viewModel.state.toLowerCase()}`].join(" ")} role="status">{viewModel.banner}</p>}
-            <MoneyManagementMasterControlStatusPanel displayState={viewModel.state} isProp={isProp} moneyManagement={moneyManagement} />
             <MoneyManagementProfileSelector effectiveProfile={moneyManagement.rawStatus?.profile ?? moneyManagement.rawStatus?.accountContext ?? "UNKNOWN"} freshness={current.freshness} mode={moneyManagement.rawStatus?.mode ?? "UNKNOWN"} onChange={setProfile} profile={profile} />
+            <MoneyManagementPriorityStatus configuration={moneyManagement.configuration} current={current} profile={profile} status={moneyManagement.status} />
+            <details className="mm-master-disclosure">
+                <summary>SAVED / EFFECTIVE / EXECUTED DETAILS（Authority詳細）</summary>
+                <MoneyManagementMasterControlStatusPanel displayState={viewModel.state} isProp={isProp} moneyManagement={moneyManagement} />
+            </details>
             <nav aria-label="Money Management sections" className="mm-tabs" role="tablist">
                 {TABS.map((entry, index) => <button aria-controls={`mm-panel-${entry.id.toLowerCase()}`} aria-selected={tab === entry.id} className={tab === entry.id ? "mm-tabs__button is-selected" : "mm-tabs__button"} data-tab={entry.id.toLowerCase()} id={`mm-tab-${entry.id.toLowerCase()}`} key={entry.id} onClick={() => selectTab(entry.id)} onKeyDown={(event) => onTabKeyDown(event, index)} ref={(node) => { tabRefs.current[index] = node; }} role="tab" tabIndex={tab === entry.id ? 0 : -1} type="button"><strong>{entry.label}</strong><span>（{entry.labelJa}）</span></button>)}
             </nav>
             <section aria-label={`${tab} panel`} aria-labelledby={`mm-tab-${tab.toLowerCase()}`} className="mm-tab-panel" id={`mm-panel-${tab.toLowerCase()}`} role="tabpanel">
-                {tab === "OVERVIEW" && <MoneyManagementOverviewWorkspace applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} />}
+                {tab === "OVERVIEW" && <MoneyManagementOverviewWorkspace applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} monitoring={monitoring} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} viewAuthority={viewAuthority} />}
                 {isProp && tab !== "OVERVIEW" && <MoneyManagementPropTabWorkspace survival={survival} tab={tab} />}
                 {!isProp && tab === "CONFIGURATION" && <MoneyManagementConfigurationWorkspace configuration={moneyManagement.configuration} draft={moneyManagement.configurationDraft} interaction={interaction} moneyManagement={moneyManagement} status={moneyManagement.status} survival={survival} />}
                 {!isProp && tab === "MONITORING" && <MoneyManagementMonitoringWorkspace current={current} gauges={gauges} monitoring={monitoring} onSelect={(authority) => setSelection(requireViewAuthority(authority))} profile={profile} runtime={moneyManagement.status} viewAuthority={viewAuthority} viewModel={viewModel} />}

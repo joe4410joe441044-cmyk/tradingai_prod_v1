@@ -63,6 +63,15 @@ function sliderValue(value, slider) {
         : slider.min;
 }
 
+function differenceText(before, after, unit = "") {
+    if (before === after) return "NO CHANGE";
+    const beforeNumber = typeof before === "string" && before !== "" ? +before : NaN;
+    const afterNumber = typeof after === "string" && after !== "" ? +after : NaN;
+    if (!Number.isFinite(beforeNumber) || !Number.isFinite(afterNumber)) return "CHANGED";
+    const difference = afterNumber - beforeNumber;
+    return `${difference > 0 ? "+" : ""}${difference.toFixed(3).replace(/\.?0+$/, "")}${unit ? ` ${unit}` : ""}`;
+}
+
 function ConfigurationField({
     disabled,
     error,
@@ -122,7 +131,10 @@ function ConfigurationField({
                             inputMode={inputMode}
                             onChange={(event) => onChange({ [field.key]: event.target.value })}
                             spellCheck="false"
-                            type="text"
+                            max={SLIDER_CONFIG[field.key]?.max}
+                            min={SLIDER_CONFIG[field.key]?.min}
+                            step={SLIDER_CONFIG[field.key]?.step ?? (field.type === "integer" ? "1" : "any")}
+                            type={field.type === "symbol" ? "text" : "number"}
                             value={value ?? ""}
                         />
                         {SLIDER_CONFIG[field.key]?.unit && <span>{SLIDER_CONFIG[field.key].unit}</span>}
@@ -148,6 +160,11 @@ function ConfigurationField({
                         </div>
                     )}
                     {FIELD_EXPLANATION[field.key] && <p className="mm-field-explanation">{FIELD_EXPLANATION[field.key]}</p>}
+                    <dl className="mm-field-impact" aria-label={`${field.label} before and after`}>
+                        <div><dt>BEFORE</dt><dd>{authoritativeValue ?? "UNKNOWN"}</dd></div>
+                        <div><dt>AFTER</dt><dd>{value ?? "UNKNOWN"}</dd></div>
+                        <div><dt>DIFFERENCE</dt><dd>{differenceText(authoritativeValue, value, SLIDER_CONFIG[field.key]?.unit)}</dd></div>
+                    </dl>
                     {error && <p className="mm-field-error" id={errorId}>{error}</p>}
                 </div>
             )}
