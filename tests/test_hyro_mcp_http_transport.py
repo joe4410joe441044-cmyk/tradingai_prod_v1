@@ -562,6 +562,43 @@ def test_tool_reported_error_classifies_upstream_hint_as_low_confidence():
     assert "upstream temporarily unavailable" not in repr(classification)
 
 
+def test_tool_reported_error_keeps_allowlisted_hint_without_message():
+    raw = "Challenge lookup failed for secret-trial-id"
+    subject, _ = diagnostic_transport({
+        "isError": True,
+        "structuredContent": {"message": raw},
+    })
+
+    with pytest.raises(HyroMcpHttpError, match="HYRO_MCP_TOOL_REPORTED_ERROR") as captured:
+        subject.call_tool_object("list_challenges", {})
+
+    classification = captured.value.classification
+    assert classification.category == "ACCOUNT_OR_STAGE"
+    assert classification.confidence == "LOW"
+    assert classification.evidence == (
+        "MCP_TOOL_IS_ERROR", "MESSAGE_HINT", "HINT_CHALLENGE",
+    )
+    rendered = repr(classification) + str(classification.as_safe_dict())
+    assert raw not in rendered
+    assert "secret-trial-id" not in rendered
+
+
+def test_tool_reported_error_without_matching_stem_stays_unknown():
+    subject, _ = diagnostic_transport({
+        "isError": True,
+        "content": [{"type": "text", "text": "not a classified failure"}],
+    })
+
+    with pytest.raises(HyroMcpHttpError) as captured:
+        subject.call_tool_object("list_challenges", {})
+
+    classification = captured.value.classification
+    assert classification.category == "UNKNOWN"
+    assert classification.confidence == "NONE"
+    assert classification.evidence == ("MCP_TOOL_IS_ERROR",)
+    assert "not a classified failure" not in repr(classification)
+
+
 def test_tool_reported_error_without_safe_code_stays_unknown():
     subject, _ = diagnostic_transport({"isError": True})
 

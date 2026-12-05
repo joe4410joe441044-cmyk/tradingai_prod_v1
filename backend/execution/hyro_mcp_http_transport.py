@@ -104,6 +104,49 @@ _ERROR_CODE_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 _ERROR_CODE_FIELDS = ("code", "errorCode", "error_code", "retCode", "ret_code")
 _ERROR_MESSAGE_FIELDS = ("message", "error", "reason", "detail")
 _MAX_ERROR_SIGNAL_CHARS = 4096
+_HINT_STEMS = (
+    ("scope", "HINT_SCOPE"),
+    ("permission", "HINT_PERMISSION"),
+    ("unauthor", "HINT_UNAUTHOR"),
+    ("forbidden", "HINT_FORBIDDEN"),
+    ("rate limit", "HINT_RATE_LIMIT"),
+    ("rate_limit", "HINT_RATE_LIMIT"),
+    ("too many", "HINT_TOO_MANY"),
+    ("invalid", "HINT_INVALID"),
+    ("param", "HINT_PARAM"),
+    ("argument", "HINT_ARGUMENT"),
+    ("required", "HINT_REQUIRED"),
+    ("account", "HINT_ACCOUNT"),
+    ("challenge", "HINT_CHALLENGE"),
+    ("stage", "HINT_STAGE"),
+    ("trial", "HINT_TRIAL"),
+    ("unavailable", "HINT_UNAVAILABLE"),
+    ("upstream", "HINT_UPSTREAM"),
+    ("internal", "HINT_INTERNAL"),
+    ("timeout", "HINT_TIMEOUT"),
+    ("temporar", "HINT_TEMPORAR"),
+)
+_HINT_CATEGORY = {
+    "HINT_SCOPE": ERROR_CATEGORY_AUTH_SCOPE,
+    "HINT_PERMISSION": ERROR_CATEGORY_AUTH_SCOPE,
+    "HINT_UNAUTHOR": ERROR_CATEGORY_AUTH_SCOPE,
+    "HINT_FORBIDDEN": ERROR_CATEGORY_AUTH_SCOPE,
+    "HINT_RATE_LIMIT": ERROR_CATEGORY_RATE_LIMIT,
+    "HINT_TOO_MANY": ERROR_CATEGORY_RATE_LIMIT,
+    "HINT_INVALID": ERROR_CATEGORY_INVALID_ARGUMENT,
+    "HINT_PARAM": ERROR_CATEGORY_INVALID_ARGUMENT,
+    "HINT_ARGUMENT": ERROR_CATEGORY_INVALID_ARGUMENT,
+    "HINT_REQUIRED": ERROR_CATEGORY_INVALID_ARGUMENT,
+    "HINT_ACCOUNT": ERROR_CATEGORY_ACCOUNT_OR_STAGE,
+    "HINT_CHALLENGE": ERROR_CATEGORY_ACCOUNT_OR_STAGE,
+    "HINT_STAGE": ERROR_CATEGORY_ACCOUNT_OR_STAGE,
+    "HINT_TRIAL": ERROR_CATEGORY_ACCOUNT_OR_STAGE,
+    "HINT_UNAVAILABLE": ERROR_CATEGORY_PROVIDER_UNAVAILABLE,
+    "HINT_UPSTREAM": ERROR_CATEGORY_PROVIDER_UNAVAILABLE,
+    "HINT_INTERNAL": ERROR_CATEGORY_PROVIDER_UNAVAILABLE,
+    "HINT_TIMEOUT": ERROR_CATEGORY_PROVIDER_UNAVAILABLE,
+    "HINT_TEMPORAR": ERROR_CATEGORY_PROVIDER_UNAVAILABLE,
+}
 
 
 class _DuplicateJsonKey(ValueError):
@@ -502,22 +545,21 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
         )
 
     @staticmethod
-    def _category_from_text(value: str) -> str | None:
+    def _hint_label(value: str) -> str | None:
+        """First allowlisted stem. The source text is not retained."""
+
         text = value.lower()
-        if "scope" in text or "permission" in text or "unauthor" in text or "forbidden" in text:
-            return ERROR_CATEGORY_AUTH_SCOPE
-        if "rate limit" in text or "rate_limit" in text or "too many" in text:
-            return ERROR_CATEGORY_RATE_LIMIT
-        if "invalid" in text or "param" in text or "argument" in text or "required" in text:
-            return ERROR_CATEGORY_INVALID_ARGUMENT
-        if "account" in text or "challenge" in text or "stage" in text or "trial" in text:
-            return ERROR_CATEGORY_ACCOUNT_OR_STAGE
-        if (
-            "unavailable" in text or "upstream" in text or "internal" in text
-            or "timeout" in text or "temporar" in text
-        ):
-            return ERROR_CATEGORY_PROVIDER_UNAVAILABLE
+        for stem, label in _HINT_STEMS:
+            if stem in text:
+                return label
         return None
+
+    @staticmethod
+    def _category_from_text(value: str) -> str | None:
+        label = HyroMcpHttpTransport._hint_label(value)
+        if label is None:
+            return None
+        return _HINT_CATEGORY[label]
 
     @classmethod
     def _tool_error_signals(
@@ -575,15 +617,18 @@ class HyroMcpHttpTransport(HyroMcpReadTransport):
         elif isinstance(code, str):
             evidence.append("PROVIDER_ENUM_CODE")
             category = cls._category_from_text(code)
-            if category is not None:
+            hint = cls._hint_label(code)
+            if category is not None and hint is not None:
                 return HyroMcpErrorClassification(
-                    category, "MEDIUM", tuple([*evidence, "PROVIDER_CODE_HINT"]),
+                    category, "MEDIUM",
+                    tuple([*evidence, "PROVIDER_CODE_HINT", hint]),
                 )
         if message:
             category = cls._category_from_text(message)
-            if category is not None:
+            hint = cls._hint_label(message)
+            if category is not None and hint is not None:
                 return HyroMcpErrorClassification(
-                    category, "LOW", tuple([*evidence, "MESSAGE_HINT"]),
+                    category, "LOW", tuple([*evidence, "MESSAGE_HINT", hint]),
                 )
         return HyroMcpErrorClassification(
             ERROR_CATEGORY_UNKNOWN, "NONE", tuple(evidence),
