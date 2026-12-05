@@ -26,3 +26,10 @@ Configuration controls update local draft state. Persistence occurs only through
 - Preserve the active frontend symlink target as the exact rollback reference before switching releases.
 - Stop if the active release changes unexpectedly during reconciliation or if rollback cannot be guaranteed.
 
+## Deployed release
+
+- Production source commit: `159f501162efd5d869367b08f488ff45a7a89f0e`
+- Artifact: `/home/joe4410joe/tradingai_prod_v1.releases/159f501-dd-mm-ui-visual-20261205-1835/frontend-dist`
+- URL: `https://tradingai-joe.mooo.com/money-management`
+- Rollback: `/home/joe4410joe/tradingai_prod_v1.releases/af3904b-l3yjeXsD-hyro-prop-ui-latest-recon/frontend-dist`
+- Deployment changed only the frontend symlink. Backend restart count for this task is zero.

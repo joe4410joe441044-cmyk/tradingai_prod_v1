@@ -11,6 +11,7 @@
 | Backend MM/API contract regression | PASS — 108 tests, 46 subtests |
 | Git whitespace/error check | PASS |
 | Visual Playwright acceptance | PASS — 1/1 |
+| Production read-only Playwright acceptance | PASS — 1/1 |
 | Browser page errors | 0 |
 | Browser non-GET API requests | 0 |
 
@@ -33,8 +34,21 @@ The repository-wide ESLint command still reports 50 pre-existing errors and 6 wa
 - `evidence/tablet-normal-overview.png`
 - `evidence/mobile-normal-overview.png`
 - `evidence/desktop-prop-analysis.png`
+- `evidence/production-desktop-normal-overview.png`
+- `evidence/production-desktop-prop-analysis.png`
+- `evidence/production-mobile-normal-overview.png`
 
 ## Backend regression scope
 
 The selected regression covers the UI-facing API, monitoring authority, simulation, entry preview, loss configuration integration, and PROP configuration isolation. Backend source is unchanged relative to the deployed frontend base.
 
+## Production safety verification
+
+- Production URL: `https://tradingai-joe.mooo.com/money-management`
+- HTML/release SHA-256: `281f7a61e968f04512403baf1cb8d97220ed1caed0653a9289717617137bc2a2`
+- MM configuration SHA-256 before/after: `1544624935eed0f33f1f647a6bbfcedd94ca74641507367b0fc0b1563f37aea5`
+- Saved mode: PAPER revision 22 before/after.
+- Runtime: STOPPED / NONE / SIMULATION before/after.
+- Position: FLAT; pending order false; real-order authority false before/after.
+- Backend service: active with unchanged PID `121338` and unchanged start timestamp.
+- Production read-only browser acceptance recorded no page error, console error, unexpected write, or horizontal overflow.
