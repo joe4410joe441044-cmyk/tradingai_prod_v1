@@ -12,6 +12,8 @@
 | Git whitespace/error check | PASS |
 | Visual Playwright acceptance | PASS — 1/1 |
 | Production read-only Playwright acceptance | PASS — 1/1 |
+| HYRO/App/Account targeted regression | PASS — 68/68 |
+| Corrected production bundle smoke | PASS — 1/1 |
 | Browser page errors | 0 |
 | Browser non-GET API requests | 0 |
 
@@ -52,3 +54,11 @@ The selected regression covers the UI-facing API, monitoring authority, simulati
 - Position: FLAT; pending order false; real-order authority false before/after.
 - Backend service: active with unchanged PID `121338` and unchanged start timestamp.
 - Production read-only browser acceptance recorded no page error, console error, unexpected write, or horizontal overflow.
+
+## HYRO build-gate reconciliation
+
+The initial MM artifact used the generic build and omitted the HYRO build-time
+keys. It was rolled back before correction. The corrected artifact uses
+`npm run build:production`; bundle inspection confirms HYRO enabled, isolated
+preview disabled, and API base `/api`. The built artifact displays the
+AccountSwitch and preserves the MM UI with zero non-GET requests.
