@@ -177,7 +177,10 @@ export function buildHyroSavedSnapshotModel(snapshot) {
 
 export function formatSnapshotValue(metric) {
     if (!metric || typeof metric !== "object" || typeof metric.value !== "string") return "未確認";
-    return `${metric.value} ${metric.currency && metric.currency !== "UNKNOWN" ? metric.currency : ""}`.trim();
+    const currency = metric.currency && metric.currency !== "UNKNOWN" ? metric.currency : null;
+    // Never invent a currency: the source contract must provide it. When the
+    // currency is unknown, omit the unit and state that explicitly.
+    return currency ? `${metric.value} ${currency}` : `${metric.value} (CURRENCY UNKNOWN)`;
 }
 
 export function snapshotToAmsStatus(model) {
@@ -209,6 +212,16 @@ export function snapshotToAmsStatus(model) {
             universeCompleteness: selection.universeCompleteness,
             universeStatus: selection.universeStatus,
             universeInstrumentCount: selection.universeInstrumentCount,
+            universeCountIsVerifiedEmpty: selection.universeCountIsVerifiedEmpty === true,
+            accountScope: model.accountContext.accountScope,
+            propPhase: model.accountContext.propPhase,
+            stageType: model.accountContext.stageType,
+            challengeStatus: model.accountContext.challengeStatus,
+            executionVenue: model.accountContext.executionVenue,
+            officialReadVenue: model.accountContext.officialReadVenue,
+            snapshotSha256: model.snapshotSha256,
+            freshnessStatus: model.freshness.status,
+            freshnessAgeSeconds: model.freshness.ageSeconds,
             accountInstrumentAuthority: selection.accountInstrumentAuthority,
             propRuleAuthority: selection.propRuleAuthority,
             marketDataSource: selection.marketDataSource,

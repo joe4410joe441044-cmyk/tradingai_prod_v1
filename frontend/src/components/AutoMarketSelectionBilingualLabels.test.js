@@ -83,7 +83,7 @@ const renderExpanded = async () => {
         globalThis.__AMS_HOOK_INDEX__ = 0;
         let tree = module.default({ status, collapsible: true });
         // Expand every accordion through its own hook.
-        for (const index of [0, 1, 2]) globalThis.__AMS_HOOK_STORE__[index] = true;
+        for (const index of [0, 1, 2, 3]) globalThis.__AMS_HOOK_STORE__[index] = true;
         globalThis.__AMS_HOOK_INDEX__ = 0;
         tree = module.default({ status, collapsible: true });
         return renderToStaticMarkup(createElement(({ children }) => children, null, tree.props.children));
@@ -101,7 +101,8 @@ test("G6 selection control and primary labels are bilingual", async () => {
         "SELECTION CONTROL / 選定コントロール",
         "MARKET MODE / 市場モード",
         "CAPITAL SAFETY / 資金安全", "ALWAYS ON / 常時有効", "NOT OPERATOR-DISABLEABLE / 運用者による無効化不可",
-        "EXECUTION ELIGIBILITY / 実行適格性", "READ-ONLY EVALUATION / 読み取り専用評価",
+        "EXECUTION ELIGIBILITY / 実行適格性", "READ-ONLY — ELIGIBILITY ONLY / 読み取り専用 — 適格評価のみ",
+        "ORDER AUTHORITY / 注文権限", "NO / なし",
         "ACTIVE SYMBOL / 現在銘柄", "TOP CANDIDATE / 最有力候補 · PREVIEW",
         "AVAILABLE CAPITAL / 利用可能資金", "RISK BUDGET / リスク予算",
         "CURRENT REASON / 現在の理由",

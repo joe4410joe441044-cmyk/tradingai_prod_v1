@@ -74,6 +74,7 @@ export function buildAutoMarketSelectionReasons(model) {
         current: uniqueReasons([
             ...(model?.switch?.reasonCodes || []),
             ...(model?.executionEligibility?.reasonCodes || []),
+            ...(model?.providerSelection?.reasonCodes || []),
             ...(model?.reasons || []),
         ]).slice(0, 3),
     };

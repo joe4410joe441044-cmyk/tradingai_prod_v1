@@ -239,6 +239,10 @@ export function HyroTrialOperatorProvider({
     return <HyroTrialOperatorContext.Provider value={value}>{children}</HyroTrialOperatorContext.Provider>;
 }
 
+export function useOptionalHyroTrialOperator() {
+    return useContext(HyroTrialOperatorContext);
+}
+
 export function useHyroTrialOperator() {
     const context = useContext(HyroTrialOperatorContext);
     if (!context) throw new Error("HyroTrialOperatorProvider is required");

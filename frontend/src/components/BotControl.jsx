@@ -325,6 +325,8 @@ export default function BotControl({
 
     savedConfig,
 
+    autoMarketSelection = null,
+
     settingsDirty = false,
 
     settingsRevision = 0,
@@ -1766,6 +1768,7 @@ export default function BotControl({
                 botRunning={botRunning}
                 config={config}
                 savedConfig={savedConfig ?? config}
+                autoMarketSelection={autoMarketSelection}
                 settingsDirty={settingsDirty}
                 settingsRevision={settingsRevision}
                 onSaveSettings={onSaveSettings}

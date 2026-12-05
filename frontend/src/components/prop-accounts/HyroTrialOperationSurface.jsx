@@ -2,6 +2,9 @@ import { useState } from "react";
 
 import { useHyroTrialOperator } from "../../state/hyro-trial/HyroTrialOperatorContext.jsx";
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
+import { useProviderMarketSelection } from "../../hooks/useProviderMarketSelection.js";
+import ProviderMarketSelectionSummary from "../market-selection/ProviderMarketSelectionSummary.jsx";
+import AccountSwitch from "./AccountSwitch.jsx";
 import HyroObservationSnapshotPanel from "./HyroObservationSnapshotPanel.jsx";
 import "./prop-accounts.css";
 
@@ -22,37 +25,6 @@ const listLabel = (state) => ({
     INCOMPLETE: "取得不完全 — 対象なしとは判定しません",
     FAILED: "取得失敗 — 対象なしとは判定しません",
 }[state] || "未確認");
-
-function AccountSwitch() {
-    const operator = useHyroTrialOperator();
-    return (
-        <section className="hyro-trial-switch" data-testid="trading-account-switch">
-            <div>
-                <span>取引口座 / TRADING ACCOUNT</span>
-                <small>画面の表示対象だけを切り替えます。稼働先・注文権限は変更しません。</small>
-            </div>
-            <div aria-label="取引口座" className="hyro-trial-switch__buttons" role="group">
-                <button
-                    aria-pressed={operator.accountMode === "KUCOIN"}
-                    className={operator.accountMode === "KUCOIN" ? "is-selected" : ""}
-                    onClick={() => operator.selectAccountMode("KUCOIN")}
-                    type="button"
-                >通常口座 — KuCoin</button>
-                <button
-                    aria-pressed={operator.accountMode === "HYRO"}
-                    className={operator.accountMode === "HYRO" ? "is-selected" : ""}
-                    onClick={() => operator.selectAccountMode("HYRO")}
-                    type="button"
-                >PROP口座 — HyroTrader</button>
-            </div>
-            {operator.simulation.state !== "STOPPED" && (
-                <p className="hyro-trial-running-banner" data-testid="cross-account-running-banner">
-                    稼働中サンプル: {shown(operator.simulation.accountName)} / {operator.simulation.state} — 画面切替では停止しません
-                </p>
-            )}
-        </section>
-    );
-}
 
 function ChallengeSelection({ operator }) {
     const listBusy = operator.challengeList.state === "LOADING";
@@ -177,9 +149,20 @@ function FinalPreparation({ operator }) {
 
 function HyroTrialPanel() {
     const operator = useHyroTrialOperator();
+    const providerSelection = useProviderMarketSelection();
     return (
         <div className="terminal-panel operation-console hyro-trial-console" data-testid="hyro-trial-operator-panel">
             <header className="hyro-trial-hero"><span>FEATURE-GATED · SAMPLE SIMULATION ONLY</span><h2>HyroTrader 無料トライアル発行前シミュレーション</h2><p>この画面は架空データ専用です。実口座、公式ルール、MCP再照会、取引権限へ接続しません。</p></header>
+            <ProviderMarketSelectionSummary
+                mode="PROP"
+                accountContextLabel={providerSelection.accountContextLabel}
+                providerLabel={providerSelection.providerLabel}
+                status={providerSelection.status}
+                loading={providerSelection.loading}
+                unavailable={providerSelection.unavailable}
+                error={providerSelection.error}
+                historical={true}
+            />
             <HyroObservationSnapshotPanel />
             <div className="hyro-trial-grid">
                 <ChallengeSelection operator={operator} />

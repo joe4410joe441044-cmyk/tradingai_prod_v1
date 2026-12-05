@@ -57,11 +57,12 @@ test("readiness requires selected account and account-scoped valid saved setting
 });
 
 test("normal app integration is feature-gated and Hyro branch excludes production lifecycle handlers", async () => {
-    const [app, dashboard, surface, accountStatus] = await Promise.all([
+    const [app, dashboard, surface, accountStatus, accountSwitch] = await Promise.all([
         readFile(new URL("../../App.jsx", import.meta.url), "utf8"),
         readFile(new URL("../../pages/Dashboard.jsx", import.meta.url), "utf8"),
         readFile(new URL("../../components/prop-accounts/HyroTrialOperationSurface.jsx", import.meta.url), "utf8"),
         readFile(new URL("../../components/prop-accounts/HyroTrialAccountStatus.jsx", import.meta.url), "utf8"),
+        readFile(new URL("../../components/prop-accounts/AccountSwitch.jsx", import.meta.url), "utf8"),
     ]);
     assert.match(app, /HyroTrialOperatorProvider/);
     assert.match(dashboard, /HyroTrialOperationSurface/);
@@ -71,8 +72,12 @@ test("normal app integration is feature-gated and Hyro branch excludes productio
     assert.ok(dashboard.indexOf("<OperationAuthGate>") < dashboard.indexOf("<HyroTrialOperationSurface>"));
     assert.match(surface, /preview-disabled-kucoin-controls/);
     assert.match(surface, /HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW/);
-    assert.match(surface, /通常口座 — KuCoin/);
-    assert.match(surface, /PROP口座 — HyroTrader/);
+    assert.match(surface, /import AccountSwitch from "\.\/AccountSwitch\.jsx";/);
+    assert.match(surface, /<AccountSwitch \/>/);
+    assert.match(accountSwitch, /通常口座 — KuCoin/);
+    assert.match(accountSwitch, /PROP口座 — HyroTrader/);
+    assert.match(accountSwitch, /画面の表示対象だけを切り替えます/);
+    assert.doesNotMatch(accountSwitch, /authenticatedControlRequest|requestBotStop|live-order-entry|\/api\//);
     assert.match(surface, /注文を送らないシミュレーション/);
     assert.match(surface, /実Hyro START（未確認のため無効）/);
     assert.doesNotMatch(surface, /authenticatedControlRequest|requestBotStop|live-order-entry|\/api\//);

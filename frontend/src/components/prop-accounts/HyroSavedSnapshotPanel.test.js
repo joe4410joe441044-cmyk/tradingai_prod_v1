@@ -87,6 +87,7 @@ const loadPanel = async () => {
     await writeFile(apiStub, "export async function fetchHyroSavedSnapshot() { throw new Error('unexpected live fetch'); }\n", "utf8");
     await writeFile(cssStub, "export default {};\n", "utf8");
     const code = transformed.code
+        .replace('from "../../utils/appNavigation.js";', `from "${new URL("../../utils/appNavigation.js", import.meta.url).href}";`)
         .replace('from "../AutoMarketSelectionCard.jsx";', `from "${pathToFileURL(cardStub).href}";`)
         .replace('from "../../features/prop-accounts/hyroSavedSnapshotApi.js";', `from "${pathToFileURL(apiStub).href}";`)
         .replace('from "../../features/prop-accounts/hyroSavedSnapshot.js";', `from "${modelUrl}";`)
@@ -137,10 +138,52 @@ test("saved snapshot panel keeps order and execution authority at NONE", async (
     assert.doesNotMatch(html, /ORDER AUTHORITY PRESENT/);
 });
 
+test("account status keeps a compact historical selection summary and links to the common MI card", async () => {
+    const { default: Panel } = await loadPanel();
+    const html = renderToStaticMarkup(createElement(Panel, { initialSnapshot: projection() }));
+    assert.match(html, /data-testid="hyro-snapshot-market-selection-summary"/);
+    assert.match(html, /data-testid="hyro-snapshot-selection-provider">HyroTrader/);
+    assert.match(html, /data-testid="hyro-snapshot-selection-symbol">NO_EXECUTABLE_SYMBOL/);
+    assert.match(html, /data-testid="hyro-snapshot-market-intelligence-link"/);
+    assert.match(html, /href="\/market-intelligence"/);
+    assert.doesNotMatch(html, /data-testid="auto-market-selection-card"/);
+    assert.doesNotMatch(html, /data-testid="auto-market-selection-reselect"/);
+});
+
+test("saved snapshot keeps technical evidence collapsed and derives age from the observation time", async () => {
+    const { default: Panel } = await loadPanel();
+    const snapshot = projection();
+    const html = renderToStaticMarkup(createElement(Panel, { initialSnapshot: snapshot }));
+    // Evidence disclosures are collapsed by default.
+    assert.match(html, /data-testid="hyro-snapshot-completeness-details"/);
+    assert.match(html, /data-testid="hyro-snapshot-codes-details"/);
+    assert.doesNotMatch(html, /data-testid="hyro-snapshot-completeness-details"[^>]*\sopen/);
+    assert.doesNotMatch(html, /data-testid="hyro-snapshot-codes-details"[^>]*\sopen/);
+    // The preserved observation timestamp and backend freshness class remain explicit.
+    assert.match(html, /2026-11-28T07:02:20.883Z/);
+    assert.match(html, /HISTORICAL_FRESH/);
+    assert.match(html, /data-testid="hyro-snapshot-age-source"/);
+    assert.match(html, /観測時刻（OBSERVED AT）から算出/);
+    // The freshness age is not presented as a live/current observation.
+    assert.doesNotMatch(html, /CURRENT LIVE|LIVE DATA|現在のライブ口座状態です/);
+});
+
 test("saved snapshot panel rejects invalid input and does not call the API for provided snapshots", async () => {
     const { default: Panel } = await loadPanel();
     const html = renderToStaticMarkup(createElement(Panel, { initialSnapshot: projection({ provider: "KUCOIN" }) }));
     assert.match(html, /SAVED SNAPSHOT UNAVAILABLE — SNAPSHOT_PROVIDER_MISMATCH/);
     assert.match(html, /ライブHyro照会へ自動代替しません/);
     assert.doesNotMatch(html, /stub-ams-card/);
+});
+
+test("saved snapshot heading and badge cannot overlap in the CSS layout", async () => {
+    const css = await readFile(new URL("./prop-accounts.css", import.meta.url), "utf8");
+    assert.match(css, /\.hyro-trial-section > header > span:first-child/);
+    assert.match(css, /\.hyro-saved-snapshot > header\s*\{[^}]*flex-wrap/s);
+    const badge = css.match(/\.hyro-saved-snapshot \.hyro-snapshot-badge\s*\{[^}]*\}/);
+    assert.ok(badge, "saved snapshot badge rule must exist");
+    assert.match(badge[0], /flex:\s*0 0 auto/);
+    const heading = css.match(/\.hyro-trial-section > header > h3\s*\{[^}]*\}/);
+    assert.ok(heading, "saved snapshot heading rule must exist");
+    assert.match(heading[0], /min-width:\s*0/);
 });

@@ -200,6 +200,8 @@ const modelSource =
 '    };' + "\n" +
 ' };' + "\n";
 
+const providerSummaryStub = moduleUrl("export default function Summary(props){return {type:'div',props:{'data-testid':'market-selection-summary',children:['MARKET SELECTION SUMMARY',props.accountContextLabel||'']}}}");
+
 // Fixed loadComponent - stub-based, avoids brittle string replacement that breaks JSX conditionals
 const loadComponent = async () => {
     const transformed = await transformWithOxc(
@@ -224,6 +226,10 @@ const loadComponent = async () => {
             .replace(
                 'from "../money-management/MoneyManagementStatusCard.jsx";',
                 "from \"" + moduleUrl(statusCardSource) + "\";",
+            )
+            .replace(
+                'from "../market-selection/ProviderMarketSelectionSummary.jsx";',
+                `from "${providerSummaryStub}";`,
             );
         await writeFile(output, code);
         return (await import(`${pathToFileURL(output).href}?t=${Date.now()}`)).default;

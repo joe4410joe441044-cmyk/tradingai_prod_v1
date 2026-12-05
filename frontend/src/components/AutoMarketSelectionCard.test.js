@@ -284,22 +284,19 @@ test("AUTO card renders provider selection diagnostics for saved snapshots witho
             orderAuthority: false,
             reasonCodes: ["UNIVERSE_COMPLETENESS_UNKNOWN", "MM_ENTRY_LOCKED"],
         },
+        reasons: ["UNIVERSE_COMPLETENESS_UNKNOWN", "MM_ENTRY_LOCKED"],
     };
     const html = renderToStaticMarkup(createElement(Card, { status: snapshotStatus }));
+    // The saved-snapshot warning remains critical information in the primary area.
     assert.match(html, /SAVED_SNAPSHOT · NOT LIVE/);
-    assert.match(html, /PROVIDER SELECTION/);
-    assert.match(html, /HYROTRADER/);
-    assert.match(html, /UNIVERSE COMPLETENESS/);
-    assert.match(html, /ACCOUNT INSTRUMENT AUTHORITY/);
-    assert.match(html, /PROP RULE AUTHORITY/);
-    assert.match(html, /MARKET DATA SOURCE/);
-    assert.match(html, /BYBIT_DEMO_PUBLIC \/ UNAVAILABLE/);
-    assert.match(html, /LIQUIDITY STATUS/);
-    assert.match(html, /NOT_EVALUATED/);
-    assert.match(html, /MM ENTRY/);
-    assert.match(html, /LOCKED/);
     assert.match(html, /NO_EXECUTABLE_SYMBOL/);
-    assert.match(html, /NO — READ ONLY/);
-    assert.match(html, /OBSERVED AT \(UTC\)/);
+    assert.match(html, /UNIVERSE_COMPLETENESS_UNKNOWN/);
+    // Provider and technical detail live in collapsed-by-default disclosures.
+    assert.match(html, /PROVIDER &amp; MARKET DETAILS \/ プロバイダー・市場詳細/);
+    assert.match(html, /DIAGNOSTICS \/ 詳細診断/);
+    assert.ok(!html.includes("ACCOUNT INSTRUMENT AUTHORITY"),
+        "collapsed provider details must not expose the full detail grid");
+    assert.ok(!html.includes("OBSERVED AT (UTC)"),
+        "collapsed provenance must not expose the observation timestamp grid");
     assert.doesNotMatch(html, /ORDER AUTHORITY<\/span><strong[^>]*>YES/);
 });

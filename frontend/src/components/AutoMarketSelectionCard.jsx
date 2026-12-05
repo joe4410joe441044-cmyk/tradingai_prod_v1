@@ -53,9 +53,12 @@ const buildPrimaryWarnings = ({ execution, capital, freshness, selected }) => {
     if (execution.orderAuthority === true) {
         add("status-danger", bi("ORDER AUTHORITY", "注文権限"), bi("UNEXPECTED CLAIM — REVIEW REQUIRED", "想定外の権限主張 — 要確認"));
     }
+    // Keep the critical selection block reason visible even when every detail
+    // disclosure is collapsed. The execution-eligibility value itself is shown
+    // once in the primary grid and is not repeated here.
     const executionStatus = executionEvaluationLabel(execution);
     if (["INELIGIBLE", "NO_EXECUTABLE_SYMBOL", "NOT_EXECUTABLE"].includes(executionStatus)) {
-        add("status-warning", bi("EXECUTION ELIGIBILITY", "実行適格性"), bi("NOT EXECUTABLE", "実行不可"));
+        add("status-warning", bi("SELECTION BLOCK", "選定ブロック"), bi("NOT EXECUTABLE", "実行不可"));
     }
     if (String(capital.status || "").toUpperCase() === "BLOCKED") {
         add("status-danger", bi("GLOBAL MM STATUS", "グローバルMM状態"), bi("CAPITAL BLOCKED", "資金ブロック"));
@@ -112,11 +115,12 @@ const Accordion = ({ id, label, testId, expanded, onToggle, children }) => (
 );
 
 export default function AutoMarketSelectionCard({
-    status, requestedSymbol, collapsible = false,
+    status, requestedSymbol, collapsible = false, accountContextLabel = null,
     onReselect, reselectDisabled = false, reselectBusy = false, reselectReason = null,
 }) {
     const [capitalExpanded, setCapitalExpanded] = useState(false);
     const [rankingExpanded, setRankingExpanded] = useState(false);
+    const [providerExpanded, setProviderExpanded] = useState(false);
     const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(false);
     const model = buildAutoMarketSelectionModel(status, requestedSymbol);
     const top = model.topCandidate;
@@ -150,8 +154,16 @@ export default function AutoMarketSelectionCard({
     const primaryExecution = executionEvaluation === "NOT_EVALUATED" || executionEvaluation === "UNAVAILABLE"
         ? executionEvaluation
         : execution.status;
-    const activeSymbolLabel = model.activeSymbol || "NO ACTIVE SYMBOL";
+    const activeSymbolLabel = savedSnapshot
+        ? (providerSelected || "NO_EXECUTABLE_SYMBOL")
+        : (model.activeSymbol || "NO ACTIVE SYMBOL");
+    const symbolLabel = savedSnapshot
+        ? bi("SELECTED SYMBOL", "選定銘柄")
+        : bi("ACTIVE SYMBOL", "現在銘柄");
     const topCandidateLabel = top.symbol || "UNAVAILABLE";
+    // The top candidate is only meaningful when it exists and differs from the
+    // active symbol. Do not show an unavailable or duplicate PREVIEW card.
+    const showTopCandidate = present(top.symbol) && top.symbol !== activeSymbolLabel && !savedSnapshot;
     const availableCapital = execution.availableCapital ?? capital.availableCapital;
     const riskBudget = execution.riskBudget ?? capital.riskBudget;
     const currentReason = currentReasons[0] || bi("NONE REPORTED", "報告なし");
@@ -185,6 +197,9 @@ export default function AutoMarketSelectionCard({
             <div className="ams-card-header">
                 <span className="ams-card-heading">
                     <span id="ams-card-title" className="governance-card-title">{bi("AUTO MARKET SELECTION", "自動市場選定")}</span>
+                    {accountContextLabel && (
+                        <span className="ams-account-context" data-testid="ams-account-context">{accountContextLabel}</span>
+                    )}
                 </span>
                 <span className="ams-card-header-status">
                     {savedSnapshot && (
@@ -207,19 +222,23 @@ export default function AutoMarketSelectionCard({
                         <strong className={`ams-control-value ${statusClass(model.selectionMode)}`} data-testid="auto-market-selection-mode">
                             {displayAmsValue(model.selectionMode)}
                         </strong>
-                        <span className="ams-control-hint">{bi("CONFIGURED IN OPERATION PREPARATION", "運用準備で設定")}</span>
+                        <span className="ams-control-hint">
+                            {["UNAVAILABLE", "UNKNOWN", ""].includes(String(model.selectionMode || "").toUpperCase())
+                                ? bi("NOT CONFIGURED — UNAVAILABLE", "未設定 — 利用不可")
+                                : bi("CONFIGURED IN OPERATION PREPARATION", "運用準備で設定")}
+                        </span>
                     </div>
                     <div className="ams-control-cell" data-testid="auto-market-selection-capital-safety">
                         <span className="ams-control-label">{bi("CAPITAL SAFETY", "資金安全")}</span>
                         <strong className="ams-control-value status-safe">{bi("ALWAYS ON", "常時有効")}</strong>
                         <span className="ams-control-hint">{bi("NOT OPERATOR-DISABLEABLE", "運用者による無効化不可")}</span>
                     </div>
-                    <div className="ams-control-cell">
-                        <span className="ams-control-label">{bi("EXECUTION ELIGIBILITY", "実行適格性")}</span>
-                        <strong className={`ams-control-value ${statusClass(executionEvaluation)}`} data-testid="auto-market-selection-evaluation">
-                            {executionEvaluation}
+                    <div className="ams-control-cell" data-testid="auto-market-selection-order-authority">
+                        <span className="ams-control-label">{bi("ORDER AUTHORITY", "注文権限")}</span>
+                        <strong className={`ams-control-value ${execution.orderAuthority === true ? "status-danger" : "status-safe"}`}>
+                            {execution.orderAuthority === true ? bi("REVIEW REQUIRED", "要確認") : bi("NO", "なし")}
                         </strong>
-                        <span className="ams-control-hint">{bi("READ-ONLY EVALUATION", "読み取り専用評価")}</span>
+                        <span className="ams-control-hint">{bi("READ-ONLY — ELIGIBILITY ONLY", "読み取り専用 — 適格評価のみ")}</span>
                     </div>
                 </div>
             </div>
@@ -227,9 +246,11 @@ export default function AutoMarketSelectionCard({
             {/* ESSENTIAL OPERATOR VIEW — always visible */}
             <div className="ams-essential" data-testid="auto-market-selection-essential">
                 <div className="ams-primary-grid">
-                    <PrimaryCard label={bi("ACTIVE SYMBOL", "現在銘柄")} value={activeSymbolLabel} className="ams-active-symbol" />
-                    <PrimaryCard label={bi("TOP CANDIDATE", "最有力候補") + " · PREVIEW"} value={topCandidateLabel} />
-                    <PrimaryCard label={bi("EXECUTION ELIGIBILITY", "実行適格性")} value={primaryExecution} className={statusClass(primaryExecution)} />
+                    <PrimaryCard label={symbolLabel} value={activeSymbolLabel} className="ams-active-symbol" />
+                    {showTopCandidate && (
+                        <PrimaryCard label={bi("TOP CANDIDATE", "最有力候補") + " · PREVIEW"} value={topCandidateLabel} />
+                    )}
+                    <PrimaryCard label={bi("EXECUTION ELIGIBILITY", "実行適格性")} value={primaryExecution} className={statusClass(primaryExecution)} testId="auto-market-selection-evaluation" />
                     <PrimaryCard label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={capitalValue(availableCapital)} />
                     <PrimaryCard label={bi("RISK BUDGET", "リスク予算")} value={capitalValue(riskBudget)} />
                     <PrimaryCard label={bi("CURRENT REASON", "現在の理由")} value={currentReason} className="ams-current-reason" wide testId="auto-market-selection-current-reason" />
@@ -367,6 +388,52 @@ export default function AutoMarketSelectionCard({
                     </div>
                 </Accordion>
 
+                {provider && (
+                    <Accordion
+                        id="ams-provider-details"
+                        testId="auto-market-selection-provider-toggle"
+                        label={bi("PROVIDER & MARKET DETAILS", "プロバイダー・市場詳細")}
+                        expanded={providerExpanded}
+                        onToggle={() => setProviderExpanded((value) => !value)}
+                    >
+                        <div className="ams-section-grid ams-section-grid--provider" data-testid="ams-provider-selection">
+                            <div className="ams-section">
+                                <h4>{bi("ACCOUNT & VENUE", "口座・会場")}</h4>
+                                <Field label={bi("PROVIDER", "プロバイダー")} value={provider.provider} wrap />
+                                <Field label={bi("ACCOUNT CONTEXT", "口座コンテキスト")} value={provider.accountScope ? `${displayAmsValue(provider.accountScope)} / ${displayAmsValue(provider.propPhase)}` : null} wrap />
+                                <Field label={bi("STAGE TYPE", "ステージ種別")} value={provider.stageType} wrap />
+                                <Field label={bi("CHALLENGE STATUS", "チャレンジ状態")} value={provider.challengeStatus} wrap />
+                                <Field label={bi("EXECUTION VENUE", "執行会場")} value={provider.executionVenue} wrap />
+                                <Field label={bi("OFFICIAL READ VENUE", "公式読取会場")} value={provider.officialReadVenue} wrap />
+                                <Field label={bi("DATA SOURCE", "データ取得区分")} value={provider.dataSource} wrap />
+                            </div>
+                            <div className="ams-section">
+                                <h4>{bi("MARKET DATA & UNIVERSE", "市場データ・対象市場")}</h4>
+                                <Field label={bi("MARKET DATA SOURCE", "市場データ取得元")} value={providerMarketData} className={provider.marketDataAvailable === true ? "" : statusClass("UNAVAILABLE")} wrap />
+                                <Field label={bi("UNIVERSE COMPLETENESS", "対象市場の完全性")} value={providerUniverse} className={statusClass(providerUniverse)} wrap />
+                                <Field label={bi("UNIVERSE STATUS", "対象市場状態")} value={provider.universeStatus} className={statusClass(provider.universeStatus)} wrap />
+                                <Field label={bi("UNIVERSE INSTRUMENT COUNT", "対象銘柄数")} value={provider.universeInstrumentCount} />
+                                <Field label={bi("UNIVERSE VERIFIED EMPTY", "空ユニバース確認")} value={provider.universeCountIsVerifiedEmpty ? "YES" : "NO"} wrap />
+                                <Field label={bi("LIQUIDITY STATUS", "流動性状態")} value={provider.liquidityStatus} className={statusClass(provider.liquidityStatus)} wrap />
+                            </div>
+                            <div className="ams-section">
+                                <h4>{bi("CAPABILITY & AUTHORITY", "能力・権限")}</h4>
+                                <Field label={bi("SELECTION STATUS", "選定状態")} value={provider.status} className={statusClass(provider.status)} wrap />
+                                <Field label={bi("ACCOUNT INSTRUMENT AUTHORITY", "口座別銘柄権威")} value={provider.accountInstrumentAuthority || "UNAVAILABLE"} className={statusClass(provider.accountInstrumentAuthority || "UNAVAILABLE")} wrap />
+                                <Field label={bi("PROP RULE AUTHORITY", "PROPルール権威")} value={provider.propRuleAuthority || "UNAVAILABLE"} className={statusClass(provider.propRuleAuthority || "UNAVAILABLE")} wrap />
+                                <Field label={bi("MM ENTRY", "MMエントリー")} value={provider.mmEntryLocked ? "LOCKED" : "UNKNOWN"} className={provider.mmEntryLocked ? "status-danger" : "status-warning"} wrap />
+                                <Field label={bi("SELECTED SYMBOL", "選定銘柄")} value={providerSelected} className={statusClass(providerSelected)} wrap />
+                                <Field label={bi("ORDER AUTHORITY", "注文権限")} value={bi("NO — READ ONLY", "なし — 読み取り専用")} className="status-safe" wrap />
+                                <Field label={bi("EXECUTION AUTHORITY", "実行権限")} value="NONE" className="status-safe" wrap />
+                            </div>
+                        </div>
+                        <p className="ams-provider-note">
+                            UNIVERSE_COMPLETENESS=UNKNOWN の場合、0銘柄は「完全に空の適格ユニバース」ではありません。
+                            KuCoin候補やBybit全ユニバースで代替しません。
+                        </p>
+                    </Accordion>
+                )}
+
                 <Accordion
                     id="ams-diagnostics"
                     testId="auto-market-selection-diagnostics-toggle"
@@ -374,6 +441,19 @@ export default function AutoMarketSelectionCard({
                     expanded={diagnosticsExpanded}
                     onToggle={() => setDiagnosticsExpanded((value) => !value)}
                 >
+                    {savedSnapshot && (
+                        <div className="ams-section ams-section--provenance" data-testid="ams-snapshot-provenance">
+                            <h4>{bi("SNAPSHOT PROVENANCE", "スナップショット来歴")}</h4>
+                            <div className="ams-provenance-grid">
+                                <Field label={bi("OBSERVED AT (UTC)", "観測時刻")} value={provider.observedAtUtc} wrap />
+                                <Field label={bi("FRESHNESS", "鮮度")} value={provider.freshnessStatus} className={statusClass(provider.freshnessStatus)} wrap />
+                                <Field label={bi("AGE AT CAPTURE (S)", "取得時経過秒")} value={provider.freshnessAgeSeconds} />
+                                <Field label={bi("DATA SOURCE", "データ取得区分")} value={provider.dataSource} wrap />
+                                <Field label={bi("SNAPSHOT SHA256", "スナップショットSHA256")} value={provider.snapshotSha256} wrap />
+                                <Field label={bi("EXECUTION-TIME REVALIDATION", "実行時再検証")} value={provider.requiresExecutionTimeRevalidation ? "REQUIRED" : "UNKNOWN"} wrap />
+                            </div>
+                        </div>
+                    )}
                     <div className="ams-symbol-grid">
                         <Field label={bi("LAST EVALUATED", "最終評価")} value={autoRuntime.evaluatedAt} wrap />
                         <Field label={bi("SELECTION MODE", "選定モード")} value={model.selectionMode} wrap />
@@ -441,29 +521,6 @@ export default function AutoMarketSelectionCard({
                 </Accordion>
             </div>
 
-            {provider && <section className="ams-section" data-testid="ams-provider-selection">
-                <h3>{bi("PROVIDER SELECTION", "プロバイダー選定")}</h3>
-                <Field label={bi("PROVIDER", "プロバイダー")} value={provider.provider} wrap />
-                <Field label={bi("SELECTION STATUS", "選定状態")} value={provider.status} className={statusClass(provider.status)} wrap />
-                <Field label={bi("UNIVERSE COMPLETENESS", "対象市場の完全性")} value={providerUniverse} className={statusClass(providerUniverse)} wrap />
-                <Field label={bi("ACCOUNT INSTRUMENT AUTHORITY", "口座別銘柄権威")} value={provider.accountInstrumentAuthority || "UNAVAILABLE"} className={statusClass(provider.accountInstrumentAuthority || "UNAVAILABLE")} wrap />
-                <Field label={bi("PROP RULE AUTHORITY", "PROPルール権威")} value={provider.propRuleAuthority || "UNAVAILABLE"} className={statusClass(provider.propRuleAuthority || "UNAVAILABLE")} wrap />
-                <Field label={bi("MARKET DATA SOURCE", "市場データ取得元")} value={providerMarketData} className={provider.marketDataAvailable === true ? "" : statusClass("UNAVAILABLE")} wrap />
-                <Field label={bi("LIQUIDITY STATUS", "流動性状態")} value={provider.liquidityStatus} className={statusClass(provider.liquidityStatus)} wrap />
-                <Field label={bi("MM ENTRY", "MMエントリー")} value={provider.mmEntryLocked ? "LOCKED" : "UNKNOWN"} className={provider.mmEntryLocked ? "status-danger" : "status-warning"} wrap />
-                <Field label={bi("SELECTED SYMBOL", "選定銘柄")} value={providerSelected} className={statusClass(providerSelected)} wrap />
-                <Field label={bi("ORDER AUTHORITY", "注文権限")} value="NO — READ ONLY" className="status-safe" wrap />
-                {savedSnapshot && (
-                    <>
-                        <Field label={bi("DATA SOURCE", "データ取得区分")} value={provider.dataSource} className="status-warning" wrap />
-                        <Field label={bi("OBSERVED AT (UTC)", "観測時刻")} value={provider.observedAtUtc} wrap />
-                    </>
-                )}
-                <p className="ams-provider-note">
-                    UNIVERSE_COMPLETENESS=UNKNOWN の場合、0銘柄は「完全に空の適格ユニバース」ではありません。
-                    KuCoin候補やBybit全ユニバースで代替しません。
-                </p>
-            </section>}
         </section>
     );
 }

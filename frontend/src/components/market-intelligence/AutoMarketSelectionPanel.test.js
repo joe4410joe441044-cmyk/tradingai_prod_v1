@@ -9,7 +9,7 @@ import { transformWithOxc } from "vite";
 const directory = dirname(fileURLToPath(import.meta.url));
 const moduleUrl = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
 
-test("MI AUTO card receives authoritative status without a symbol fallback", async () => {
+const loadPanel = async () => {
     const source = new URL("./AutoMarketSelectionPanel.jsx", import.meta.url);
     const transformed = await transformWithOxc(await readFile(source, "utf8"), fileURLToPath(source));
     const temporary = await mkdtemp(join(directory, ".mi-ams-panel-test-"));
@@ -19,6 +19,13 @@ test("MI AUTO card receives authoritative status without a symbol fallback", asy
     const apiStub = moduleUrl("export const API={paperAutoReselect:()=>'/api/runtime/paper-auto/reselect'}");
     const authStub = moduleUrl("export const authenticatedControlRequest=async()=>({ok:true})");
     const modelStub = moduleUrl("export const deriveReselectBlocker=(botStatus)=>({disabled:Boolean(botStatus?.position_active),reason:botStatus?.position_active?'POSITION_OPEN':null})");
+    const selectionStub = moduleUrl([
+        "export const useProviderMarketSelection=(normalStatus)=>globalThis.__MI_PROVIDER_SELECTION__ || {",
+        "  isProp:false, accountContextLabel:'NORMAL / KuCoin', providerLabel:'KuCoin',",
+        "  loading:false, unavailable:false, error:null, dataSource:'LIVE_RUNTIME',",
+        "  status:normalStatus,",
+        "};",
+    ].join("\n"));
     const reactStub = moduleUrl("export const useState=(initial)=>[initial,()=>{}]");
     const code = transformed.code
         .replace('from "../AutoMarketSelectionCard";', `from "${cardStub}";`)
@@ -26,10 +33,31 @@ test("MI AUTO card receives authoritative status without a symbol fallback", asy
         .replace('from "../../api/index.js";', `from "${apiStub}";`)
         .replace('from "../../features/auth/operatorAuth.js";', `from "${authStub}";`)
         .replace('from "../../features/auto-market-selection/autoMarketSelectionModel.js";', `from "${modelStub}";`)
+        .replace('from "../../hooks/useProviderMarketSelection.js";', `from "${selectionStub}";`)
         .replace('from "react";', `from "${reactStub}";`);
     try {
         await writeFile(output, code);
-        const { default: Panel } = await import(`${pathToFileURL(output).href}?test=ams-panel`);
+        return await import(`${pathToFileURL(output).href}?test=ams-panel`);
+    } finally {
+        await rm(temporary, { recursive: true, force: true });
+    }
+};
+
+const findCard = (node) => {
+    if (!node || typeof node !== "object") return null;
+    if (node.type === "card" || node.type?.name === "Card") return node;
+    const children = node.props?.children;
+    const list = Array.isArray(children) ? children : [children];
+    for (const child of list) {
+        const found = findCard(child);
+        if (found) return found;
+    }
+    return null;
+};
+
+test("MI AUTO card receives authoritative status without a symbol fallback", async () => {
+    const { default: Panel } = await loadPanel();
+    try {
         const status = {
             selectionMode: "AUTO",
             activeSymbol: "ETHUSDT",
@@ -37,24 +65,61 @@ test("MI AUTO card receives authoritative status without a symbol fallback", asy
             autoRuntime: { runtimeState: "READY", status: "COMPLETED" },
         };
         globalThis.__MI_AMS_CONTEXT__ = { autoMarketSelectionStatus: status, botStatus: {} };
-        const element = Panel();
-        assert.equal(element.props.status, status);
-        assert.equal(element.props.status.activeSymbol, "ETHUSDT");
-        assert.equal(element.props.status.requestedSymbol, "XRPUSDTM");
-        assert.equal(element.props.collapsible, true);
-        assert.equal(element.props.reselectDisabled, false);
-        assert.equal(element.props.reselectReason, null);
-        assert.equal(typeof element.props.onReselect, "function");
+        const card = findCard(Panel());
+        assert.ok(card);
+        assert.equal(card.props.status, status);
+        assert.equal(card.props.status.activeSymbol, "ETHUSDT");
+        assert.equal(card.props.status.requestedSymbol, "XRPUSDTM");
+        assert.equal(card.props.collapsible, true);
+        assert.equal(card.props.accountContextLabel, "NORMAL / KuCoin");
+        assert.equal(card.props.reselectDisabled, false);
+        assert.equal(card.props.reselectReason, null);
+        assert.equal(typeof card.props.onReselect, "function");
 
         globalThis.__MI_AMS_CONTEXT__ = {
             autoMarketSelectionStatus: status,
             botStatus: { position_active: true },
         };
-        const blocked = Panel();
+        const blocked = findCard(Panel());
         assert.equal(blocked.props.reselectDisabled, true);
         assert.equal(blocked.props.reselectReason, "POSITION_OPEN");
     } finally {
         delete globalThis.__MI_AMS_CONTEXT__;
-        await rm(temporary, { recursive: true, force: true });
+        delete globalThis.__MI_PROVIDER_SELECTION__;
+    }
+});
+
+test("MI AUTO card switches to the PROP saved-snapshot selection and disables unsupported actions", async () => {
+    const { default: Panel } = await loadPanel();
+    try {
+        const propStatus = {
+            selectionMode: "UNAVAILABLE",
+            providerSelection: { provider: "HYROTRADER", status: "NO_EXECUTABLE_SYMBOL" },
+        };
+        globalThis.__MI_AMS_CONTEXT__ = {
+            autoMarketSelectionStatus: { activeSymbol: "ETHUSDT" },
+            botStatus: {},
+        };
+        globalThis.__MI_PROVIDER_SELECTION__ = {
+            isProp: true,
+            accountContextLabel: "PROP / HyroTrader",
+            providerLabel: "HyroTrader",
+            loading: false,
+            unavailable: false,
+            error: null,
+            dataSource: "SAVED_SNAPSHOT",
+            status: propStatus,
+        };
+        const card = findCard(Panel());
+        assert.ok(card);
+        assert.equal(card.props.status, propStatus);
+        assert.equal(card.props.status.activeSymbol, undefined);
+        assert.equal(card.props.accountContextLabel, "PROP / HyroTrader");
+        assert.equal(card.props.reselectDisabled, true);
+        assert.equal(card.props.reselectReason, "PROP_HISTORICAL_READ_ONLY");
+        assert.equal(card.props.reselectBusy, false);
+    } finally {
+        delete globalThis.__MI_AMS_CONTEXT__;
+        delete globalThis.__MI_PROVIDER_SELECTION__;
     }
 });

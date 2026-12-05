@@ -9,6 +9,7 @@ import {
 } from "./operationPreparationModel";
 import { deriveOperationBlockGuidance } from "./operationPreparationGuidance";
 import MoneyManagementStatusCard from "../money-management/MoneyManagementStatusCard.jsx";
+import ProviderMarketSelectionSummary from "../market-selection/ProviderMarketSelectionSummary.jsx";
 
 
 const percentage = (value) => `${Number(value).toFixed(2)}%`;
@@ -111,6 +112,7 @@ export default function OperationPreparation({
     children,
     config = {},
     savedConfig,
+    autoMarketSelection = null,
     settingsDirty = false,
     settingsRevision = 0,
     onSaveSettings,
@@ -729,6 +731,12 @@ return (
                                 <DerivedRow hideSource label="SELECTION" source="RUNTIME" value={selectedRuntimeSymbol || "WAITING"} />
                             </div>
                         )}
+                        <ProviderMarketSelectionSummary
+                            mode="NORMAL"
+                            accountContextLabel="NORMAL / KuCoin"
+                            providerLabel="KuCoin"
+                            status={autoMarketSelection}
+                        />
                         <a className="operation-prep-link" href="/market-intelligence">Market Intelligence →</a>
                     </Section>
 
