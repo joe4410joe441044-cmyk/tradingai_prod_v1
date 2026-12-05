@@ -106,6 +106,16 @@ export const REASON_LABELS = Object.freeze({
     DATA_UNAVAILABLE: "判断に必要なデータがない",
     NO_RANKABLE_MARKET: "選定可能な市場がない",
     NO_EXECUTABLE_SYMBOL: "執行可能な銘柄がない",
+    RANKED_CANDIDATES_AVAILABLE: "分析rankingあり",
+    MM_ENTRY_LOCKED: "資金管理によりエントリー不可",
+    PROP_AUTHORITY_UNAVAILABLE: "PROP権限が未確認",
+    ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN: "口座の取引適格性が未確認",
+    CAPITAL_AUTHORITY_INCOMPLETE: "資金権限が不足",
+    LIQUIDITY_NOT_EVALUATED: "執行候補がないため流動性は未評価",
+    NO_TRADE: "取引しない",
+    HOLD: "HOLD",
+    LIQUIDITY_INSTABILITY: "流動性が不安定",
+    NOT_SIZED: "数量未計算",
     NO_CONFIRMED_LIVE_MARKET_FEED_FOR_HYRO_UNIVERSE: "Hyro対象のライブ市場データが未接続",
     PROVIDER_UNIVERSE_NOT_CONFIRMED: "Provider全銘柄一覧が未確認",
 });
@@ -210,6 +220,16 @@ const section = ({ id, title, state, dataKind, evidence, metrics, missing = [], 
 
 const countText = (value) => (Number.isInteger(value) ? String(value) : UNKNOWN);
 
+function isSavedAnalysis(value) {
+    return Boolean(value)
+        && typeof value === "object"
+        && value.notLiveObservation === true
+        && value.orderAuthority === false
+        && value.strategyEvaluated === false
+        && typeof value.analysisStrategyEvaluated === "boolean"
+        && Array.isArray(value.executionRootReasons);
+}
+
 export function buildHyroObservationView(model) {
     if (!model) return null;
     const account = model.account || {};
@@ -258,6 +278,13 @@ export function buildHyroObservationView(model) {
         : blockerSummary.slice(0, 5);
     const selectionText = valueOrUnknown(decision.selectionStatus || decision.reason);
     const microEdgeConnected = readiness.liveMarketFeedConnected === true;
+    const saved = isSavedAnalysis(model.savedAnalysis) ? model.savedAnalysis : null;
+    const analysisEvaluated = saved?.analysisStrategyEvaluated === true;
+    const rootReasonText = saved
+        ? (saved.executionRootReasons.length
+            ? saved.executionRootReasons.map(summarizeReason).join(" / ")
+            : UNKNOWN)
+        : null;
 
     const sections = [
         section({
@@ -288,8 +315,11 @@ export function buildHyroObservationView(model) {
                 metric("Provider全銘柄", providerScope.symbolsText),
                 metric("登録銘柄", registeredScope.symbolsText),
                 metric("BTCUSDT登録", universe.btcPresentInRegisteredList === true ? "あり" : "確認できず"),
+                metric("分析ranking", saved ? summarizeReason(saved.analysisRankingStatus) : UNKNOWN),
+                metric("分析先頭", saved?.analysisTopSymbol ? saved.analysisTopSymbol : UNKNOWN),
+                metric("執行status", saved ? summarizeReason(saved.executionStatus) : selectionText),
                 metric("選定結果", selectionText),
-                metric("主な理由", summarizeReason(decision.reason)),
+                metric("主な理由", rootReasonText || summarizeReason(decision.reason)),
                 primaryInstrument
                     ? metric(`契約数量 ${primaryInstrument.symbol}`, `${primaryInstrument.minQtyText} / ${primaryInstrument.maxQtyText}`)
                     : metric("契約数量", UNKNOWN),
@@ -311,27 +341,50 @@ export function buildHyroObservationView(model) {
         section({
             id: "strategy-micro-edge",
             title: "③ 戦略 / Microstructure Edge",
-            state: `${microEdgeMMText} / ライブ市場データ ${liveFeedText}`,
-            dataKind: DATA_KINDS.SYNTHETIC,
-            evidence: `検証根拠: FF契約 ${valueOrUnknown(model.ffContract?.contractVersion)} / 観測時点 ${valueOrUnknown(model.ffContract?.atObservation)}`,
-            metrics: [
-                metric("FF契約", ffContractLabel(model.ffContract)),
-                metric("FF orderAuthority", "false"),
-                metric("Micro Edge / MM", microEdgeMMText),
-                metric("ライブ市場データ", liveFeedText),
-            ],
-            missing: [
-                "FF正式契約: 未統合（隔離候補のみ）",
-                "ライブ市場データ: 未接続",
-                "執行可能な銘柄: 未確認（選定不可）",
-                "Microstructure Edge / MM: 設定連携未実装（実判定は未接続）",
-            ],
-            note: "Micro Edge / MM は合成検証のみです。実判定・実接続ではありません。",
+            state: analysisEvaluated
+                ? `${summarizeReason(saved.microEdgeAction)} / ${summarizeReason(saved.microEdgeDecision)}（保存時点）`
+                : `${microEdgeMMText} / ライブ市場データ ${liveFeedText}`,
+            dataKind: analysisEvaluated ? DATA_KINDS.REAL_OBSERVATION : DATA_KINDS.SYNTHETIC,
+            evidence: analysisEvaluated
+                ? evidenceLine
+                : `検証根拠: FF契約 ${valueOrUnknown(model.ffContract?.contractVersion)} / 観測時点 ${valueOrUnknown(model.ffContract?.atObservation)}`,
+            metrics: analysisEvaluated
+                ? [
+                    metric("analysisStrategyEvaluated", "true"),
+                    metric("執行経路 strategyEvaluated", "false"),
+                    metric("action", summarizeReason(saved.microEdgeAction)),
+                    metric("decision", summarizeReason(saved.microEdgeDecision)),
+                    metric("理由", summarizeReason(saved.microEdgeReason)),
+                    metric("orderAuthority", "false"),
+                ]
+                : [
+                    metric("FF契約", ffContractLabel(model.ffContract)),
+                    metric("FF orderAuthority", "false"),
+                    metric("Micro Edge / MM", microEdgeMMText),
+                    metric("ライブ市場データ", liveFeedText),
+                ],
+            missing: analysisEvaluated
+                ? [
+                    "この結果は保存時点の分析です。現在のライブ判定ではありません",
+                    "執行経路の戦略評価は未実施（strategyEvaluated=false）",
+                    rootReasonText ? `執行不可: ${rootReasonText}` : null,
+                ]
+                : [
+                    "FF正式契約: 未統合（隔離候補のみ）",
+                    "ライブ市場データ: 未接続",
+                    "執行可能な銘柄: 未確認（選定不可）",
+                    "Microstructure Edge / MM: 設定連携未実装（実判定は未接続）",
+                ],
+            note: analysisEvaluated
+                ? "保存時点のMicro Edge結果です。取引許可でも現在のライブ状態でもありません。"
+                : "Micro Edge / MM は合成検証のみです。実判定・実接続ではありません。",
         }),
         section({
             id: "money-management",
             title: "④ Money Management・PROP制約",
-            state: "PROP権限 未確認 / MM 合成検証のみ",
+            state: saved
+                ? `保存時点 / ${summarizeReason(saved.moneyManagementStatus)} / ${rootReasonText}`
+                : "PROP権限 未確認 / MM 合成検証のみ",
             dataKind: DATA_KINDS.REAL_PLUS_UNKNOWN,
             evidence: evidenceLine,
             metrics: [
@@ -339,13 +392,19 @@ export function buildHyroObservationView(model) {
                 metric("Current loss（通貨単位未確認）", formatDecimalDisplay(account.currentLoss)),
                 metric("Violations", countText(account.violationCount)),
                 metric("PROPルール", "未接続（公式ルール権限なし）"),
-                metric("MM判定", microEdgeMMText),
+                metric("MM判定", saved ? summarizeReason(saved.moneyManagementStatus) : microEdgeMMText),
+                saved ? metric("執行不可の根本理由", rootReasonText) : null,
             ],
-            missing: [
-                "PROPルール / リスク設定連携: 設定連携未実装（入力欄は表示しません）",
-                "正式な資金適格性: 未確認",
-                "MMライブ判定: 未接続（合成検証のみ）",
-            ],
+            missing: saved
+                ? [
+                    "利用可能証拠金・口座容量・PROP規則は保存名から未確定",
+                    "この理由は保存時点の執行不可です。現在の取引許可ではありません",
+                ]
+                : [
+                    "PROPルール / リスク設定連携: 設定連携未実装（入力欄は表示しません）",
+                    "正式な資金適格性: 未確認",
+                    "MMライブ判定: 未接続（合成検証のみ）",
+                ],
             note: "口座値は観測時点の保存実観測です。通貨単位は保存観測に含まれないため未確認と表示します。",
         }),
         section({
@@ -404,6 +463,10 @@ export function buildHyroObservationView(model) {
         notLiveObservation: model.notLiveObservation === true,
         dataKindSummary: "保存実観測 / 合成検証 / 未確認 を領域ごとに分離",
         canExecute: "保存済み観測の再読込（GET）のみ",
+        orderControlsEnabled: false,
+        botControlsEnabled: false,
+        analysisStrategyEvaluated: analysisEvaluated,
+        strategyEvaluated: false,
         target: {
             provider: valueOrUnknown(target.provider),
             executionVenue: valueOrUnknown(target.executionVenue),

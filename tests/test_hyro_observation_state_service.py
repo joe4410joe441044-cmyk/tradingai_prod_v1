@@ -188,6 +188,46 @@ def test_valid_snapshot_projects_allowlist_and_flags_stale(tmp_path):
     # Internal evidence file path must not be served to the browser.
     assert "evidencePath" not in read_model["source"]
     assert "should-not-leak" not in json.dumps(read_model)
+    assert read_model["savedAnalysis"] is None
+
+
+def test_saved_analysis_is_projected_without_becoming_order_authority(tmp_path):
+    payload = base_snapshot()
+    payload["savedAnalysis"] = {
+        "notLiveObservation": True,
+        "orderAuthority": False,
+        "analysisStrategyEvaluated": True,
+        "strategyEvaluated": False,
+        "analysisRankingStatus": "RANKED_CANDIDATES_AVAILABLE",
+        "analysisTopSymbol": "BTCUSDT",
+        "microEdgeAction": "NO_TRADE",
+        "microEdgeDecision": "HOLD",
+        "microEdgeReason": "LIQUIDITY_INSTABILITY",
+        "executionStatus": "NO_EXECUTABLE_SYMBOL",
+        "executionRootReasons": ["MM_ENTRY_LOCKED", "PROP_AUTHORITY_UNAVAILABLE"],
+        "moneyManagementStatus": "NOT_SIZED",
+    }
+    write_snapshot(tmp_path, payload)
+    read_model = service(tmp_path).latest()
+    assert read_model["savedAnalysis"]["analysisStrategyEvaluated"] is True
+    assert read_model["savedAnalysis"]["strategyEvaluated"] is False
+    assert read_model["savedAnalysis"]["orderAuthority"] is False
+    assert read_model["notLiveObservation"] is True
+
+
+def test_saved_analysis_cannot_claim_execution_evaluation(tmp_path):
+    payload = base_snapshot()
+    payload["savedAnalysis"] = {
+        "notLiveObservation": True,
+        "orderAuthority": False,
+        "analysisStrategyEvaluated": True,
+        "strategyEvaluated": True,
+        "executionRootReasons": [],
+    }
+    write_snapshot(tmp_path, payload)
+    with pytest.raises(HyroObservationStateError) as error:
+        service(tmp_path).latest()
+    assert error.value.safe_code == "HYRO_OBSERVATION_STATE_INVALID"
 
 
 def test_fresh_window(tmp_path):

@@ -50,6 +50,7 @@ _FF_CURRENT = {
     "PRESENT_ISOLATED_CANDIDATE_NOT_INTEGRATED", "ABSENT", "UNKNOWN",
 }
 _SAFE_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_SYMBOL = re.compile(r"^[A-Z0-9]{2,20}$")
 
 
 class HyroObservationStateError(RuntimeError):
@@ -182,6 +183,44 @@ def _scope(value: object) -> dict[str, Any]:
 
 
 _CODE = "HYRO_OBSERVATION_STATE_INVALID"
+
+
+def _optional_code(item: Mapping[str, Any], name: str) -> str | None:
+    raw = item.get(name)
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not _SAFE_CODE.fullmatch(raw):
+        raise HyroObservationStateError(_CODE, 409)
+    return raw
+
+
+def _saved_analysis(value: object) -> dict[str, Any]:
+    """Saved analysis facts.  They are not a live state or an order permission."""
+
+    item = _mapping(value, _CODE)
+    if _bool(item.get("notLiveObservation"), _CODE) is not True:
+        raise HyroObservationStateError("HYRO_OBSERVATION_LIVE_CLAIM_REJECTED", 409)
+    if _bool(item.get("orderAuthority"), _CODE) is not False:
+        raise HyroObservationStateError("HYRO_OBSERVATION_ORDER_AUTHORITY_REJECTED", 409)
+    if _bool(item.get("strategyEvaluated"), _CODE) is not False:
+        raise HyroObservationStateError(_CODE, 409)
+    symbol = item.get("analysisTopSymbol")
+    if symbol is not None and (not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol)):
+        raise HyroObservationStateError(_CODE, 409)
+    return {
+        "notLiveObservation": True,
+        "orderAuthority": False,
+        "analysisStrategyEvaluated": _bool(item.get("analysisStrategyEvaluated"), _CODE),
+        "strategyEvaluated": False,
+        "analysisRankingStatus": _optional_code(item, "analysisRankingStatus"),
+        "analysisTopSymbol": symbol,
+        "microEdgeAction": _optional_code(item, "microEdgeAction"),
+        "microEdgeDecision": _optional_code(item, "microEdgeDecision"),
+        "microEdgeReason": _optional_code(item, "microEdgeReason"),
+        "executionStatus": _optional_code(item, "executionStatus"),
+        "executionRootReasons": _safe_codes(item.get("executionRootReasons")),
+        "moneyManagementStatus": _optional_code(item, "moneyManagementStatus"),
+    }
 
 
 def _project(payload: object, *, now: datetime) -> dict[str, Any]:
@@ -332,6 +371,10 @@ def _project(payload: object, *, now: datetime) -> dict[str, Any]:
             "rawPayloadStored": _bool(safety.get("rawPayloadStored"), _CODE),
         },
         "blockers": _safe_codes(payload.get("blockers")),
+        "savedAnalysis": (
+            _saved_analysis(payload.get("savedAnalysis"))
+            if "savedAnalysis" in payload else None
+        ),
         "limits": {
             key: _int(value, _CODE)
             for key, value in _mapping(payload.get("limits"), _CODE).items()

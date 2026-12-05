@@ -181,3 +181,38 @@ test("formatAge formats ranges", () => {
 test("universeScopeLabel handles missing scope", () => {
     assert.equal(universeScopeLabel(null).isUnknown, true);
 });
+
+test("saved analysis is shown apart from execution evaluation and is not live permission", () => {
+    const view = buildHyroObservationView(model({
+        savedAnalysis: {
+            notLiveObservation: true,
+            orderAuthority: false,
+            analysisStrategyEvaluated: true,
+            strategyEvaluated: false,
+            analysisRankingStatus: "RANKED_CANDIDATES_AVAILABLE",
+            analysisTopSymbol: "BTCUSDT",
+            microEdgeAction: "NO_TRADE",
+            microEdgeDecision: "HOLD",
+            microEdgeReason: "LIQUIDITY_INSTABILITY",
+            executionStatus: "NO_EXECUTABLE_SYMBOL",
+            executionRootReasons: ["MM_ENTRY_LOCKED", "PROP_AUTHORITY_UNAVAILABLE"],
+            moneyManagementStatus: "NOT_SIZED",
+        },
+    }));
+    assert.equal(view.analysisStrategyEvaluated, true);
+    assert.equal(view.strategyEvaluated, false);
+    assert.equal(view.orderControlsEnabled, false);
+    assert.equal(view.botControlsEnabled, false);
+    assert.equal(view.canExecute, "保存済み観測の再読込（GET）のみ");
+    const strategy = view.sections.find(({ id }) => id === "strategy-micro-edge");
+    assert.equal(strategy.dataKind, "保存実観測");
+    assert.match(strategy.state, /取引しない/);
+    assert.match(strategy.state, /HOLD/);
+    assert.match(strategy.state, /保存時点/);
+    assert.match(strategy.note, /取引許可でも現在のライブ状態でもありません/);
+    const money = view.sections.find(({ id }) => id === "money-management");
+    assert.match(money.state, /資金管理によりエントリー不可/);
+    assert.match(money.state, /PROP権限が未確認/);
+    const selection = view.sections.find(({ id }) => id === "market-selection");
+    assert.match(selection.metrics.map(({ value }) => value).join(" "), /BTCUSDT/);
+});
