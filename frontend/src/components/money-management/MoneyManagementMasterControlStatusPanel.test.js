@@ -45,7 +45,7 @@ test("master panel does not hardcode MM thresholds", async () => {
     assert.doesNotMatch(source, /riskBudget\s*:\s*"/);
 });
 
-test("production page places the master panel above the four-tab workspace", async () => {
+test("production page places the master panel and profile selector above the five-tab workspace", async () => {
     const source = await readSource("../../pages/MoneyManagementPage.jsx");
     const banner = source.indexOf("{viewModel.banner &&");
     const panel = source.indexOf("<MoneyManagementMasterControlStatusPanel");
@@ -56,8 +56,10 @@ test("production page places the master panel above the four-tab workspace", asy
     assert.match(source, /displayState=\{viewModel\.state\}/);
     assert.match(source, /CONFIGURATION/);
     assert.match(source, /MONITORING/);
-    assert.match(source, /EXPLANATION/);
-    assert.match(source, /PROP_CHALLENGE/);
+    assert.match(source, /MM OVERVIEW/);
+    assert.match(source, /SIMULATION/);
+    assert.match(source, /ANALYSIS & PROJECTION/);
+    assert.match(source, /MoneyManagementProfileSelector/);
 });
 
 test("master panel CSS is full-width and responsive four/two/one columns", async () => {

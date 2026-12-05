@@ -17,28 +17,28 @@ test("Money Management shell defines the complete R1 card layout", () => {
     assert.equal(new Set(MONEY_MANAGEMENT_CARD_TITLES).size, 17);
 });
 
-test("page composes the four authoritative Money Management workspaces", async () => {
+test("page composes the five authoritative workspaces and profile selector", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     for (const expected of [
         "MoneyManagementHeader", "MoneyManagementMasterControlStatusPanel", "MoneyManagementOverviewWorkspace",
-        "MoneyManagementConfigurationWorkspace", "MoneyManagementPropChallengeWorkspace",
+        "MoneyManagementConfigurationWorkspace", "MoneyManagementPropTabWorkspace",
         "MoneyManagementMonitoringWorkspace",
         "MoneyManagementAnalysisWorkspace", "createCurrentConfigurationViewModel",
         "createRiskGaugeViewModel", "createAccountSurvivalViewModel", "MM_PROFILE",
-        "useMoneyManagement", "viewModel.banner", "CONFIGURATION", "MONITORING",
-        "EXPLANATION", "PROP_CHALLENGE",
+        "useMoneyManagement", "MoneyManagementProfileSelector", "viewModel.banner", "OVERVIEW", "CONFIGURATION", "MONITORING",
+        "SIMULATION", "ANALYSIS",
     ]) assert.match(source, new RegExp(expected));
-    assert.match(source, /useState\("CONFIGURATION"\)/);
-    assert.equal((source.match(/Object\.freeze\(\{ id:/g) ?? []).length, 4);
+    assert.match(source, /useState\("OVERVIEW"\)/);
+    assert.equal((source.match(/Object\.freeze\(\{ id:/g) ?? []).length, 5);
     assert.doesNotMatch(source, /console\.|canvas|<svg|<table|<form/iu);
 });
 
-test("page renders active MM status and four tabs before isolated workspaces", async () => {
+test("page renders active MM status and five tabs before isolated workspaces", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     const markers = [
         "<MoneyManagementHeader", "<MoneyManagementMasterControlStatusPanel",
         "<nav aria-label=\"Money Management sections\" className=\"mm-tabs\" role=\"tablist\">",
-        "<section",
+        "className=\"mm-tab-panel\"",
     ];
     const positions = markers.map((marker) => source.indexOf(marker));
     assert.ok(positions.every((position) => position >= 0), "all markers present");
@@ -47,7 +47,7 @@ test("page renders active MM status and four tabs before isolated workspaces", a
     }
 });
 
-test("four-tab navigation preserves ARIA selection and keyboard operation", async () => {
+test("five-tab navigation preserves ARIA selection and keyboard operation", async () => {
     const source = await readSource("./MoneyManagementPage.jsx");
     for (const expected of ["role=\"tablist\"", "role=\"tab\"", "role=\"tabpanel\"", "aria-selected", "aria-controls", "ArrowLeft", "ArrowRight", "Home", "End", "tabIndex"]) assert.match(source, new RegExp(expected));
 });
@@ -62,6 +62,19 @@ test("PROP profile uses a dedicated Overview and never receives NORMAL MM gauges
     assert.match(prop, /NOT CONNECTED/);
     assert.match(prop, /NORMAL MM values are not reused as PROP contract facts/);
     assert.doesNotMatch(prop, /MoneyManagementRiskVisualization/);
+});
+
+test("PROP has five honest screens and never reuses NORMAL monitoring, simulation, or analysis", async () => {
+    const [page, propTabs] = await Promise.all([
+        readSource("./MoneyManagementPage.jsx"),
+        readSource("../components/money-management/MoneyManagementPropTabWorkspace.jsx"),
+    ]);
+    assert.match(page, /isProp && tab !== "OVERVIEW"/);
+    assert.match(page, /MoneyManagementPropTabWorkspace/);
+    assert.match(page, /PROP_RUNTIME_NOT_CONNECTED/);
+    for (const screen of ["CONFIGURATION", "MONITORING", "SIMULATION", "ANALYSIS"]) assert.match(propTabs, new RegExp(screen));
+    for (const boundary of ["NOT CONNECTED", "NOT IMPLEMENTED", "UNKNOWN", "NO SIDE EFFECTS"]) assert.match(propTabs, new RegExp(boundary));
+    assert.doesNotMatch(propTabs, /MoneyManagementMonitoringWorkspace|MoneyManagementSimulationWorkspace|MoneyManagementAnalysisWorkspace/);
 });
 
 test("CardShell supports one header, loading, content, and placeholder states", async () => {

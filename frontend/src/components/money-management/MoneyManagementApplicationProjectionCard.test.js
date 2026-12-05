@@ -12,7 +12,7 @@ test("shared application projection card exposes status, comparison, projection,
     assert.doesNotMatch(source, /botStart|placeOrder|createOrder|setLeverage/);
 });
 
-test("NORMAL visual overview owns the shared card and the page places four tabs before content", async () => {
+test("NORMAL visual overview owns the shared card and the page places five tabs before content", async () => {
     const [page, overview, visual] = await Promise.all([
         readFile(new URL("../../pages/MoneyManagementPage.jsx", import.meta.url), "utf8"),
         readSource("MoneyManagementOverviewWorkspace.jsx"),
@@ -23,7 +23,8 @@ test("NORMAL visual overview owns the shared card and the page places four tabs 
     assert.ok(tabs >= 0 && panel > tabs);
     assert.match(page, /MoneyManagementOverviewWorkspace/);
     assert.match(page, /createMoneyManagementApplicationProjectionViewModel/);
-    assert.match(page, /EXPLANATION/);
+    for (const tab of ["OVERVIEW", "CONFIGURATION", "MONITORING", "SIMULATION", "ANALYSIS"]) assert.match(page, new RegExp(tab));
+    assert.match(page, /MoneyManagementProfileSelector/);
     assert.match(overview, /MoneyManagementNormalVisualOverview/);
     assert.match(visual, /<MoneyManagementApplicationProjectionCard/);
     assert.match(visual, /overviewOnly/);

@@ -4758,3 +4758,29 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+/* DD MM UI reorganization: PROP-only tab states never inherit NORMAL runtime data. */
+.market-intelligence .mm-prop-tab-workspace {
+    display: grid;
+    gap: var(--mi-space-4);
+}
+
+.market-intelligence .mm-prop-tab-status {
+    border: 1px solid var(--mi-border);
+    border-radius: var(--mi-radius-lg);
+    background: var(--mi-surface);
+    padding: var(--mi-space-4);
+}
+
+.market-intelligence .mm-prop-tab-status__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--mi-space-2) var(--mi-space-4);
+    margin: var(--mi-space-3) 0 0;
+}
+
+@media (max-width: 760px) {
+    .market-intelligence .mm-prop-tab-status__grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
