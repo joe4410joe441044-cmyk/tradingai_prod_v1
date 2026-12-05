@@ -44,4 +44,6 @@ for this contract: HYRO operator enabled, isolated preview disabled, API base
   - HYRO panel visible after the local display switch.
   - Money Management priority UI remains visible.
   - Non-GET API requests: zero.
-
+- Corrected active release:
+  `/home/joe4410joe/tradingai_prod_v1.releases/20cbdde-dd-mm-ui-hyro-gate/frontend-dist`
+- Production source commit: `20cbdde7123ebd14e22ad4d3f2d367489c96c47b`.

@@ -28,11 +28,12 @@ Configuration controls update local draft state. Persistence occurs only through
 
 ## Deployed release
 
-- Production source commit: `159f501162efd5d869367b08f488ff45a7a89f0e`
-- Artifact: `/home/joe4410joe/tradingai_prod_v1.releases/159f501-dd-mm-ui-visual-20261205-1835/frontend-dist`
+- Production source commit: `20cbdde7123ebd14e22ad4d3f2d367489c96c47b`
+- Artifact: `/home/joe4410joe/tradingai_prod_v1.releases/20cbdde-dd-mm-ui-hyro-gate/frontend-dist`
 - URL: `https://tradingai-joe.mooo.com/money-management`
 - Rollback: `/home/joe4410joe/tradingai_prod_v1.releases/af3904b-l3yjeXsD-hyro-prop-ui-latest-recon/frontend-dist`
 - Deployment changed only the frontend symlink. Backend restart count for this task is zero.
+- The earlier default-off MM artifact was rolled back and is not active.
 
 ## Production build gate
 

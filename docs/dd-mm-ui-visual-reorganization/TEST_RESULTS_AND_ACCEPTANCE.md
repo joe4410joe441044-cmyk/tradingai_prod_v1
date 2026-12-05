@@ -14,6 +14,7 @@
 | Production read-only Playwright acceptance | PASS — 1/1 |
 | HYRO/App/Account targeted regression | PASS — 68/68 |
 | Corrected production bundle smoke | PASS — 1/1 |
+| Corrected production HYRO + MM ten-screen acceptance | PASS — 1/1 |
 | Browser page errors | 0 |
 | Browser non-GET API requests | 0 |
 
@@ -39,6 +40,7 @@ The repository-wide ESLint command still reports 50 pre-existing errors and 6 wa
 - `evidence/production-desktop-normal-overview.png`
 - `evidence/production-desktop-prop-analysis.png`
 - `evidence/production-mobile-normal-overview.png`
+- `evidence/production-hyro-account-switch-restored.png`
 
 ## Backend regression scope
 
@@ -47,7 +49,7 @@ The selected regression covers the UI-facing API, monitoring authority, simulati
 ## Production safety verification
 
 - Production URL: `https://tradingai-joe.mooo.com/money-management`
-- HTML/release SHA-256: `281f7a61e968f04512403baf1cb8d97220ed1caed0653a9289717617137bc2a2`
+- Corrected HTML/release SHA-256: `2f27c70e567c68cfb7a8bd00b66639775d0d2885200d707b7edb8f3ee1311ad2`
 - MM configuration SHA-256 before/after: `1544624935eed0f33f1f647a6bbfcedd94ca74641507367b0fc0b1563f37aea5`
 - Saved mode: PAPER revision 22 before/after.
 - Runtime: STOPPED / NONE / SIMULATION before/after.
@@ -62,3 +64,5 @@ keys. It was rolled back before correction. The corrected artifact uses
 `npm run build:production`; bundle inspection confirms HYRO enabled, isolated
 preview disabled, and API base `/api`. The built artifact displays the
 AccountSwitch and preserves the MM UI with zero non-GET requests.
+The deployed production asset was downloaded again after the symlink switch and
+contains the same enabled=true, preview=false, API=/api compile-time object.

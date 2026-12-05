@@ -6,7 +6,7 @@
 - Worktree: `/home/joe4410joe/tradingai_prod_v1.worktrees/dd-mm-ui-visual-reorganization`
 - Branch: `feature/dd-mm-ui-visual-reorganization`
 - Base production frontend commit: `af3904b04f28d416fb6ee4b6d6e112d29853bc8d`
-- Release Candidate / production source commit: `159f501162efd5d869367b08f488ff45a7a89f0e`
+- Release Candidate / production source commit: `20cbdde7123ebd14e22ad4d3f2d367489c96c47b`
 
 ## Completed
 
@@ -24,13 +24,16 @@
 
 ## Production
 
-- Remote `main` was fast-forwarded from `3989fe2` to `159f501` without force.
-- Release artifact: `/home/joe4410joe/tradingai_prod_v1.releases/159f501-dd-mm-ui-visual-20261205-1835/frontend-dist`
+- Remote `main` was fast-forwarded through `20cbdde` without force.
+- Release artifact: `/home/joe4410joe/tradingai_prod_v1.releases/20cbdde-dd-mm-ui-hyro-gate/frontend-dist`
 - Active frontend symlink points to the release artifact above.
 - Production URL: `https://tradingai-joe.mooo.com/money-management`
 - Production browser acceptance: 1/1 passed under a guard that blocked any non-GET/HEAD/OPTIONS request.
 - Production HTML SHA-256 matched the release artifact.
 - New immutable JavaScript asset returned HTTP 200.
+- HYRO AccountSwitch is restored with the authoritative production gate:
+  enabled=true and isolated preview=false.
+- Production HYRO/MM browser recovery acceptance: 1/1 passed; all ten MM screens passed.
 
 ## Remaining
 
