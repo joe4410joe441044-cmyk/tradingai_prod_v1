@@ -112,3 +112,35 @@ Task 4 began at `7ffe86f996eee7a5c127dad26c602c6ab14cb183`. The pre-existing uns
 
 - The isolated Vite build and all 1,836 frontend tests passed. The three isolated Chromium PROP regressions passed. They verified live explanations, official source and reset details, desktop and mobile layout, visible critical errors with collapsed controls, warning-allowed validated save, separate draft save and restore, Task 3 custom value preservation, the five tabs and zero mutating API requests.
 - The NORMAL Overview assertion for `.mm-before-after-primary` at `dd-mm-ui-visual-acceptance.spec.js:185` failed identically on the independent Task 3 baseline and after the change. Production and Canonical main were untouched.
+
+## Pre-breach protection for isolated PAPER / Task 5 of 6
+
+`TASK_ID=TRADINGAI-DD-PROP-PRE-BREACH-RUNTIME-5`
+
+`SPEC_ID=TRADINGAI-PROP-CHALLENGE-AUTO-CONFIG-PRE-BREACH-PROTECTION-V1`
+
+The Task 5 baseline is `07749c21fd5f3252c67d0a0ed10c1bd816179208`. The pre-existing `frontend/dist/index.html` modification was preserved.
+
+### Existing authority and integration
+
+- Market selection and decisions are upstream of `ExecutionRuntime`. Its governance and execution permission stages dispatch through the existing engine. BotManager installs the execution-authority callback for BOT/MANUAL and the existing MM entry callback. The final PROP check is inside the PAPER order branch of `ExecutionEngine._try_entry_candidate`, after the existing gates and immediately before the simulated order call. It can deny only. Emergency stop is checked at that final boundary for the bound engine. No PROP check is used by the LIVE order branch.
+- Existing SL, TP and strategy exits retain priority. The additional opt-in PAPER exit uses the engine's existing close lock, position identity and paper portfolio close. It checks matching account tag, ledger side and quantity. A failed or partial result requires reconciliation. There is one automatic attempt per position identity and no blind repeat. Emergency stop defers to existing emergency paths. Unbound NORMAL and general PAPER engines retain their existing behavior.
+- The existing PAPER account record has scope, balance/equity and aggregate PnL, but lacks an attested PROP account-to-contract binding, a confirmed 00:00 UTC equity observation, fee-treatment evidence and a verified maximum-loss measurement basis. The existing generic drawdown uses peak equity and is a separate authority. No existing account or generic history is promoted into PROP, and no production composition binds the new runtime automatically.
+
+### Config and loss authority
+
+- The server composition can attach `PaperPropProtection` only to a new, flat, exchange-free PAPER engine in dry-run mode. It supplies an explicit account and verified contract, the two compatible loss formulas and a local reader for the authoritative PAPER PROP snapshot. The runtime supports daily UTC static loss and initial-balance static maximum loss measured on equity. Trailing, unsupported measurement, and contracts with other loss restrictions are unavailable for activation.
+- The browser settings are outside this authority. `POST /api/prop/paper-protection/apply` requires operator session, matching CSRF cookie/header, target account and contract version, expected runtime revision and explicit VALIDATED input. The server checks both bands against trusted limits, including the requested minimum buffer, and requires a fresh, coherent ledger before enabling protection or warnings. Apply is explicit and in memory. There is no automatic activation on process restart.
+- The snapshot contract checks mode, account identity, fee inclusion, timestamps, 00:00 UTC baseline and exact accounting coherence: initial balance plus net realized PnL equals balance, and balance plus net unrealized PnL equals equity. Daily loss is day-opening equity minus current equity divided by initial balance. Maximum loss is initial balance minus current equity divided by initial balance. Wrong, stale, conflicting or missing data are UNKNOWN and deny entries if protection is enabled. The optional warning does not deny entries.
+- At a STOP threshold, the applicable condition latches. Daily STOP releases only after a later verified UTC baseline and a fresh evaluation below STOP. A new STOP after the reset belongs to that new period. Maximum STOP needs fresh recovered loss evidence and authenticated explicit restart while flat with no pending order. Verified contract breach evidence remains latched. Configuration changes and operator restart do not clear breach evidence. Durable latch and apply persistence are outside this isolated composition.
+
+### Account Status contract
+
+- `GET /api/prop/paper-protection/status` is an authenticated, read-only projection of the last evaluation. It does not invoke the ledger reader or release a latch. The unbound service returns NOT_APPLIED / NOT_CONFIGURED. An expired snapshot returns UNKNOWN in place of cached loss and exposure.
+- The bound status includes account identity, provider, challenge, contract version, size and phase, contract verification, protection ID/revision, applied timestamp and bands, runtime application/evaluation, warning and entry states, open/flat exposure, protective-exit state, stop reason/time, release condition, restart eligibility, freshness and evaluation/change timestamps. Source is the server-bound PAPER PROP snapshot. The Account Status UI was not changed.
+- `POST /api/prop/paper-protection/restart` shares the operator and CSRF requirements. It cannot apply to LIVE accounts. Task 6 may use the read-only contract. Enablement on an actual PAPER PROP account remains gated on the missing identity and loss evidence.
+
+### Verification
+
+- 204 backend tests and 43 subtests passed. The PAPER acceptance used the existing execution engine and portfolio with a server-injected fixture ledger. It covered warning thresholds, final entry denial, a reconciled protective close, duplicate and failed/partial close handling, recovered-but-latched entry, data freshness, fee and account separation, UTC reset and explicit maximum restart, live isolation and operator/CSRF checks. The selected existing manual, emergency, normal MM and PAPER regressions also passed.
+- The frontend build, 1,836 tests, and three PROP Chromium regressions passed. The known NORMAL overview visibility assertion at `dd-mm-ui-visual-acceptance.spec.js:185` failed identically at the independent Task 4 baseline and after this change.

@@ -2,6 +2,7 @@
 
 from backend.utils.order import place_paper_order as place_order_safe
 from backend.runtime.governance_runtime import governance_state
+from backend.prop_trading.pre_breach import PROTECTIVE_EXIT_REASON
 from backend.utils.log_buffer import (
     add_log,
     logger as app_logger,
@@ -1860,6 +1861,10 @@ class ExecutionEngine:
 
             self.update_drawdown_state()
 
+            protection = getattr(self, "paper_prop_protection", None)
+            if self.mode == "paper" and protection and not self.actual_position:
+                protection.evaluate()
+
             # =====================================
             # POSITION MANAGEMENT
             # =====================================
@@ -1990,6 +1995,9 @@ class ExecutionEngine:
                     self.close_position(price, str(strategy_exit_reason))
 
                     return
+
+                if self.mode == "paper" and protection:
+                    protection.on_mark(price)
 
                 return
 
@@ -3054,6 +3062,7 @@ class ExecutionEngine:
                 )
             self.pending_order = True
 
+        protection = getattr(self, "paper_prop_protection", None)
         try:
 
             # =====================================
@@ -3074,6 +3083,15 @@ class ExecutionEngine:
                     return self._entry_rejection(
                         "PAPER_CONTRACT_MULTIPLIER_UNAVAILABLE"
                     )
+
+                if protection is not None:
+                    if governance_state.get("emergency_stop"):
+                        return self._entry_rejection("EMERGENCY_STOP")
+                    decision = protection.evaluate()
+                    if decision["evaluationStatus"] == "NOT_APPLIED" or decision["entryBlockState"] == "BLOCKED":
+                        reason = decision["stopReason"] or "PROP_PAPER_CONTEXT_UNVERIFIED"
+                        self.last_order_blocked_reason = reason
+                        return self._entry_rejection(reason)
 
                 raw_res = place_order_safe(
                     self.portfolio,
@@ -3279,6 +3297,7 @@ class ExecutionEngine:
                 )
 
                 self.actual_position = {
+                    **({"paperPropAccountId": protection.account.account_id} if protection is not None else {}),
                     "state": "OPEN",
 
                     "side": order["side"],
@@ -3671,6 +3690,33 @@ class ExecutionEngine:
         self.live_close_state = dict(result)
         return result
 
+    def close_prop_paper_position(self, price, expected_position_id):
+        with self.close_authority_lock:
+            if (self.mode != "paper" or self.config.get("dry_run") is not True
+                    or self.exchange is not None or self.status != "RUNNING"
+                    or governance_state.get("emergency_stop") or self.pending_order):
+                return "ACTION_REQUIRED"
+            protection = getattr(self, "paper_prop_protection", None)
+            position = self.actual_position
+            if not position or (position.get("position_id") or position.get("order_id")) != expected_position_id:
+                return "INACTIVE"
+            if protection is None or position.get("paperPropAccountId") != protection.account.account_id:
+                return "ACTION_REQUIRED"
+            if _positive_finite(price) is None or _positive_finite(position.get("qty")) is None:
+                return "ACTION_REQUIRED"
+            ledger_position = self.portfolio.get_positions().get(self.symbol) if self.portfolio else None
+            engine_qty = _positive_finite(position.get("coin_qty"))
+            ledger_qty = _positive_finite(ledger_position.get("size")) if ledger_position else None
+            if (engine_qty is None or ledger_qty is None or not math.isclose(engine_qty, ledger_qty, rel_tol=1e-9)
+                    or ledger_position.get("side") != position.get("side")):
+                return "ACTION_REQUIRED"
+            result = self.close_position(price, PROTECTIVE_EXIT_REASON)
+            if isinstance(result, dict) and result.get("success") is False:
+                return "PROTECTIVE_EXIT_FAILED"
+            if self.actual_position or self.symbol in self.portfolio.get_positions():
+                return "ACTION_REQUIRED"
+            return "PROTECTIVE_EXIT_COMPLETED"
+
     def close_position(self, price, reason):
         """Shared close boundary. Exactly one close may commit per position.
 
@@ -3759,6 +3805,10 @@ class ExecutionEngine:
         if not self.actual_position:
             return None
 
+        is_prop_paper_exit = reason == PROTECTIVE_EXIT_REASON
+        if is_prop_paper_exit and (self.mode != "paper" or self.config.get("dry_run") is not True
+                                  or self.exchange is not None or governance_state.get("emergency_stop")):
+            return {"success": False, "reason": "PROP_PAPER_CONTEXT_UNVERIFIED"}
         live_close = None
 
         # =====================================
@@ -3767,7 +3817,7 @@ class ExecutionEngine:
         # A natural LIVE exit must submit a real exchange-side reduceOnly close
         # and only move local state to FLAT on authoritative exchange evidence.
         # A paper / dry-run exit stays simulation-only (unchanged).
-        if self.mode == "live" and not self.config.get("dry_run", True):
+        if not is_prop_paper_exit and self.mode == "live" and not self.config.get("dry_run", True):
             if self.live_close_in_flight:
                 # Do not send repeated blind close orders while a prior close is
                 # accepted-but-unconfirmed.  Fail closed.
