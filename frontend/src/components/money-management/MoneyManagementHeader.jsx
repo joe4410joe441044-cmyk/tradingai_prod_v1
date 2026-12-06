@@ -11,6 +11,10 @@ export default function MoneyManagementHeader({
     const updatedTime = header.updated.replace(/^Updated\s+/i, "");
     return (
         <header className="mm-status-bar">
+            <div className="mm-status-bar__identity">
+                <p className="mm-status-bar__title">MONEY MANAGEMENT</p>
+                <p className="mm-status-bar__subtitle">資金管理</p>
+            </div>
             <div
                 aria-label="Money Management status bar"
                 className="mm-status-bar__controls"

@@ -497,6 +497,14 @@ function PropConfigurationEditor({
                 tone="settings"
                 zone="SETTINGS"
             >
+                <p className="mm-prop-config-groups" data-prop-config-groups="phase3">
+                    GROUP 1 Provider / Challenge / Phase。
+                    GROUP 2 Contract Rules。
+                    GROUP 3 Personal MM（ACCOUNT SURVIVAL MM）。
+                    GROUP 4 Emergency / Safety。
+                    Contract Rules と Personal MM は別データです。未接続の機能は稼働中と表示しません。
+                </p>
+
                 <PropProfileSelection
                     accountId={accountId}
                     backendAvailable={backendAvailable}
@@ -580,6 +588,17 @@ function PropConfigurationEditor({
                 </PropSection>
 
                 <MoneyManagementPropCompactRiskChange preview={preview} />
+
+                <details className="mm-prop-config-group" data-prop-config-group="emergency">
+                    <summary>
+                        <span>EMERGENCY / SAFETY</span>
+                        <span data-state="NOT_CONNECTED">NOT CONNECTED</span>
+                    </summary>
+                    <p>
+                        Emergency Stop、Fail-Closed、Operator Override は、このPROPローカル設定では編集しません。
+                        未接続のため稼働中とは表示しません。Contract Rules や Personal MM の保存では解除しません。
+                    </p>
+                </details>
 
                 <footer className="mm-prop-actions" aria-label="PROP configuration actions">
                     <span>

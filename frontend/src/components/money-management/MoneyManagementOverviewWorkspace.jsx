@@ -7,8 +7,8 @@ export default function MoneyManagementOverviewWorkspace({ applicationProjection
             <div className="mm-overview-intro">
                 <div>
                     <p className="mm-overview-intro__eyebrow">MM OVERVIEW · {isProp ? "PROP CHALLENGE" : "NORMAL TRADING"}</p>
-                    <h1>Money Management Overview（MM総合状況）</h1>
-                    <p>保存設定とその効果を確認します。実行時の最終判断はBackend Authorityを優先します。</p>
+                    <h1>Money Management Overview（総合概要）</h1>
+                    <p>口座・グラフ・有効ルールを優先して表示します。実行判断はBackend Authorityが行います。</p>
                 </div>
                 {!isProp && <button onClick={onOpenConfiguration} type="button">OPEN CONFIGURATION（設定を開く）</button>}
             </div>

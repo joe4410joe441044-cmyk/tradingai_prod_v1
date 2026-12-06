@@ -43,6 +43,22 @@ test("7D, 30D, and ALL filter one shared event history without mutation", () => 
     ).map(({ sequence }) => sequence),
     [1, 2, 3, 4],
   );
+  assert.deepEqual(
+    filterMoneyManagementAnalyticsEvents(
+      events,
+      MONEY_MANAGEMENT_ANALYTICS_PERIOD.ONE_DAY,
+      NOW,
+    ).map(({ sequence }) => sequence),
+    [4],
+  );
+  assert.deepEqual(
+    filterMoneyManagementAnalyticsEvents(
+      events,
+      MONEY_MANAGEMENT_ANALYTICS_PERIOD.NINETY_DAYS,
+      NOW,
+    ).map(({ sequence }) => sequence),
+    [1, 2, 3, 4],
+  );
   assert.equal(events.length, 4);
 });
 

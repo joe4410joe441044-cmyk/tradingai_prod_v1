@@ -16,13 +16,6 @@ export default function MoneyManagementProfileSelector({ profile, onChange, effe
             aria-label="Money Management profile"
             className="mm-profile-selector"
         >
-            <div className="mm-profile-selector__heading">
-                <h2>MONEY MANAGEMENT（資金管理）</h2>
-                <p>
-                    表示プロファイルを選択します。切替はRuntime・SavedMode・注文権限を
-                    変更しません。
-                </p>
-            </div>
             <div
                 aria-label="Profile selector"
                 className="mm-profile-selector__buttons"
@@ -55,6 +48,9 @@ export default function MoneyManagementProfileSelector({ profile, onChange, effe
                     <small>{detailsOpen ? "HIDE DETAILS（閉じる）" : "VIEW DETAILS（詳細を表示）"}</small>
                 </summary>
                 <div className="mm-profile-details__body">
+                    <p className="mm-profile-selector__note">
+                        表示プロファイルを選択します。切替はRuntime・Saved Mode・注文権限を変更しません。
+                    </p>
                     <div className="mm-profile-context" aria-label="Profile authority context">
                         <div><span>VIEWING PROFILE（選択プロファイル）</span><strong>{MM_PROFILE_LABEL[profile]}</strong></div>
                         <div><span>EFFECTIVE RUNTIME PROFILE（実行時プロファイル）</span><strong>{effectiveProfile}</strong></div>

@@ -1,38 +1,84 @@
 import MoneyManagementPropChallengeWorkspace from "./MoneyManagementPropChallengeWorkspace.jsx";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
 
-const UNKNOWN_ROWS = Object.freeze({
+const PROP_GROUPS = Object.freeze({
     MONITORING: Object.freeze([
-        ["Provider / Challenge / Phase", "NOT CONNECTED"],
-        ["Daily Loss", "UNKNOWN"],
-        ["Maximum Loss", "UNKNOWN"],
-        ["Profit Target", "NOT VERIFIED"],
-        ["Trading Days", "UNKNOWN"],
-        ["Challenge State", "UNKNOWN"],
-        ["MM Block", "UNKNOWN"],
-        ["Warning", "PROP RUNTIME NOT CONNECTED"],
+        ["Contract Status", Object.freeze([
+            ["Provider / Challenge / Phase", "NOT CONNECTED"],
+            ["Challenge State", "UNKNOWN"],
+        ])],
+        ["Challenge Progress", Object.freeze([
+            ["Trading Days", "UNKNOWN"],
+            ["Profit Target", "NOT VERIFIED"],
+        ])],
+        ["Daily Loss Remaining", Object.freeze([
+            ["Daily Loss", "UNKNOWN"],
+        ])],
+        ["Maximum Loss Remaining", Object.freeze([
+            ["Maximum Loss", "UNKNOWN"],
+        ])],
+        ["Contract Authority", Object.freeze([
+            ["Contract Authority", "NOT CONNECTED"],
+        ])],
+        ["Personal MM Status", Object.freeze([
+            ["Personal MM", "NOT CONNECTED"],
+        ])],
+        ["BLOCK / WARNING", Object.freeze([
+            ["MM Block", "UNKNOWN"],
+            ["Warning", "PROP RUNTIME NOT CONNECTED"],
+        ])],
+        ["STOP / RESTART", Object.freeze([
+            ["停止理由", "UNKNOWN"],
+            ["解除条件", "応答がないため表示しません"],
+            ["再開方法", "応答がないため表示しません"],
+        ])],
     ]),
     SIMULATION: Object.freeze([
-        ["Contract Rule Source", "USER ENTERED / UNVERIFIED"],
-        ["Initial Capital", "NOT CONNECTED"],
-        ["Scenario Comparison", "NOT IMPLEMENTED"],
-        ["Position Size Calculation", "NOT IMPLEMENTED"],
-        ["Compounding", "ISOLATED / NOT CONNECTED"],
-        ["Runtime Side Effects", "NONE"],
+        ["Challenge Scenario", Object.freeze([
+            ["Challenge Scenario", "NOT IMPLEMENTED"],
+            ["Scenario Comparison", "NOT IMPLEMENTED"],
+        ])],
+        ["Contract Loss Simulation", Object.freeze([
+            ["Contract Loss Simulation", "NOT IMPLEMENTED"],
+            ["Contract Rule Source", "USER ENTERED / UNVERIFIED"],
+        ])],
+        ["Profit Target Scenario", Object.freeze([
+            ["Profit Target Scenario", "NOT IMPLEMENTED"],
+            ["Initial Capital", "NOT CONNECTED"],
+        ])],
+        ["Personal MM Scenario", Object.freeze([
+            ["Personal MM Scenario", "NOT IMPLEMENTED"],
+            ["Position Size Calculation", "NOT IMPLEMENTED"],
+            ["Compounding", "ISOLATED / NOT CONNECTED"],
+            ["Runtime Side Effects", "NONE"],
+        ])],
     ]),
     ANALYSIS: Object.freeze([
-        ["Challenge Progress", "INSUFFICIENT DATA"],
-        ["Statistics", "NOT IMPLEMENTED"],
-        ["Runtime History", "NOT CONNECTED"],
-        ["Completion Projection", "NOT IMPLEMENTED"],
-        ["Kelly Criterion", "NOT APPLICABLE / NOT IMPLEMENTED"],
-        ["Balsara Risk of Ruin", "NOT IMPLEMENTED"],
+        ["Challenge Performance", Object.freeze([
+            ["Challenge Progress", "INSUFFICIENT DATA"],
+            ["Statistics", "NOT IMPLEMENTED"],
+        ])],
+        ["Contract Compliance", Object.freeze([
+            ["Contract Compliance", "NOT CONNECTED"],
+            ["Runtime History", "NOT CONNECTED"],
+        ])],
+        ["Loss Distribution", Object.freeze([
+            ["Loss Distribution", "NOT IMPLEMENTED"],
+        ])],
+        ["Progress Analysis", Object.freeze([
+            ["Completion Projection", "NOT IMPLEMENTED"],
+            ["Kelly Criterion", "NOT APPLICABLE / NOT IMPLEMENTED"],
+            ["Balsara Risk of Ruin", "NOT IMPLEMENTED"],
+        ])],
+        ["Personal MM Effectiveness", Object.freeze([
+            ["Personal MM Effectiveness", "NOT CONNECTED"],
+        ])],
     ]),
 });
 
 function PropUnavailableWorkspace({ tab }) {
     const title = tab === "ANALYSIS" ? "ANALYSIS & PROJECTION" : tab;
-    const rows = UNKNOWN_ROWS[tab];
+    const groups = PROP_GROUPS[tab];
     return (
         <div
             aria-label={`PROP CHALLENGE ${title}`}
@@ -42,10 +88,10 @@ function PropUnavailableWorkspace({ tab }) {
         >
             <section className="mm-operation-notice mm-operation-notice--danger">
                 <div>
-                    <strong>PROP CHALLENGE · {title}</strong>
+                    <strong>PROP実績データ：未接続</strong><p>個別値が取得できない項目は — です。NORMALの履歴は使いません。</p><strong>PROP CHALLENGE · {title}</strong>
                     <p>
                         PROP Runtime Authority は未接続です。NORMAL TRADINGの設定・監視値・履歴を
-                        PROPの事実として流用しません。
+                        PROPの事実として流用しません。Contract Rules と Personal MM は別です。
                     </p>
                 </div>
                 <MoneyManagementZoneBadge label="NOT CONNECTED" zone="UNKNOWN" />
@@ -59,14 +105,19 @@ function PropUnavailableWorkspace({ tab }) {
                     </div>
                     <span className="mm-chip mm-chip--muted">PROP ONLY · READ-ONLY</span>
                 </header>
-                <dl className="mm-prop-tab-status__grid">
-                    {rows.map(([label, value]) => (
-                        <div className="mm-decision-row" key={label}>
-                            <dt>{label}</dt>
-                            <dd className="mm-value--unavailable">{value}</dd>
-                        </div>
-                    ))}
-                </dl>
+                {groups.map(([group, rows]) => (
+                    <details className="mm-prop-phase-group" key={group} open>
+                        <summary>{group}</summary>
+                        <dl className="mm-prop-tab-status__grid">
+                            {rows.map(([label, value]) => (
+                                <div className="mm-decision-row" key={`${group}-${label}`}>
+                                    <dt>{label}</dt>
+                                    <dd className="mm-value--unavailable">{value}</dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </details>
+                ))}
             </section>
 
             <section className="mm-operation-notice">

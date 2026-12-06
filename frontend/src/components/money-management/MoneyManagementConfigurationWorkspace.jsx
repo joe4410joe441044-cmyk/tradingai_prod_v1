@@ -32,6 +32,22 @@ function AccordionCard({ cardId, children, icon = "MM", meta = null, open = fals
     );
 }
 
+function ConfigGroup({ children, groupId, note, status, summary, title }) {
+    return (
+        <details className="mm-config-group" data-config-group={groupId}>
+            <summary>
+                <span className="mm-config-group__title">{title}</span>
+                <span className="mm-config-group__status" data-state={status}>{status}</span>
+                <span className="mm-config-group__summary">{summary}</span>
+            </summary>
+            <div className="mm-config-group__body">
+                {note && <p className="mm-current-field__note">{note}</p>}
+                {children}
+            </div>
+        </details>
+    );
+}
+
 function MetricList({ rows }) {
     return (
         <dl className="mm-metric-list">
@@ -59,6 +75,14 @@ function UnavailableFeature({ description, id }) {
         </div>
     );
 }
+
+const RISK_GUARDS = Object.freeze([
+    ["Entry Guard", "entry-guard", "新規エントリーを止める個別スイッチは、このMM設定契約にありません。"],
+    ["Close Guard", "close-guard", "決済を止める個別スイッチは、このMM設定契約にありません。"],
+    ["Reversal Guard", "reversal-guard", "ドテンを止める個別スイッチは、このMM設定契約にありません。"],
+    ["Pending Guard", "pending-guard", "未約定注文ガードは独立したRuntime Authorityであり、ここではON/OFFしません。"],
+    ["Position Guard", "position-guard", "建玉ガードは独立したRuntime Authorityであり、ここではON/OFFしません。"],
+]);
 
 export default function MoneyManagementConfigurationWorkspace({
     configuration,
@@ -111,6 +135,13 @@ export default function MoneyManagementConfigurationWorkspace({
         ["Multi Bot", null, null],
         ["Profile", readValue(configuration, "source"), null],
     ];
+    const capitalRows = [
+        ["MM Available Capital", null, null],
+        ["Risk Budget", readValue(status?.metrics, "riskLimitAmount") ?? readValue(status?.capitalEligibility, "riskBudget"), "USDT"],
+        ["Sizing Capital Input", null, null],
+        ["Paper Capital", null, null],
+    ];
+    const thresholdSummary = `MM ${headerState.mode} · Monthly ${readValue(configuration, "monthlyBlockPercent") ?? "UNKNOWN"}% · Daily ${readValue(configuration, "dailyBlockPercent") ?? "UNKNOWN"}% · DD ${readValue(configuration, "maximumDrawdownPercent") ?? "UNKNOWN"}% · Risk/trade ${readValue(configuration, "riskPerTradePercent") ?? "UNKNOWN"}% · SAVED ≠ RUNTIME`;
 
     return (
         <section
@@ -144,183 +175,208 @@ export default function MoneyManagementConfigurationWorkspace({
                     <strong data-state={status?.riskState ?? "UNKNOWN"}>{status?.riskState ?? "UNKNOWN"}</strong>
                 </div>
             </div>
+            <p className="mm-current-field__note">
+                保存済みとRuntime適用中は別です。変更は保存するまで UNSAVED です。
+                保存しても RUNTIME EFFECTIVE は UNKNOWN のままです。
+                BLOCK YES は Runtime の blockReasons が1件以上ある状態です。この画面はブロックを発生させず、保存でも解除しません。
+                任意MMをすべてOFFにしても、取引所制約・認証・注文権限・Emergency Stop は独立したままです。
+            </p>
 
-            <div className="mm-config-group-heading" data-config-group-heading="active">
-                <div>
-                    <span>GROUP 1</span>
-                    <h2>RISK CONTROL</h2>
-                </div>
-                <p>日次・週次・月次損失、最大DD、取引リスクをDraftで編集</p>
-            </div>
-
-            <AccordionCard
-                cardId="basic-mm"
-                icon="01"
-                meta={`REV ${interaction.configuration.revision}`}
-                state={headerState}
-                summary={`Risk ${readValue(configuration, "riskPerTradePercent") ?? "UNKNOWN"}% / Daily ${readValue(configuration, "dailyBlockPercent") ?? "UNKNOWN"}% / DD ${readValue(configuration, "maximumDrawdownPercent") ?? "UNKNOWN"}%`}
-                title="RISK CONTROL" titleJa="リスク制御"
+            <ConfigGroup
+                groupId="survival"
+                note="月次・日次・最大ドローダウン・1取引あたり損失は、既存の数値フィールドで編集します。個別ON/OFFはBackend契約にないため追加しません。保存済みの0は0のまま扱い、このUIで無効スイッチへ変換しません。Kelly / Balsara は将来拡張であり、未実装です。"
+                status={headerState.mode}
+                summary={thresholdSummary}
+                title="ACCOUNT SURVIVAL MM"
             >
-                <MoneyManagementConfigurationCard
-                    authoritativeConfiguration={configuration}
-                    draft={draft}
-                    interaction={interaction}
-                    onDraftChange={moneyManagement.updateConfigurationDraft}
-                    onReset={moneyManagement.resetConfigurationDraft}
-                    onSave={moneyManagement.saveConfiguration}
-                    sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.CORE]}
-                    showActions={false}
+                <AccordionCard
+                    cardId="basic-mm"
+                    icon="01"
+                    meta={`REV ${interaction.configuration.revision}`}
+                    state={headerState}
+                    summary={`Risk ${readValue(configuration, "riskPerTradePercent") ?? "UNKNOWN"}% / Daily ${readValue(configuration, "dailyBlockPercent") ?? "UNKNOWN"}% / DD ${readValue(configuration, "maximumDrawdownPercent") ?? "UNKNOWN"}%`}
                     title="RISK CONTROL" titleJa="リスク制御"
-                />
-            </AccordionCard>
-
-            <div className="mm-config-group-heading" data-config-group-heading="capital">
-                <div>
-                    <span>GROUP 2</span>
-                    <h2>CAPITAL &amp; SIZING</h2>
-                </div>
-                <p>資本基準、ポジション上限、高度設定</p>
-            </div>
-
-            <AccordionCard
-                cardId="small-account-mm"
-                icon="02"
-                summary={configuration?.smallAccountMinimumContractMode === true ? "Minimum contract profile configured ON" : "Minimum contract profile configured OFF"}
-                meta={configuration?.smallAccountMinimumContractMode === true
-                    ? "CONFIGURED ON / EFFECTIVE UNKNOWN"
-                    : "CONFIGURED OFF"}
-                state={{ ...headerState, mode: configuration?.smallAccountMinimumContractMode === true ? "ON" : "OFF" }}
-                title="SMALL ACCOUNT MM" titleJa="少額口座MM"
-            >
-                <MoneyManagementConfigurationCard
-                    authoritativeConfiguration={configuration}
-                    draft={draft}
-                    interaction={interaction}
-                    onDraftChange={moneyManagement.updateConfigurationDraft}
-                    onReset={moneyManagement.resetConfigurationDraft}
-                    onSave={moneyManagement.saveConfiguration}
-                    sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT]}
-                    showActions={false}
-                    title="SMALL ACCOUNT MM" titleJa="少額口座MM"
-                />
-                <div className="mm-operation-notice">
-                    <strong>CONFIGURED ≠ EFFECTIVE</strong>
-                    <p>
-                        実装上の適用条件は LIVE + MANUAL + loop OFF +
-                        minimum contract fallback です。BOT向けの設定ではありません。
-                        専用Runtime契約が未実装のため EFFECTIVE は UNKNOWN です。
+                >
+                    <MoneyManagementConfigurationCard
+                        authoritativeConfiguration={configuration}
+                        draft={draft}
+                        interaction={interaction}
+                        onDraftChange={moneyManagement.updateConfigurationDraft}
+                        onReset={moneyManagement.resetConfigurationDraft}
+                        onSave={moneyManagement.saveConfiguration}
+                        sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.CORE]}
+                        showActions={false}
+                        title="RISK CONTROL" titleJa="リスク制御"
+                    />
+                </AccordionCard>
+                <AccordionCard
+                    cardId="account-survival-mm"
+                    icon="06"
+                    meta={`${survival.groups.length} GROUPS`}
+                    summary={`Remaining budget ${readValue(status?.metrics, "riskBudgetRemaining") ?? "UNKNOWN"} USDT / ${status?.riskState ?? "UNKNOWN"}`}
+                    title="ACCOUNT SURVIVAL MM" titleJa="口座存続MM"
+                >
+                    <p className="mm-current-field__note">
+                        NORMALでは任意の予防的MM。PROPでは主要な内部防御機能として
+                        位置づけますが、PROP Authorityは未接続です。
+                        SURVIVAL BUDGET / DEFENSIVE の閾値はBASIC MMカードで編集できます。
+                        未公開項目はREAD-ONLY/UNKNOWNとして表示し、Runtime適用済みとは
+                        表示しません。
                     </p>
-                </div>
-            </AccordionCard>
+                    <div className="mm-survival-grid">
+                        {survival.groups.map((group, index) => (
+                            <details className="mm-survival-group" key={group.id} open={index === 0}>
+                                <summary><span>{group.label}</span><small>{group.runtimeApplied}</small></summary>
+                                <div className="mm-survival-group__body">
+                                <dl>
+                                    {group.rows.map((row) => (
+                                        <div key={`${group.id}-${row.label}`}>
+                                            <dt>{row.label}</dt>
+                                            <dd className={row.value === "UNKNOWN"
+                                                ? "mm-value--unavailable"
+                                                : ""}>
+                                                {row.value}
+                                                {row.value !== "UNKNOWN" && row.unit && (
+                                                    <small>{row.unit}</small>
+                                                )}
+                                            </dd>
+                                        </div>
+                                    ))}
+                                </dl>
+                                <p className="mm-current-field__meta">
+                                    EDITABLE {group.editable} · SAVE {group.saveTarget}
+                                </p>
+                                <p className="mm-current-field__meta">
+                                    RUNTIME {group.runtimeApplied} · SOURCE {group.rows[0]?.source}
+                                    {" / "}{group.rows[0]?.freshness}
+                                </p>
+                                </div>
+                            </details>
+                        ))}
+                    </div>
+                </AccordionCard>
+                <h2>ADVANCED MM / FUTURE</h2>
+                <AccordionCard cardId="kelly-criterion" icon="04" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="KELLY CRITERION" titleJa="ケリー基準">
+                    <UnavailableFeature
+                        description="Kelly allocation is not exposed or applied by the current MM backend. No Kelly fraction is calculated or shown."
+                        id="kelly"
+                    />
+                </AccordionCard>
+                <AccordionCard cardId="balsara-risk-of-ruin" icon="05" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="BALSARA RISK OF RUIN" titleJa="バルサラ破産確率">
+                    <UnavailableFeature
+                        description="Balsara risk of ruin is not implemented/calibrated. A probability is not displayed."
+                        id="balsara"
+                    />
+                </AccordionCard>
+            </ConfigGroup>
 
-            <AccordionCard
-                cardId="position-sizing"
-                icon="03"
-                meta="CALCULATOR IN SIMULATION TAB"
-                summary={`Notional ${readValue(configuration, "maximumPositionNotional") ?? "UNKNOWN"} USDT / Leverage ${readValue(configuration, "maximumLeverage") ?? "UNKNOWN"}x`}
-                title="POSITION SIZING" titleJa="ポジションサイズ"
+            <ConfigGroup
+                groupId="guards"
+                note="Entry / Close / Reversal / Pending / Position の個別ON/OFFは、この設定保存では実装されていません。未接続のガードをONとは表示しません。"
+                status="NOT AVAILABLE"
+                summary="Entry Guard · Close Guard · Reversal Guard · Pending Guard · Position Guard"
+                title="RISK CONTROL"
             >
-                <MetricList rows={positionRows} />
-                <p className="mm-current-field__note">
-                    Position Size CalculatorはSIMULATIONタブへ移設しました。
-                    ここでは設定上限とRuntimeの推奨値をREAD-ONLYで表示します。
-                </p>
-            </AccordionCard>
-
-            <div className="mm-config-group-heading" data-config-group-heading="analytics">
-                <div>
-                    <span>GROUP 3</span>
-                    <h2>ADVANCED MM / FUTURE</h2>
-                </div>
-                <p>未実装の分析機能。現在はREAD ONLY / NOT IMPLEMENTED</p>
-            </div>
-
-            <AccordionCard cardId="kelly-criterion" icon="04" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="KELLY CRITERION" titleJa="ケリー基準">
-                <UnavailableFeature
-                    description="Kelly allocation is not exposed or applied by the current MM backend. No Kelly fraction is calculated or shown."
-                    id="kelly"
-                />
-            </AccordionCard>
-
-            <AccordionCard cardId="balsara-risk-of-ruin" icon="05" meta="NOT IMPLEMENTED" summary="READ ONLY / NOT_CONNECTED" title="BALSARA RISK OF RUIN" titleJa="バルサラ破産確率">
-                <UnavailableFeature
-                    description="Balsara risk of ruin is not implemented/calibrated. A probability is not displayed."
-                    id="balsara"
-                />
-            </AccordionCard>
-
-            <AccordionCard
-                cardId="account-survival-mm"
-                icon="06"
-                meta={`${survival.groups.length} GROUPS`}
-                summary={`Remaining budget ${readValue(status?.metrics, "riskBudgetRemaining") ?? "UNKNOWN"} USDT / ${status?.riskState ?? "UNKNOWN"}`}
-                title="ACCOUNT SURVIVAL MM" titleJa="口座存続MM"
-            >
-                <p className="mm-current-field__note">
-                    NORMALでは任意の予防的MM。PROPでは主要な内部防御機能として
-                    位置づけますが、PROP Authorityは未接続です。
-                    SURVIVAL BUDGET / DEFENSIVE の閾値はBASIC MMカードで編集できます。
-                    未公開項目はREAD-ONLY/UNKNOWNとして表示し、Runtime適用済みとは
-                    表示しません。
-                </p>
-                <div className="mm-survival-grid">
-                    {survival.groups.map((group, index) => (
-                        <details className="mm-survival-group" key={group.id} open={index === 0}>
-                            <summary><span>{group.label}</span><small>{group.runtimeApplied}</small></summary>
-                            <div className="mm-survival-group__body">
-                            <dl>
-                                {group.rows.map((row) => (
-                                    <div key={`${group.id}-${row.label}`}>
-                                        <dt>{row.label}</dt>
-                                        <dd className={row.value === "UNKNOWN"
-                                            ? "mm-value--unavailable"
-                                            : ""}>
-                                            {row.value}
-                                            {row.value !== "UNKNOWN" && row.unit && (
-                                                <small>{row.unit}</small>
-                                            )}
-                                        </dd>
-                                    </div>
-                                ))}
-                            </dl>
-                            <p className="mm-current-field__meta">
-                                EDITABLE {group.editable} · SAVE {group.saveTarget}
-                            </p>
-                            <p className="mm-current-field__meta">
-                                RUNTIME {group.runtimeApplied} · SOURCE {group.rows[0]?.source}
-                                {" / "}{group.rows[0]?.freshness}
-                            </p>
-                            </div>
-                        </details>
+                <div className="mm-guard-list">
+                    {RISK_GUARDS.map(([label, id, description]) => (
+                        <div key={id}>
+                            <strong>{label}</strong>
+                            <UnavailableFeature description={description} id={id} />
+                        </div>
                     ))}
                 </div>
-            </AccordionCard>
+            </ConfigGroup>
 
-            <AccordionCard
-                cardId="emergency-fail-closed"
-                icon="07"
-                meta="RUNTIME AUTHORITY · READ ONLY"
-                summary="Emergency Stop / Authority / fail-closed boundaries"
-                state={{ ...headerState, mode: "READ ONLY" }}
-                title="EMERGENCY / FAIL-CLOSED" titleJa="緊急停止・安全側制御"
+            <ConfigGroup
+                groupId="capital"
+                note="MM Available Capital、Sizing Capital Input、Paper Capital は、このNORMAL設定の保存項目ではありません。UNKNOWN を 0 や有効にはしません。Risk Budget はRuntime表示です。"
+                status={configuration?.smallAccountMinimumContractMode === true ? "ON" : configuration?.smallAccountMinimumContractMode === false ? "OFF" : "UNKNOWN"}
+                summary={`Small account ${configuration?.smallAccountMinimumContractMode === true ? "ON" : configuration?.smallAccountMinimumContractMode === false ? "OFF" : "UNKNOWN"} · Capital inputs are not saved settings`}
+                title="CAPITAL / SIZING"
             >
-                <div className="mm-operation-notice mm-operation-notice--danger">
-                    <strong>EXECUTION SAFETY IS NOT CONFIGURED HERE</strong>
-                    <p>
-                        Emergency Stop、Execution Authority、Pending Order Guard、Position Guardは
-                        独立したRuntime Authorityです。この画面は状態を推測せず、MM設定保存で解除・上書きしません。
+                {/* CAPITAL &amp; SIZING */}{/* CAPITAL &amp; SIZING */}
+                <MetricList rows={capitalRows} />
+                <AccordionCard
+                    cardId="small-account-mm"
+                    icon="02"
+                    summary={configuration?.smallAccountMinimumContractMode === true ? "Minimum contract profile configured ON" : "Minimum contract profile configured OFF"}
+                    meta={configuration?.smallAccountMinimumContractMode === true
+                        ? "CONFIGURED ON / EFFECTIVE UNKNOWN"
+                        : "CONFIGURED OFF"}
+                    state={{ ...headerState, mode: configuration?.smallAccountMinimumContractMode === true ? "ON" : "OFF" }}
+                    title="SMALL ACCOUNT MM" titleJa="少額口座MM"
+                >
+                    <MoneyManagementConfigurationCard
+                        authoritativeConfiguration={configuration}
+                        draft={draft}
+                        interaction={interaction}
+                        onDraftChange={moneyManagement.updateConfigurationDraft}
+                        onReset={moneyManagement.resetConfigurationDraft}
+                        onSave={moneyManagement.saveConfiguration}
+                        sections={[MONEY_MANAGEMENT_CONFIGURATION_SECTION.SMALL_ACCOUNT]}
+                        showActions={false}
+                        title="SMALL ACCOUNT MM" titleJa="少額口座MM"
+                    />
+                    <div className="mm-operation-notice">
+                        <strong>CONFIGURED ≠ EFFECTIVE</strong>
+                        <p>
+                            実装上の適用条件は LIVE + MANUAL + loop OFF +
+                            minimum contract fallback です。BOT向けの設定ではありません。
+                            専用Runtime契約が未実装のため EFFECTIVE は UNKNOWN です。
+                        </p>
+                    </div>
+                </AccordionCard>
+                <AccordionCard
+                    cardId="position-sizing"
+                    icon="03"
+                    meta="CALCULATOR IN SIMULATION TAB"
+                    summary={`Notional ${readValue(configuration, "maximumPositionNotional") ?? "UNKNOWN"} USDT / Leverage ${readValue(configuration, "maximumLeverage") ?? "UNKNOWN"}x`}
+                    title="POSITION SIZING" titleJa="ポジションサイズ"
+                >
+                    <MetricList rows={positionRows} />
+                    <p className="mm-current-field__note">
+                        Position Size CalculatorはSIMULATIONタブへ移設しました。
+                        ここでは設定上限とRuntimeの推奨値をREAD-ONLYで表示します。
                     </p>
-                    <MoneyManagementZoneBadge label={headerState.blocked ? "BLOCKED" : "AUTHORITY CHECK REQUIRED"} zone={headerState.blocked ? "DANGER_ZONE" : "UNKNOWN"} />
-                </div>
-            </AccordionCard>
+                </AccordionCard>
+                <AccordionCard cardId="advanced-mm" icon="08" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM" titleJa="高度資金管理">
+                    <MetricList rows={advancedRows} />
+                    <p className="mm-current-field__note">
+                        Backend config responseに存在しない高度設定はUNKNOWNです。
+                        保存契約を変更せずに新しい制御を有効化しません。
+                    </p>
+                </AccordionCard>
+            </ConfigGroup>
 
-            <AccordionCard cardId="advanced-mm" icon="08" meta="READ-ONLY" summary="Compounding plus unexposed controls" title="ADVANCED MM" titleJa="高度資金管理">
-                <MetricList rows={advancedRows} />
-                <p className="mm-current-field__note">
-                    Backend config responseに存在しない高度設定はUNKNOWNです。
-                    保存契約を変更せずに新しい制御を有効化しません。
-                </p>
-            </AccordionCard>
+            <ConfigGroup
+                groupId="emergency"
+                note="Emergency Stop、Fail-Closed、Operator Override は、このMM設定の保存対象ではありません。Operator Override の個別スイッチは未実装です。保存で解除・上書きしません。"
+                status="READ ONLY"
+                summary="Emergency Stop · Fail-Closed · Operator Override · NOT CONFIGURED HERE"
+                title="EMERGENCY / FAIL-CLOSED"
+            >
+                <AccordionCard
+                    cardId="emergency-fail-closed"
+                    icon="07"
+                    meta="RUNTIME AUTHORITY · READ ONLY"
+                    summary="Emergency Stop / Authority / fail-closed boundaries"
+                    state={{ ...headerState, mode: "READ ONLY" }}
+                    title="EMERGENCY / FAIL-CLOSED" titleJa="緊急停止・安全側制御"
+                >
+                    <div className="mm-operation-notice mm-operation-notice--danger">
+                        <strong>EXECUTION SAFETY IS NOT CONFIGURED HERE</strong>
+                        <p>
+                            Emergency Stop、Execution Authority、Pending Order Guard、Position Guardは
+                            独立したRuntime Authorityです。この画面は状態を推測せず、MM設定保存で解除・上書きしません。
+                        </p>
+                        <MoneyManagementZoneBadge label={headerState.blocked ? "BLOCKED" : "AUTHORITY CHECK REQUIRED"} zone={headerState.blocked ? "DANGER_ZONE" : "UNKNOWN"} />
+                    </div>
+                    <UnavailableFeature
+                        description="Operator Override is not a saved MM configuration switch. It is not shown as enabled."
+                        id="operator-override"
+                    />
+                </AccordionCard>
+            </ConfigGroup>
 
             <footer className="mm-configuration-footer" aria-label="Configuration actions">
                 <div>

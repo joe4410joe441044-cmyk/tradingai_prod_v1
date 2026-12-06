@@ -36,6 +36,7 @@ function PerformanceChart({ data, lines, loading, title, authority, unit = null 
                 title={title}
             >
                 <p className="mm-card__placeholder">NO DATA AVAILABLE — No {authority} MM history available（履歴データなし）</p>
+                <p className="mm-card__placeholder">未接続または履歴不足です。実測値は推測しません。</p>
             </MoneyManagementCardShell>
         );
     }
@@ -44,7 +45,8 @@ function PerformanceChart({ data, lines, loading, title, authority, unit = null 
             className="mm-card--top-graph"
             title={title}
         >
-            <ResponsiveContainer height={176} width="100%">
+            <div className="mm-chart-frame">
+            <ResponsiveContainer height="100%" width="100%">
                 <LineChart data={data}>
                     <CartesianGrid strokeDasharray="3 3" />
                     <XAxis
@@ -81,11 +83,12 @@ function PerformanceChart({ data, lines, loading, title, authority, unit = null 
                         ))}
                 </LineChart>
             </ResponsiveContainer>
+            </div>
         </MoneyManagementCardShell>
     );
 }
 
-export default function MoneyManagementCapitalDrawdownSection({ viewAuthority, history }) {
+export default function MoneyManagementCapitalDrawdownSection({ viewAuthority, history, riskPrimary = false }) {
     const [period, setPeriod] = useState(MONEY_MANAGEMENT_ANALYTICS_PERIOD.THIRTY_DAYS);
     const events = useMemo(
         () => (history.authority === viewAuthority ? history.history : []),
@@ -124,7 +127,7 @@ export default function MoneyManagementCapitalDrawdownSection({ viewAuthority, h
     return (
         <section aria-label="Capital / Performance Graphs" className="mm-top-graph-section">
             <div className="mm-analytics-header">
-                <h2 className="mm-section-title">{viewAuthority} Capital / Performance</h2>
+                <h2 className="mm-section-title">{viewAuthority} EQUITY / P&L / DRAWDOWN</h2>
                 <div
                     aria-label="Graph period"
                     className="mm-analytics-periods"
@@ -185,23 +188,46 @@ export default function MoneyManagementCapitalDrawdownSection({ viewAuthority, h
                         title="Drawdown"
                         unit="%"
                     />
-                    <PerformanceChart
-                        authority={viewAuthority}
-                        data={data}
-                        loading={loading}
-                        lines={[
-                            {
-                                metric: "riskUtilization",
-                                name: "Risk Utilization",
-                            },
-                            {
-                                metric: "exposureUtilization",
-                                name: "Exposure Utilization",
-                            },
-                        ]}
-                        title="Risk / Exposure"
-                        unit="%"
-                    />
+                    {riskPrimary ? (
+                        <PerformanceChart
+                            authority={viewAuthority}
+                            data={data}
+                            loading={loading}
+                            lines={[
+                                {
+                                    metric: "riskUtilization",
+                                    name: "Risk Utilization",
+                                },
+                                {
+                                    metric: "exposureUtilization",
+                                    name: "Exposure Utilization",
+                                },
+                            ]}
+                            title="Risk / Exposure"
+                            unit="%"
+                        />
+                    ) : (
+                        <details className="mm-chart-secondary">
+                            <summary>Risk / Exposure（監視タブへ主表示を移す予定。グラフは残しています）</summary>
+                            <PerformanceChart
+                                authority={viewAuthority}
+                                data={data}
+                                loading={loading}
+                                lines={[
+                                    {
+                                        metric: "riskUtilization",
+                                        name: "Risk Utilization",
+                                    },
+                                    {
+                                        metric: "exposureUtilization",
+                                        name: "Exposure Utilization",
+                                    },
+                                ]}
+                                title="Risk / Exposure"
+                                unit="%"
+                            />
+                        </details>
+                    )}
                 </div>
             )}
         </section>

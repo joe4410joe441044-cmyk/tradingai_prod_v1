@@ -81,6 +81,28 @@ export default function MoneyManagementPropOverview({ current }) {
 
     return (
         <div className="mm-visual-overview mm-prop-visual-overview" data-profile="PROP_CHALLENGE">
+            <section aria-label="PROP contract summary" className="mm-prop-contract-summary">
+                <h2>PROP契約の概要</h2>
+                <p className="mm-prop-runtime-warning">PROP_CONTRACT_AUTHORITY_NOT_CONNECTED。Runtimeは未接続です。保存済みの契約条件は適用済みではありません。</p>
+                <p>表示中の停止コード: {current.rootBlocker ?? "UNKNOWN"}</p>
+                <dl>
+                    <div><dt>Provider / Challenge / Phase</dt><dd>未選択 / 未設定 / 未取得</dd></div>
+                    <div><dt>Profit Target（利益目標）</dt><dd>未取得</dd></div>
+                    <div><dt>Daily Loss Limit（日次損失上限）</dt><dd>NOT CONFIGURED</dd></div>
+                    <div><dt>Maximum Loss Limit（最大損失上限）</dt><dd>NOT CONFIGURED</dd></div>
+                    <div><dt>Challenge Progress（進捗）</dt><dd>未取得</dd></div>
+                    <div><dt>Contract Verification</dt><dd>UNVERIFIED</dd></div>
+                    <div><dt>Runtime Connection</dt><dd>NOT CONNECTED</dd></div>
+                </dl>
+                <div className="mm-prop-separation">
+                    <h3>CONTRACT RULES（契約上の制限）</h3>
+                    <p>プロップ会社の契約条件です。未接続のため実績チャートは出しません。</p>
+                    <h3>PERSONAL MM（自主的な保護ルール）</h3>
+                    <p>利用者が自分で置く保護です。契約上の最大損失と内部MMの最大DDは別の値です。</p>
+                </div>
+            </section>
+            <details className="mm-overview-secondary">
+                <summary>契約カードと説明用の視覚化</summary>
             <section className="mm-visual-zone mm-visual-zone--configuration" aria-labelledby="mm-prop-configuration-title">
                 <header className="mm-visual-zone__header"><div><span aria-hidden="true">⚙</span><h2 id="mm-prop-configuration-title">① PROP CONFIGURATION <small>（PROP設定確認）</small></h2></div><span className="mm-visual-zone__badge">NOT CONNECTED</span></header>
                 <div className="mm-prop-config-grid" aria-label="PROP configuration cards">
@@ -132,7 +154,8 @@ export default function MoneyManagementPropOverview({ current }) {
                 <summary aria-expanded={authorityOpen}><span>④ PROP CONNECTION &amp; AUTHORITY（PROP接続・権限）</span><small>{authorityOpen ? "HIDE DETAILS（閉じる）" : "VIEW DETAILS（詳細を表示）"}</small></summary>
                 <div className="mm-visual-technical__body"><dl>
                     <div><dt>Connection</dt><dd>NOT CONNECTED</dd></div><div><dt>Challenge Status</dt><dd>UNKNOWN</dd></div><div><dt>Rule Compliance</dt><dd>NOT VERIFIED</dd></div><div><dt>Data Availability</dt><dd>NOT CONNECTED</dd></div><div><dt>Authority Source</dt><dd>NONE</dd></div><div><dt>Contract Provenance</dt><dd>NOT VERIFIED</dd></div><div><dt>Warning Reasons</dt><dd>{current.rootBlocker ?? "UNKNOWN"}</dd></div><div><dt>Freshness</dt><dd>{current.freshness ?? "UNKNOWN"}</dd></div><div><dt>MM / Execution Linkage</dt><dd>NONE</dd></div>
-                </dl><p>NORMAL MM values are not reused as PROP contract facts. Display selection does not change Runtime or trading authority.</p></div>
+                </dl><p>NORMAL MM values are not reused as PROP contract facts. Display selection does not change Runtime or trading authority.</p>                </div>
+            </details>
             </details>
         </div>
     );

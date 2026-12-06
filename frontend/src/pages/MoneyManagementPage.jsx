@@ -18,12 +18,13 @@ import { createMoneyManagementInteractionViewModel, useMoneyManagement } from ".
 import { createMoneyManagementViewModel } from "../features/money-management/view/moneyManagementViewModel";
 
 const TRADE_SETTINGS_KEY = "tradingai.dashboard.savedTradeSettings.v1";
+// Visible tab is ANALYSIS. The workspace remains ANALYSIS & PROJECTION.
 const TABS = Object.freeze([
     Object.freeze({ id: "OVERVIEW", label: "① MM OVERVIEW", labelJa: "総合概要" }),
     Object.freeze({ id: "CONFIGURATION", label: "② CONFIGURATION", labelJa: "設定" }),
     Object.freeze({ id: "MONITORING", label: "③ MONITORING", labelJa: "監視" }),
     Object.freeze({ id: "SIMULATION", label: "④ SIMULATION", labelJa: "シミュレーション" }),
-    Object.freeze({ id: "ANALYSIS", label: "⑤ ANALYSIS & PROJECTION", labelJa: "分析・予測" }),
+    Object.freeze({ id: "ANALYSIS", label: "⑤ ANALYSIS", labelJa: "分析" }),
 ]);
 
 function readTradeSettingsRevision() {
@@ -74,9 +75,10 @@ export default function MoneyManagementPage() {
             <MoneyManagementHeader header={viewModel.header} onRefresh={refresh} refresh={interaction.refresh} />
             {viewModel.banner && viewModel.state !== "UNAVAILABLE" && <p className={["mm-page__state", `mm-page__state--${viewModel.state.toLowerCase()}`].join(" ")} role="status">{viewModel.banner}</p>}
             <MoneyManagementProfileSelector effectiveProfile={moneyManagement.rawStatus?.profile ?? moneyManagement.rawStatus?.accountContext ?? "UNKNOWN"} freshness={current.freshness} mode={moneyManagement.rawStatus?.mode ?? "UNKNOWN"} onChange={setProfile} profile={profile} />
-            <MoneyManagementPriorityStatus configuration={moneyManagement.configuration} current={current} profile={profile} status={moneyManagement.status} />
+            <MoneyManagementPriorityStatus configuration={moneyManagement.configuration} configurationFailed={Boolean(moneyManagement.configurationError)} current={current} profile={profile} reportedMode={moneyManagement.rawStatus?.mode ?? null} status={moneyManagement.status} />
             <details className="mm-master-disclosure">
                 <summary>SAVED / EFFECTIVE / EXECUTED DETAILS（Authority詳細）</summary>
+                <p className="mm-authority-legend">Authority Source、Configuration Revision、Runtime Connection、Saved / Effective Difference、Technical Blocker Code。重大な停止理由はControl Centerに残します。</p>
                 <MoneyManagementMasterControlStatusPanel displayState={viewModel.state} isProp={isProp} moneyManagement={moneyManagement} />
             </details>
             <nav aria-label="Money Management sections" className="mm-tabs" role="tablist">

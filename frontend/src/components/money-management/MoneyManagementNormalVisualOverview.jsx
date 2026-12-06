@@ -5,6 +5,8 @@ import MoneyManagementCapitalDrawdownSection from "./MoneyManagementCapitalDrawd
 import MoneyManagementCompactRiskVisualization from "./MoneyManagementCompactRiskVisualization";
 import MoneyManagementCurrentConfiguration from "./MoneyManagementCurrentConfiguration";
 import MoneyManagementSettingCard from "./MoneyManagementSettingCard";
+import { resolveActiveRulesDisplay } from "./moneyManagementControlCenterModel.js";
+import { latestHistoryMetric, overviewMetric, remainingLossCapacity } from "./moneyManagementOverviewSummary.js";
 import MoneyManagementStepAnimation from "./MoneyManagementStepAnimation";
 import "../../styles/money-management-visual-overview.css";
 import "../../styles/money-management-visual-phase3.css";
@@ -85,6 +87,11 @@ export default function MoneyManagementNormalVisualOverview({ applicationProject
         { id: "drawdown", icon: "↘", label: "MAX DD", labelJa: "最大ドローダウン", value: display(drawdown.configured, drawdown.unit), provenance: "SAVED" },
         { id: "survival", icon: "◆", label: "SURVIVAL MM", labelJa: "口座存続MM評価", value: display(survival.current), provenance: survival.current ? "CURRENT" : "UNKNOWN" },
     ];
+    const activeRules = resolveActiveRulesDisplay({
+        configuration: moneyManagement.configuration,
+        configurationFailed: Boolean(moneyManagement.configurationError),
+    });
+    const effectiveRules = moneyManagement.configuration?.authority?.effectiveRules;
     const example = visualMode === "EXAMPLE";
     const selectVisualMode = (mode) => {
         setVisualMode(mode);
@@ -96,6 +103,62 @@ export default function MoneyManagementNormalVisualOverview({ applicationProject
 
     return (
         <div className="mm-visual-overview">
+            <section aria-label="Account summary" className="mm-account-summary">
+                <header className="mm-section-header"><div><h2>ACCOUNT SUMMARY（口座概要）</h2><p>現在値と履歴だけを表示します。保存済みの上限は実績として扱いません。</p></div></header>
+                <dl className="mm-account-summary__grid">
+                    {[
+                        ["Account Capital（口座資金）", overviewMetric({ fresh: current.freshness === "FRESH", runtimeValue: moneyManagement.status?.metrics?.equity })],
+                        ["Current Equity（現在資産）", overviewMetric({ fresh: false, historyValue: latestHistoryMetric(monitoring, viewAuthority, "equity") })],
+                        ["Realized PnL（実現損益）", overviewMetric({ fresh: false, historyValue: latestHistoryMetric(monitoring, viewAuthority, "realizedPnl") })],
+                        ["Current Drawdown（現在DD）", overviewMetric({ fresh: current.freshness === "FRESH", runtimeValue: drawdown.current, historyValue: latestHistoryMetric(monitoring, viewAuthority, "drawdownPercent") })],
+                        ["Daily Loss（日次損失）", overviewMetric({ fresh: current.freshness === "FRESH", runtimeValue: daily.current })],
+                        ["Remaining Loss Capacity（残余許容量）", { value: current.freshness === "FRESH" ? remainingLossCapacity(daily.configured, daily.current) : "未取得", source: current.freshness === "FRESH" ? "DIFFERENCE" : "UNAVAILABLE" }],
+                    ].map(([label, item]) => (
+                        <div key={label}>
+                            <dt>{label}</dt>
+                            <dd>{item.value}</dd>
+                            <small>{item.source === "RUNTIME" ? "Runtime実測" : item.source === "HISTORICAL" ? `${viewAuthority}履歴` : item.source === "DIFFERENCE" ? "保存上限と実測の差" : "未取得"}</small>
+                        </div>
+                    ))}
+                </dl>
+            </section>
+
+            <section className="mm-overview-charts" aria-labelledby="mm-overview-charts-title">
+                <header className="mm-section-header">
+                    <div><h2 id="mm-overview-charts-title">CAPITAL / PROFIT &amp; LOSS / DRAWDOWN</h2><p>選択中のPAPER / LIVE履歴のみを表示します。履歴がなければNO DATA AVAILABLEです。</p></div>
+                    <span className="mm-chip mm-chip--muted">{viewAuthority} · HISTORICAL</span>
+                </header>
+                <MoneyManagementCapitalDrawdownSection history={monitoring} viewAuthority={viewAuthority} />
+            </section>
+
+            <section aria-label="Active MM rules" className="mm-active-rules">
+                <header className="mm-section-header"><div><h2>ACTIVE MM RULES（有効なルール）</h2><p>{activeRules.detail}</p></div></header>
+                <p className="mm-active-rules__count">件数 {activeRules.value}</p>
+                {Array.isArray(effectiveRules) && effectiveRules.length > 0 ? (
+                    <ul className="mm-active-rules__list">
+                        {effectiveRules.map((rule) => (
+                            <li key={rule}>
+                                <strong>{rule}</strong>
+                                <span>適用中</span>
+                                <span>制限値 未取得</span>
+                                <span>解除条件 未取得</span>
+                            </li>
+                        ))}
+                    </ul>
+                ) : activeRules.value === "0" ? <p>適用中のルールはありません。保存済みONは、ここには出しません。</p> : <p>ルール一覧は未取得です。0件とは扱いません。</p>}
+            </section>
+            <section aria-label="Warnings and block reasons" className="mm-warning-strip">
+                <h2>WARNINGS / BLOCK REASONS（警告・停止理由）</h2>
+                <p>{reconciliation.blockers.length ? reconciliation.blockers.join(" · ") : "停止理由の報告なし"}</p>
+                <p>{reconciliation.warnings.length ? reconciliation.warnings.join(" · ") : "警告の報告なし"}</p>
+            </section>
+
+            <section aria-label="Additional risk information" className="mm-additional-risk">
+                <h2>追加のリスク情報</h2>
+                <p>エクスポージャー {latestHistoryMetric(monitoring, viewAuthority, "exposureUtilization")}。Risk / Exposure グラフは削除せず、主表示は監視タブへ移す前提で折り畳んでいます。</p>
+            </section>
+            <details className="mm-overview-secondary">
+                <summary>詳細な設定確認・リスク計算・視覚化</summary>
             <section className="mm-visual-zone mm-visual-zone--configuration" aria-labelledby="mm-visual-configuration-title">
                 <header className="mm-visual-zone__header"><div><span aria-hidden="true">⚙</span><h2 id="mm-visual-configuration-title">① MM CONFIGURATION <small>（MM設定確認）</small></h2></div><span className="mm-visual-zone__badge">{applicationProjection.application.saved}</span></header>
                 <div className="mm-visual-authority-strip">
@@ -121,14 +184,6 @@ export default function MoneyManagementNormalVisualOverview({ applicationProject
                 </section>
                 <details className="mm-visual-details"><summary>VIEW DETAILED PROJECTION（詳細な予測を見る）</summary><MoneyManagementApplicationProjectionCard model={applicationProjection} moneyManagement={moneyManagement} onOpenAnalysis={onOpenAnalysis} overviewOnly /></details>
                 <div className="mm-visual-actions"><button onClick={onOpenAnalysis} type="button">OPEN ANALYSIS &amp; PROJECTION（分析・予測を開く）</button></div>
-            </section>
-
-            <section className="mm-overview-charts" aria-labelledby="mm-overview-charts-title">
-                <header className="mm-section-header">
-                    <div><h2 id="mm-overview-charts-title">CAPITAL / PROFIT &amp; LOSS / DRAWDOWN</h2><p>選択中のPAPER / LIVE履歴のみを表示します。履歴がなければNO DATA AVAILABLEです。</p></div>
-                    <span className="mm-chip mm-chip--muted">{viewAuthority} · HISTORICAL</span>
-                </header>
-                <MoneyManagementCapitalDrawdownSection history={monitoring} viewAuthority={viewAuthority} />
             </section>
 
             <section className="mm-effect-visualization" aria-labelledby="mm-effect-visualization-title" data-mode={visualMode}>
@@ -166,6 +221,7 @@ export default function MoneyManagementNormalVisualOverview({ applicationProject
                 )}
                 <details className="mm-visual-details"><summary>RULE INTERACTION FLOW（ルール相互作用）</summary><MoneyManagementStepAnimation ariaLabel="Rule interaction flow" steps={ruleFlow} tone="slate" /></details>
             </section>
+            </details>
 
             <AuthorityDetails current={current} reconciliation={reconciliation} />
         </div>
