@@ -22,6 +22,12 @@ import {
 } from "./propAccountProviders.js";
 import { buildHyroObservationView } from "./hyroObservationViewModel.js";
 import { formatSnapshotValue } from "./hyroSavedSnapshot.js";
+import {
+    buildChallengeSelectionView,
+    PROP_ACCOUNT_TYPE,
+    PROP_ACCOUNT_TYPE_LABELS,
+} from "./propChallengeSelectionModel.js";
+import { buildPropProtectionStatusView } from "./propProtectionStatusModel.js";
 
 export const PROP_STATUS_AVAILABILITY = Object.freeze({
     AVAILABLE: "AVAILABLE",
@@ -245,6 +251,56 @@ function projectFixturePosition() {
 }
 
 /* =================================================
+   Account identity presentation (authority-separated).
+
+   PROVIDER / ACCOUNT TYPE / CHALLENGE / CONTRACT VERSION /
+   ACCOUNT SIZE / PHASE come from the selection view (catalog +
+   account type). ACCOUNT ID is UNAVAILABLE unless an actual
+   registered account is present (never invented). CONNECTION
+   STATUS reflects the observation/saved-snapshot read model,
+   never a live connection claim.
+================================================= */
+function projectAccountIdentity(selectionView, savedSnapshotModel) {
+    const accountContext = savedSnapshotModel?.accountContext ?? {};
+    const binding = selectionView?.identityBinding ?? {};
+    const selectedAccount = selectionView?.selectedAccount ?? null;
+    const accountId = binding.selectedAccountId ?? (selectedAccount?.accountId ?? "UNAVAILABLE");
+    const connectionStatus = selectionView?.accountAssociation?.status === "VERIFIED"
+        ? "CONNECTED_READ_ONLY"
+        : "NOT_CONNECTED";
+    return Object.freeze({
+        provider: text(selectionView?.provider?.id, text(accountContext.propProgram, "HYROTRADER")),
+        providerLabel: text(selectionView?.provider?.label, "HyroTrader"),
+        accountType: selectionView?.accountType ?? PROP_ACCOUNT_TYPE.FREE_TRIAL,
+        accountTypeLabel: selectionView?.accountTypeLabel
+            ?? PROP_ACCOUNT_TYPE_LABELS[PROP_ACCOUNT_TYPE.FREE_TRIAL],
+        challenge: text(selectionView?.selectedProgram?.label, "UNAVAILABLE"),
+        contractVersion: text(selectionView?.selectedVersion?.label, "UNAVAILABLE"),
+        accountSize: selectionView?.selectedSize?.amount ?? "UNAVAILABLE",
+        phase: text(selectionView?.selectedPhase?.label, "UNAVAILABLE"),
+        accountId,
+        // Selected vs verified are kept distinct, never collapsed.
+        selectedAccountId: binding.selectedAccountId ?? null,
+        verifiedAccountId: binding.verifiedAccountId ?? null,
+        identityMatches: binding.identityMatches ?? null,
+        connectionStatus,
+        verified: Boolean(selectedAccount?.verified),
+        historical: Boolean(selectedAccount?.historical),
+        // The runtime execution account is never derived from display selection.
+        runtimeExecutionAccount: "UNCHANGED_BY_DISPLAY_SELECTION",
+    });
+}
+
+/* =================================================
+   Protection status projection (read-only consumer).
+   Separates OFFICIAL CONTRACT RULE / USER CONFIGURED /
+   RUNTIME EFFECTIVE / ACCOUNT RUNTIME STATE.
+================================================= */
+function projectProtectionStatus(protectionReadModel) {
+    return buildPropProtectionStatusView(protectionReadModel);
+}
+
+/* =================================================
    Public entry point.
 
    ALWAYS returns the complete provider-neutral ACCOUNT STATUS
@@ -257,6 +313,9 @@ export function buildPropAccountStatus({
     providerId,
     savedSnapshotModel = null,
     observationReadModel = null,
+    challengeSelection = null,
+    registeredAccounts = [],
+    protectionReadModel = null,
 } = {}) {
     const provider = resolvePropAccountProvider(providerId);
 
@@ -275,10 +334,14 @@ export function buildPropAccountStatus({
                 executionAuthority: "NONE",
                 orderAuthority: false,
                 fixture: false,
+                protectionStatusReadPath: null,
             }),
             financial: Object.freeze(projectHyroFinancial(null)),
             challenge: Object.freeze(projectHyroChallenge(null, null)),
             position: Object.freeze(projectHyroPosition(null)),
+            selection: buildChallengeSelectionView(null, { accounts: [], verifiedIdentity: null }),
+            accountIdentity: Object.freeze(projectAccountIdentity(null, null)),
+            protectionStatus: Object.freeze(projectProtectionStatus(null)),
             freshness: Object.freeze({
                 className: "HISTORICAL_SNAPSHOT",
                 status: "UNAVAILABLE",
@@ -318,6 +381,27 @@ export function buildPropAccountStatus({
         ? buildHyroObservationView(observationReadModel)
         : null;
 
+    const accountContext = savedSnapshotModel?.accountContext ?? {};
+    // Verified identity derived strictly from the read-model contracts. The
+    // immutable acc_ account id is NOT exposed by the current observation /
+    // saved-snapshot read models, so accountId stays null; identityVerified /
+    // propPhase / accountScope are preserved verbatim when present.
+    const verifiedIdentity = Object.freeze({
+        accountId: text(accountContext.accountId, null),
+        identityVerified: accountContext.identityVerified === true
+            || observationView?.target?.identityVerified === true,
+        propPhase: text(accountContext.propPhase, null),
+        accountScope: text(accountContext.accountScope, null),
+    });
+
+    const selectionView = buildChallengeSelectionView(
+        challengeSelection,
+        { accounts: registeredAccounts, verifiedIdentity },
+    );
+
+    const accountIdentity = projectAccountIdentity(selectionView, savedSnapshotModel);
+    const protectionStatus = projectProtectionStatus(protectionReadModel);
+
     const financial = isFixture
         ? projectFixtureFinancial()
         : projectHyroFinancial(savedSnapshotModel);
@@ -352,10 +436,14 @@ export function buildPropAccountStatus({
             executionAuthority: "NONE",
             orderAuthority: false,
             fixture: Boolean(provider.fixture),
+            protectionStatusReadPath: text(provider.protectionStatusReadPath, null),
         }),
         financial: Object.freeze(financial),
         challenge: Object.freeze(challenge),
         position: Object.freeze(position),
+        selection: selectionView,
+        accountIdentity: Object.freeze(accountIdentity),
+        protectionStatus: Object.freeze(protectionStatus),
         freshness: Object.freeze({
             // D2: distinguish the snapshot class (always historical) from the
             // acquisition-time freshness. "HISTORICAL_FRESH" only means the
@@ -442,3 +530,14 @@ export function formatPropChallengeMetric(entry) {
 }
 
 export { formatSnapshotValue };
+
+/* Re-export the display-only challenge selection primitives so the ACCOUNT
+   STATUS view can drive the selection dropdown through the single,
+   provider-neutral status model (never through a second authority). */
+export {
+    normalizeChallengeSelection,
+    listAccountTypes,
+    buildChallengeSelectionView,
+    PROP_ACCOUNT_TYPE,
+    PROP_ACCOUNT_TYPE_LABELS,
+} from "./propChallengeSelectionModel.js";

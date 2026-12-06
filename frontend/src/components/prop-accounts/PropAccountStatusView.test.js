@@ -227,7 +227,11 @@ test("Phase B: provider and challenge controls share one compact panel", async (
     // The compact panel wraps both the provider selector and challenge selector.
     assert.match(html, /data-testid="prop-account-controls"[\s\S]*data-testid="prop-provider-selector"/);
     assert.match(html, /data-testid="prop-account-controls"[\s\S]*data-testid="prop-challenge-selector"/);
-    assert.match(html, /data-testid="prop-challenge-option"/);
+    // The challenge selector is now a structured dropdown hierarchy.
+    assert.match(html, /data-testid="prop-challenge-selection"/);
+    assert.match(html, /data-testid="prop-account-type-selector"/);
+    assert.match(html, /data-testid="prop-account-type-option-free_trial"/);
+    assert.match(html, /data-testid="prop-account-type-option-paid_challenge"/);
 });
 
 test("Phase C: challenge status renders a grouped grid with rule violations prominent", async () => {

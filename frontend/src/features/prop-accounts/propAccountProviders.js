@@ -31,6 +31,21 @@ export const PROP_CAPABILITY = Object.freeze({
     CONDITIONAL_ORDERS: "conditionalOrders",
     RUNTIME_CONTEXT: "runtimeContext",
     PROP_RULE_AUTHORITY: "propRuleAuthority",
+    ACCOUNT_TYPE_SELECTION: "accountTypeSelection",
+    CHALLENGE_PROGRAM_SELECTION: "challengeProgramSelection",
+    PROTECTION_STATUS: "protectionStatus",
+});
+
+/* Account-type vocabulary. FREE TRIAL and PAID CHALLENGE are distinct PROP
+   account categories. Neither is a TradingAI NORMAL PAPER account. */
+export const PROP_ACCOUNT_TYPES = Object.freeze({
+    FREE_TRIAL: "FREE_TRIAL",
+    PAID_CHALLENGE: "PAID_CHALLENGE",
+});
+
+export const PROP_ACCOUNT_TYPE_LABELS = Object.freeze({
+    FREE_TRIAL: "FREE TRIAL",
+    PAID_CHALLENGE: "PAID CHALLENGE",
 });
 
 const UNSUPPORTED_STATUSES = new Set(["UNAVAILABLE", "UNSUPPORTED"]);
@@ -55,6 +70,11 @@ export const PROP_ACCOUNT_PROVIDERS = Object.freeze({
         orderAuthority: false,
         observationReadModelPath: "/api/prop-accounts/hyro-trial/observation/read-model",
         savedSnapshotPath: "/api/prop-accounts/hyro-trial/saved-snapshot",
+        accountTypes: Object.freeze([PROP_ACCOUNT_TYPES.FREE_TRIAL, PROP_ACCOUNT_TYPES.PAID_CHALLENGE]),
+        /* WORK_DD Runtime protection read API. NOT deployed in the FF02 /
+           production baseline; declared as a documented consumer dependency
+           (TASK 5A / TASK 6). */
+        protectionStatusReadPath: "/api/prop/paper-protection/status",
         capabilities: Object.freeze({
             [PROP_CAPABILITY.FINANCIAL_STATUS]: capability("HISTORICAL_ONLY"),
             [PROP_CAPABILITY.CHALLENGE_STATUS]: capability("HISTORICAL_ONLY"),
@@ -64,6 +84,9 @@ export const PROP_ACCOUNT_PROVIDERS = Object.freeze({
             [PROP_CAPABILITY.CONDITIONAL_ORDERS]: capability("PARTIAL"),
             [PROP_CAPABILITY.RUNTIME_CONTEXT]: capability("READ_ONLY"),
             [PROP_CAPABILITY.PROP_RULE_AUTHORITY]: capability("PROVIDER"),
+            [PROP_CAPABILITY.ACCOUNT_TYPE_SELECTION]: capability("FREE_TRIAL_PAID_CHALLENGE"),
+            [PROP_CAPABILITY.CHALLENGE_PROGRAM_SELECTION]: capability("WORK_DD_CATALOG"),
+            [PROP_CAPABILITY.PROTECTION_STATUS]: capability("WORK_DD_RUNTIME_DEPENDENCY"),
         }),
     }),
 });
@@ -127,4 +150,13 @@ export function listPropAccountProviders({ includeTestOnly = false } = {}) {
         entries.push(...Object.values(TEST_ONLY_PROP_ACCOUNT_PROVIDERS));
     }
     return Object.freeze(entries);
+}
+
+export function listProviderAccountTypes(providerId) {
+    const provider = resolvePropAccountProvider(providerId);
+    if (!provider || !Array.isArray(provider.accountTypes)) return Object.freeze([]);
+    return Object.freeze(provider.accountTypes.map((id) => Object.freeze({
+        id,
+        label: PROP_ACCOUNT_TYPE_LABELS[id] ?? id,
+    })));
 }
