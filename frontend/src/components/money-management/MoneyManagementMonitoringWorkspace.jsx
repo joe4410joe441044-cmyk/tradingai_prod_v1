@@ -71,6 +71,8 @@ export default function MoneyManagementMonitoringWorkspace({
     const blockState = blocker !== "NONE" && blocker !== "UNKNOWN" && blocker !== "—"
         ? "danger"
         : "neutral";
+    const decisionIsCurrent = current?.freshness === "FRESH"
+        && current?.decisionAuthority !== "LAST_RECORDED";
     return (
         <div className="mm-monitoring-workspace">
             <p className="mm-operation-notice" role="status">監視値は選択中のAuthorityだけを使います。未取得は — です。</p>
@@ -108,18 +110,23 @@ export default function MoneyManagementMonitoringWorkspace({
                         {current.decisionAuthority} / {current.freshness}
                     </span>
                 </header>
+                {!decisionIsCurrent && (
+                    <p className="mm-current-field__note">
+                        このEntry Permissionは現在の取引可否ではありません。FreshnessがFRESHでない、またはDecision AuthorityがLAST_RECORDEDの値は過去または未確認です。Root Blockerは推測しません。
+                    </p>
+                )}
                 <dl className="mm-decision-grid">
                     <DecisionRow label="Risk State" value={viewModel.riskState.state.text} />
                     <DecisionRow
-                        label="Entry Permission"
+                        label={decisionIsCurrent ? "Entry Permission" : "Entry Permission（LAST RECORDED）"}
                         value={viewModel.riskState.entryPermission.text}
-                        tone={
-                            viewModel.riskState.entryPermission.variant === "safe"
+                        tone={decisionIsCurrent
+                            ? (viewModel.riskState.entryPermission.variant === "safe"
                                 ? "SAFE_ZONE"
                                 : viewModel.riskState.entryPermission.variant === "warning"
                                     ? "CAUTION_ZONE"
-                                    : "DANGER_ZONE"
-                        }
+                                    : "DANGER_ZONE")
+                            : "muted"}
                     />
                     <DecisionRow label="Root Blocker" value={current.rootBlocker} />
                     <DecisionRow label="Decision Authority" value={current.decisionAuthority} />

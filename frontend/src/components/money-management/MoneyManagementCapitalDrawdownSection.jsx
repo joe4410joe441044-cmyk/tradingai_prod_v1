@@ -145,7 +145,15 @@ export default function MoneyManagementCapitalDrawdownSection({ viewAuthority, h
                     ))}
                 </div>
             </div>
-            {error && (
+            {error && history.historyError === "NOT_FOUND" && (
+                <p
+                    className="mm-operation-notice mm-operation-notice--danger"
+                    role="alert"
+                >
+                    {viewAuthority} history endpoint is NOT CONNECTED。空の履歴とは区別します。データは作りません。
+                </p>
+            )}
+            {error && history.historyError !== "NOT_FOUND" && (
                 <p
                     className="mm-operation-notice mm-operation-notice--danger"
                     role="alert"

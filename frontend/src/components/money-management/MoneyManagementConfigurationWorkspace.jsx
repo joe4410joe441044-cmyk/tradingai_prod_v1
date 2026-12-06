@@ -36,8 +36,10 @@ function ConfigGroup({ children, groupId, note, status, summary, title }) {
     return (
         <details className="mm-config-group" data-config-group={groupId}>
             <summary>
-                <span className="mm-config-group__title">{title}</span>
-                <span className="mm-config-group__status" data-state={status}>{status}</span>
+                <span className="mm-config-group__header">
+                    <span className="mm-config-group__title">{title}</span>
+                    <span className="mm-config-group__status" data-state={status}>{status}</span>
+                </span>
                 <span className="mm-config-group__summary">{summary}</span>
             </summary>
             <div className="mm-config-group__body">
@@ -182,6 +184,7 @@ export default function MoneyManagementConfigurationWorkspace({
                 任意MMをすべてOFFにしても、取引所制約・認証・注文権限・Emergency Stop は独立したままです。
             </p>
 
+            <div className="mm-config-groups">
             <ConfigGroup
                 groupId="survival"
                 note="月次・日次・最大ドローダウン・1取引あたり損失は、既存の数値フィールドで編集します。個別ON/OFFはBackend契約にないため追加しません。保存済みの0は0のまま扱い、このUIで無効スイッチへ変換しません。Kelly / Balsara は将来拡張であり、未実装です。"
@@ -377,6 +380,7 @@ export default function MoneyManagementConfigurationWorkspace({
                     />
                 </AccordionCard>
             </ConfigGroup>
+            </div>
 
             <footer className="mm-configuration-footer" aria-label="Configuration actions">
                 <div>

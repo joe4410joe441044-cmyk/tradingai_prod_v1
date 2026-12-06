@@ -160,10 +160,18 @@ function RuntimeHistory({ authority }) {
                     Refresh（更新）
                 </button>
             </div>
-            {error && <p className="mm-operation-notice mm-operation-notice--danger" role="alert">{error}</p>}
-            {loading && events.length === 0 ? (
+            {error && (
+                <p className="mm-operation-notice mm-operation-notice--danger" role="alert">
+                    {error === "NOT_FOUND"
+                        ? "NOT CONNECTED。履歴エンドポイントに接続できません。履歴が無い状態とは別です。"
+                        : error === "UNAUTHORIZED"
+                            ? "AUTH_REQUIRED。認証が必要です。"
+                            : `${error}。履歴の取得に失敗しました。空データには変換しません。`}
+                </p>
+            )}
+            {!error && loading && events.length === 0 ? (
                 <p className="mm-card__placeholder">Loading runtime history</p>
-            ) : events.length === 0 ? (
+            ) : !error && events.length === 0 ? (
                 <p className="mm-card__placeholder">
                     No runtime history yet（実行履歴データはまだありません）
                 </p>

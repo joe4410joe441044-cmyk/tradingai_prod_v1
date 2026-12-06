@@ -41,9 +41,13 @@ export function createMonitoringReader({ getMonitoring, getHistory, onChange }) 
         (async () => {
           try {
             const history = await loadMoneyManagementAnalyticsHistory({ client: getHistory, signal, authority });
-            publish({ history, historyState: "READY" });
-          } catch {
-            publish({ history: [], historyState: "ERROR" });
+            publish({ history, historyState: "READY", historyError: null });
+          } catch (failure) {
+            publish({
+              history: [],
+              historyState: "ERROR",
+              historyError: typeof failure?.code === "string" ? failure.code : "UNKNOWN_ERROR",
+            });
           }
         })(),
       ]);
