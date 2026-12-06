@@ -274,3 +274,84 @@ test("PROP explains draft thresholds and keeps unverifiable saves separate", asy
     await expect(summary).toHaveCount(0);
     expect(mutations).toEqual([]);
 });
+
+test("Trial snapshots, paid scenarios and Runtime status stay in their own authority scopes", async ({ page }) => {
+    const calls = [];
+    const scope = { status: "UNKNOWN_UNIVERSE", complete: false, providerComplete: false, pages: 0, symbols: [], instruments: [] };
+    const historicalTrial = {
+        schemaVersion: "hyro-observation-read-model/v1", readKind: "SAVED_SNAPSHOT", notLiveObservation: true,
+        observedAt: "2026-11-28T01:13:46Z", stale: true, freshness: "STALE",
+        source: { provider: "HYRO_OFFICIAL_MCP_READ_ONLY" },
+        target: { provider: "HYRO", executionVenue: "HYRO_MCP", accountScope: "CURRENT_TRIAL_ONLY", binding: "BOUND", identityVerified: true,
+            stagePresent: true, stageType: "evaluation", opaqueKey: "0000000000000001" },
+        account: { equity: "24999.8", currentLoss: "0.16", completeness: {
+            positions: "COMPLETE", openOrders: "COMPLETE", conditionalOpenOrders: "UNKNOWN", flatClaim: "UNKNOWN",
+        } },
+        universe: { providerScope: scope, registeredScope: scope },
+        marketData: { officialReadOnlyMarketFeedConfirmed: false },
+        decisionOnly: { orderSent: false },
+        ffContract: { current: "ABSENT", orderAuthority: false },
+        readiness: { autopilotReady: false },
+        safety: { mutationCallCount: 0, orderCallCount: 0 }, blockers: [],
+    };
+    await page.route("**://*/api/**", async (route) => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        calls.push([request.method(), path]);
+        if (path === "/api/prop-accounts/hyro-trial/observation/read-model") {
+            return route.fulfill({ json: { ok: true, readModel: historicalTrial } });
+        }
+        if (path === "/api/prop/paper-protection/status") {
+            return route.fulfill({ json: { runtimeApplicationStatus: "NOT_APPLIED", evaluationStatus: "NOT_CONFIGURED" } });
+        }
+        return route.fulfill({ status: 503, json: { detail: "ISOLATED_PREVIEW_BACKEND_UNAVAILABLE" } });
+    });
+    await page.goto("/money-management");
+    const openTab = (tab) => page.locator(`[data-tab="${tab}"]`).click();
+    await expect(page.getByRole("region", { name: "HyroTrader account context" })).toHaveCount(0);
+    await page.getByRole("button", { name: /PROP CHALLENGE/ }).click();
+    await openTab("configuration");
+    const switcher = page.getByRole("group", { name: "PROP account type" });
+    const catalog = page.getByRole("region", { name: "PROP challenge catalog" });
+    await catalog.getByLabel("Challenge Type").selectOption("two-step");
+    await catalog.getByLabel("Account Size").selectOption("50000");
+    await catalog.getByRole("combobox", { name: "Phase", exact: true }).selectOption("verification");
+    const daily = page.getByRole("region", { name: "Daily Loss Protection" });
+    await daily.getByRole("checkbox", { name: "OPTIONAL PROTECTION · OFF" }).check();
+    await daily.getByRole("group", { name: "Protection STOP mode" }).getByRole("button", { name: "CUSTOM" }).click();
+    const stop = daily.getByRole("textbox", { name: "Protection STOP", exact: true });
+    await stop.fill("4.25");
+    await openTab("simulation");
+    const simulator = page.getByRole("region", { name: "PROP scenario simulation" });
+    await simulator.getByLabel("Simulation Scenario").selectOption("entry");
+    await expect(simulator).toContainText("SIMULATION ONLY · NOT RUNTIME APPLIED");
+    await expect(simulator).toContainText("$2,125.00");
+    await expect(simulator).toContainText("BLOCKED");
+    await openTab("analysis");
+    await expect(page.getByRole("region", { name: "PROP data quality and analysis" })).toContainText("ENTRY BLOCK CONDITION");
+
+    await switcher.getByRole("button", { name: "FREE TRIAL" }).click();
+    const historical = page.getByRole("region", { name: "Historical Free Trial observation" });
+    for (const tab of tabs) {
+        await openTab(tab.toLowerCase());
+        await expect(page.locator(`[data-prop-screen="${tab}"]`)).toBeVisible();
+    }
+    await expect(historical).toContainText("HISTORICAL · FREE TRIAL");
+    await expect(historical).toContainText("24,999.8");
+    await openTab("configuration");
+    await expect(catalog).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Free Trial protection configuration" })).toContainText("UNVERIFIABLE");
+    await openTab("monitoring");
+    const monitor = page.getByRole("region", { name: "PROP account and runtime evidence" });
+    await expect(monitor).toContainText("NOT_APPLIED");
+    await expect(monitor.getByText("Current Equity", { exact: true }).locator("..")).toContainText("UNKNOWN");
+    await switcher.getByRole("button", { name: "PAID CHALLENGE" }).click();
+    await expect(historical).toHaveCount(0);
+    await expect(monitor).not.toContainText("24,999.8");
+    await openTab("configuration");
+    await expect(catalog.getByRole("combobox", { name: "Phase", exact: true })).toHaveValue("verification");
+    await expect(stop).toHaveValue("4.25");
+    expect(calls.filter(([method]) => method !== "GET")).toEqual([]);
+    expect(calls.some(([, path]) => path === "/api/prop-accounts/hyro-trial/observation/read-model")).toBe(true);
+    expect(calls.some(([, path]) => path === "/api/prop/paper-protection/status")).toBe(true);
+});

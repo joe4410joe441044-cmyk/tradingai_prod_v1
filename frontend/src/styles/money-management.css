@@ -5362,3 +5362,28 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.market-intelligence .mm-prop-integration {
+  margin-block: var(--mi-space-3);
+}
+
+.market-intelligence .mm-prop-integration button[aria-pressed="true"] {
+  border-color: currentColor;
+  font-weight: 600;
+}
+
+.market-intelligence .mm-prop-scenario-tracks {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.market-intelligence .mm-prop-scenario-tracks > div {
+  display: grid;
+  grid-template-columns: minmax(4.25rem, 0.3fr) minmax(3rem, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.market-intelligence .mm-prop-scenario-tracks meter {
+  width: 100%;
+}

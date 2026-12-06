@@ -1,3 +1,4 @@
+import { PropAnalysisEvidence, PropMonitoringEvidence, PropScenarioPreview } from "./MoneyManagementPropIntegration.jsx";
 import MoneyManagementPropChallengeWorkspace from "./MoneyManagementPropChallengeWorkspace.jsx";
 
 import { PropProtectionAuthoritySummary } from "./MoneyManagementPropProtectionGuide.jsx";
@@ -44,7 +45,7 @@ const PROP_GROUPS = Object.freeze({
     ]),
     SIMULATION: Object.freeze([
         ["Challenge Scenario", Object.freeze([
-            ["Challenge Scenario", "NOT IMPLEMENTED"],
+            ["Trade-by-trade Challenge Scenario", "NOT IMPLEMENTED"],
             ["Scenario Comparison", "NOT IMPLEMENTED"],
         ])],
         ["Contract Loss Simulation", Object.freeze([
@@ -87,7 +88,7 @@ const PROP_GROUPS = Object.freeze({
     ]),
 });
 
-function PropUnavailableWorkspace({ contract, propProtection, tab }) {
+function PropUnavailableWorkspace({ contract, propProtection, tab, context }) {
     const title = tab === "ANALYSIS" ? "ANALYSIS & PROJECTION" : tab;
     const groups = PROP_GROUPS[tab];
     return (
@@ -97,7 +98,11 @@ function PropUnavailableWorkspace({ contract, propProtection, tab }) {
             data-prop-screen={tab === "SIMULATION" ? undefined : tab}
             data-runtime-application="NOT_CONNECTED"
         >
-            {tab === "MONITORING" && <PropProtectionAuthoritySummary controller={propProtection} />}
+            {tab === "MONITORING" && <>
+                <PropProtectionAuthoritySummary controller={propProtection} />
+                <PropMonitoringEvidence context={context} />
+            </>}
+            {tab === "ANALYSIS" && <PropAnalysisEvidence context={context} protection={propProtection.protection} />}
             {tab !== "SIMULATION" && <PropContractSummary contract={contract} />}
 
             <section className="mm-prop-tab-status" aria-label={`${title} availability`}>
@@ -105,7 +110,7 @@ function PropUnavailableWorkspace({ contract, propProtection, tab }) {
                     <div>
                         <h2>{title}</h2>
                         {tab === "SIMULATION" && <p>
-                            リスク比較はローカル設定から試算します。以下のシナリオは未実装です。
+                            上の保護しきい値シナリオはローカル試算です。以下は実取引パス等の未実装項目です。
                             公開契約条件は上の参照欄に表示します。実測の比較にはPROP Runtimeが必要です。
                         </p>}
                         {tab === "ANALYSIS" && <p>分析の対象はPROP口座の実績です。</p>}
@@ -138,12 +143,13 @@ function PropUnavailableWorkspace({ contract, propProtection, tab }) {
     );
 }
 
-export default function MoneyManagementPropTabWorkspace({ contract, propProtection, survival, tab }) {
+export default function MoneyManagementPropTabWorkspace({ contract, propProtection, survival, tab, context, onScenarioChange }) {
     const simulation = tab === "SIMULATION";
     if (tab === "CONFIGURATION" || simulation) {
         return (
             <div data-prop-screen={tab} className="mm-prop-tab-workspace">
                 {simulation && <PropContractSummary contract={contract} />}
+                {simulation && <PropScenarioPreview context={context} protection={propProtection.protection} onScenarioChange={onScenarioChange} />}
                 {simulation && <MoneyManagementPropProtection controller={propProtection} readOnly />}
                 <MoneyManagementPropChallengeWorkspace
                     contract={contract}
@@ -151,9 +157,9 @@ export default function MoneyManagementPropTabWorkspace({ contract, propProtecti
                     simulation={simulation}
                     survival={survival}
                 />
-                {simulation && <PropUnavailableWorkspace contract={contract} propProtection={propProtection} tab={tab} />}
+                {simulation && <PropUnavailableWorkspace contract={contract} propProtection={propProtection} tab={tab} context={context} />}
             </div>
         );
     }
-    return <PropUnavailableWorkspace contract={contract} propProtection={propProtection} tab={tab} />;
+    return <PropUnavailableWorkspace contract={contract} propProtection={propProtection} tab={tab} context={context} />;
 }

@@ -176,3 +176,40 @@ Audit date 2026-12-06 JST. Baseline `f9f8c7c44c1ab87692ecc87d82d4f20d8f9dbff5`. 
 - Existing `/api/bot/status` supplies the NORMAL account view. A distinct PROP panel can consume operator-authenticated `/api/prop-accounts/hyro-trial/saved-snapshot`, its existing read-only refresh, and `/api/prop-accounts/hyro-trial/observation/read-model` when scoped. Keep provider, redacted target, source, timestamp, freshness and unavailable fields visible. Do not overwrite the NORMAL balance or mode and do not treat Task 5's PAPER protection status as the Hyro account status.
 - Validation: 117 isolated backend tests and 11 subtests passed for MCP connection/allowlisting, trial/observation API, Account Status and the Task 5 runtime. Both historical projections were checked from saved evidence. Runtime activation, paid account fetch and fresh trial fetch remain unverified. No executable changes were needed.
 - Remaining input: authorized use of a scoped read-only Agent Token and target binding via the existing secure configuration, plus redacted paid Hyro Terminal contract evidence showing version, exact phase, size/currency, and loss/funding/fee terms. Credentials and raw IDs do not belong in logs or Knowledge Hub. If the MCP read inventory does not expose the opening baseline and reconciled ledger, obtain provider-confirmed fields before Runtime activation.
+
+## Final PROP UI integration and account readiness / Task 6 of 6
+
+`TASK_ID=TRADINGAI-DD-PROP-FINAL-INTEGRATION-6`
+
+`SPEC_ID=TRADINGAI-PROP-CHALLENGE-AUTO-CONFIG-PRE-BREACH-PROTECTION-V1`
+
+The Task 6 baseline includes Task 5A at `e241e6f367cc7b92793b418977dac61f340fdfcc`. The existing `frontend/dist/index.html` change was preserved.
+
+- Money Management owns the selected Trial/Paid view for all five PROP tabs. The paid public catalog and the existing scoped protection editor supply paid contract version, nominal size/currency, phase, local draft and saved status. Switching to Trial holds the paid editor state without copying its protected settings. The Trial view represents unknown contract rules as UNVERIFIABLE and has no runtime protection controls. No HyroTrader account inherits TradingAI internal PAPER or KuCoin data.
+- `createPropIntegration` projects the versioned `tradingai-prop-ui-context/v1` read model. Consumers should use `selection` for catalog choices, `verifiedAccountContext` for historical Trial evidence only, and `runtimeEffectiveContext` for an independently verified runtime binding. Current monetary fields and the selected external account ID remain null. The context exposes contract, account-data, connection and runtime application states, warning/block/position states, last evaluation, last successful observation and provenance. Account Status UI and backend routes were left unchanged.
+- The observation GET is scoped to Trial and uses the existing authenticated read-model validator and `/api/prop-accounts/hyro-trial/observation/read-model`. The stored read dated 2026-11-28 was revalidated as STALE. It can show historical equity and the reported currentLoss without assigning it a unit or using it to calculate protection. The date is the underlying observation time. The worktree environment still had no ready configuration for a new authenticated Hyro read.
+- The Task 5 `GET /api/prop/paper-protection/status` is used read-only. A response of NOT_APPLIED is displayed. Applied/active isolated PAPER states cannot be projected onto an unbound Hyro context. Monitoring leaves actual balances, PnL, fees, floors and buffers UNKNOWN and presents the published paid-program formulas as references separate from Trial. ANALYSIS reads the shared contract, draft margins, selected scenario and data quality, with personal performance metrics gated on actual PROP data.
+- SIMULATION keeps the existing personal MM risk graphs and adds deterministic local warning, entry STOP, open-position action-required, post-daily-reset, maximum-loss and missing-data scenarios. Scenario results follow the selected rule, nominal size, current AUTO/CUSTOM draft and ON/OFF settings. Scenario labels, reference amounts and chart values stay separate from any observed values. No Runtime or account write was added; no ACTIVATE/RESTART controls are exposed.
+- Outstanding items are a fresh account-scoped Trial read, a paid Hyro Terminal read, purchased-contract identity/version/phase/currency, reconciliation of balance/equity and fee/funding-aware PnL, and attested daily/maximum-loss inputs. The current UI can be reviewed and handed off to Account Status with read-only scope. Runtime authorization and real-account readiness need independently verified evidence.
+## Cursor resume verification / Task 6
+
+`TASK_ID=TRADINGAI-DD-PROP-CURSOR-RESUME-20261206`
+
+Resume checked the existing worktree `/home/joe4410joe/tradingai_prod_v1.worktrees/dd-mm-ui-restructuring` on `feature/dd-mm-ui-restructuring` at `e241e6f367cc7b92793b418977dac61f340fdfcc` (Task 5A). Tasks 1 through 5A are in that history. Task 6 was already implemented as uncommitted files on that baseline. This resume verified that work and did not reimplement it. `frontend/dist/index.html` stays unstaged; it only retargets built asset names and was already dirty before Task 6.
+
+### Resume record
+
+- `TASK_6_RESUME_STATE=VERIFIED_UNCOMMITTED_IMPLEMENTATION`
+- `CURRENT_WORKTREE_HEAD` before this commit: `e241e6f367cc7b92793b418977dac61f340fdfcc`
+- `IMPLEMENTED_FEATURES`: five PROP tabs; Free Trial and Paid Challenge selection with paid draft retention; `tradingai-prop-ui-context/v1`; overview protection summary; Trial configuration held as UNVERIFIABLE; monitoring shows read-only `NOT_APPLIED` and unknown current balances; local scenarios update from the selected draft; analysis keeps contract, draft margins, scenario, and data quality separate from observed values.
+- `TEST_RESULTS`: 27 related PROP view unit tests passed. Vite production build passed with output directory `/tmp/tradingai-dd-prop-task6-build-20261206` so `frontend/dist` was not rewritten. Playwright `dd-mm-ui-reorganization.spec.js` passed 4 tests, including Trial/Paid scope separation and zero non-GET calls. `dd-mm-ui-visual-acceptance.spec.js:185` still fails because `.mm-before-after-primary` is hidden. That assertion is unchanged and was already recorded as a pre-Task-6 NORMAL failure.
+- `UNRESOLVED_ITEMS`: no fresh Free Trial MCP read in this environment; paid Hyro Terminal read unverified; purchased contract identity unverified; Account Status screens still use their existing routes; isolated PAPER runtime remains not applied to HyroTrader.
+- `ACCOUNT_STATUS_HANDOFF_STATUS`: the versioned read model is available from `createPropIntegration`. Account Status UI and backend routes were not changed. Historical Trial equity and currentLoss are not current account values and are not protection inputs.
+
+`PROP_RUNTIME_APPLICATION=NOT_APPLIED`
+
+`PRODUCTION_CHANGED=NO`
+
+`CANONICAL_MAIN_CHANGED=NO`
+
+`REAL_ORDER_EXECUTED=NO`

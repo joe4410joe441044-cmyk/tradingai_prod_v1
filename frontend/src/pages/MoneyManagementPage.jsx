@@ -6,7 +6,7 @@ import MoneyManagementMasterControlStatusPanel from "../components/money-managem
 import MoneyManagementMonitoringWorkspace from "../components/money-management/MoneyManagementMonitoringWorkspace";
 import MoneyManagementOverviewWorkspace from "../components/money-management/MoneyManagementOverviewWorkspace";
 import MoneyManagementPriorityStatus from "../components/money-management/MoneyManagementPriorityStatus";
-import { PropProtectionAuthoritySummary } from "../components/money-management/MoneyManagementPropProtectionGuide.jsx";
+import { PropAccountScope, PropOverviewProtection, PropTrialWorkspace } from "../components/money-management/MoneyManagementPropIntegration.jsx";
 import MoneyManagementPropTabWorkspace from "../components/money-management/MoneyManagementPropTabWorkspace";
 import MoneyManagementProfileSelector from "../components/money-management/MoneyManagementProfileSelector";
 import MoneyManagementSimulationWorkspace from "../components/money-management/MoneyManagementSimulationWorkspace";
@@ -14,6 +14,8 @@ import { initialViewAuthority, requireViewAuthority } from "../features/money-ma
 import { createMoneyManagementDesignReconciliationViewModel } from "../features/money-management/view/moneyManagementDesignReconciliationViewModel.js";
 import { createMoneyManagementApplicationProjectionViewModel } from "../features/money-management/view/moneyManagementApplicationProjectionViewModel.js";
 import { useMoneyManagementMonitoring } from "../features/money-management/hooks/useMoneyManagementMonitoring.js";
+import { usePropIntegrationReads } from "../features/money-management/hooks/usePropIntegrationReads.js";
+import { createPropIntegration, PROP_ACCOUNT_TYPES } from "../features/money-management/view/propIntegration.js";
 import { usePropProtection } from "../features/money-management/hooks/usePropProtection.js";
 import { createAccountSurvivalViewModel, createCurrentConfigurationViewModel, createRiskGaugeViewModel, MM_PROFILE, parseTradeSettingsRevision } from "../features/money-management/view/moneyManagementAuthorityViewModel.js";
 import { createMoneyManagementInteractionViewModel, useMoneyManagement } from "../features/money-management";
@@ -45,6 +47,8 @@ export default function MoneyManagementPage() {
     const [profile, setProfile] = useState(MM_PROFILE.NORMAL_TRADING);
     const [tab, setTab] = useState("OVERVIEW");
     const propProtection = usePropProtection();
+    const [propAccountType, setPropAccountType] = useState(PROP_ACCOUNT_TYPES.PAID);
+    const [propScenarios, setPropScenarios] = useState({});
     const tabRefs = useRef([]);
     const [tradeSettingsRevision] = useState(readTradeSettingsRevision);
     const viewAuthority = selection ?? initialViewAuthority(moneyManagement.rawStatus?.mode);
@@ -53,7 +57,17 @@ export default function MoneyManagementPage() {
     const viewModel = createMoneyManagementViewModel(moneyManagement);
     const interaction = createMoneyManagementInteractionViewModel(moneyManagement);
     const isProp = profile === MM_PROFILE.PROP_CHALLENGE;
+    const isTrial = isProp && propAccountType === PROP_ACCOUNT_TYPES.TRIAL;
+    const propReads = usePropIntegrationReads(isProp, isTrial);
     const contract = isProp ? propProtection.contract : null;
+    const selectPropScenario = (scenario) => setPropScenarios((current) => ({ ...current, [propAccountType]: scenario }));
+    const propContext = isProp ? createPropIntegration({
+        accountType: propAccountType,
+        paidContract: contract,
+        protection: propProtection.protection,
+        scenario: propScenarios[propAccountType] ?? "normal",
+        ...propReads,
+    }) : null;
     const refresh = async () => {
         const [runtimeResult] = await Promise.all([moneyManagement.refresh(), monitoring.refresh()]);
         return runtimeResult;
@@ -89,13 +103,17 @@ export default function MoneyManagementPage() {
                 <strong>PROP RUNTIME · NOT CONNECTED</strong>
                 <span>実際の損失・契約遵守・保護の適用状態は未確認です。</span>
             </p>}
+            {isProp && <PropAccountScope context={propContext} onChange={setPropAccountType} />}
             <nav aria-label="Money Management sections" className="mm-tabs" role="tablist">
                 {TABS.map((entry, index) => <button aria-controls={`mm-panel-${entry.id.toLowerCase()}`} aria-selected={tab === entry.id} className={tab === entry.id ? "mm-tabs__button is-selected" : "mm-tabs__button"} data-tab={entry.id.toLowerCase()} id={`mm-tab-${entry.id.toLowerCase()}`} key={entry.id} onClick={() => selectTab(entry.id)} onKeyDown={(event) => onTabKeyDown(event, index)} ref={(node) => { tabRefs.current[index] = node; }} role="tab" tabIndex={tab === entry.id ? 0 : -1} type="button"><strong>{entry.label}</strong><span>（{entry.labelJa}）</span></button>)}
             </nav>
             <section aria-label={`${tab} panel`} aria-labelledby={`mm-tab-${tab.toLowerCase()}`} className="mm-tab-panel" id={`mm-panel-${tab.toLowerCase()}`} role="tabpanel">
-                {isProp && tab === "OVERVIEW" && <PropProtectionAuthoritySummary controller={propProtection} />}
-                {tab === "OVERVIEW" && <MoneyManagementOverviewWorkspace propContract={contract} applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} monitoring={monitoring} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} viewAuthority={viewAuthority} />}
-                {isProp && tab !== "OVERVIEW" && <MoneyManagementPropTabWorkspace contract={contract} propProtection={propProtection} survival={survival} tab={tab} />}
+                {isProp && tab === "OVERVIEW" && !isTrial && <PropOverviewProtection context={propContext} controller={propProtection} />}
+                {isTrial && <PropTrialWorkspace tab={tab} context={propContext} onScenarioChange={selectPropScenario} />}
+                {tab === "OVERVIEW" && !isTrial && <MoneyManagementOverviewWorkspace propContract={contract} applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} monitoring={monitoring} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} viewAuthority={viewAuthority} />}
+                {isProp && tab !== "OVERVIEW" && !isTrial && <MoneyManagementPropTabWorkspace
+                    contract={contract} propProtection={propProtection} survival={survival} tab={tab}
+                    context={propContext} onScenarioChange={selectPropScenario} />}
                 {!isProp && tab === "CONFIGURATION" && <MoneyManagementConfigurationWorkspace configuration={moneyManagement.configuration} draft={moneyManagement.configurationDraft} interaction={interaction} moneyManagement={moneyManagement} status={moneyManagement.status} survival={survival} />}
                 {!isProp && tab === "MONITORING" && <MoneyManagementMonitoringWorkspace current={current} gauges={gauges} monitoring={monitoring} onSelect={(authority) => setSelection(requireViewAuthority(authority))} profile={profile} runtime={moneyManagement.status} viewAuthority={viewAuthority} viewModel={viewModel} />}
                 {!isProp && tab === "SIMULATION" && <MoneyManagementSimulationWorkspace configuration={moneyManagement.configuration} viewModel={viewModel} />}
