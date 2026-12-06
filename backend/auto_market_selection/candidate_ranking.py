@@ -193,22 +193,35 @@ class CandidateRankingEngine:
     """Pure ranking over the eligible candidates in one scanner cycle."""
 
     def rank(self, scanner_result: ScannerCycleResult, *, evaluated_at=None,
-             excluded_symbols=()):
+             excluded_symbols=(), candidate_source="scanner_eligible"):
         if not isinstance(scanner_result, ScannerCycleResult):
             raise TypeError("ScannerCycleResult required")
         now = _utc(evaluated_at or scanner_result.evaluated_at)
         if now < _utc(scanner_result.evaluated_at):
             raise ValueError("ranking evaluated_at cannot precede scanner evaluated_at")
+        if candidate_source not in ("scanner_eligible", "market_eligible"):
+            raise ValueError("candidate_source must be scanner_eligible or market_eligible")
 
         excluded = frozenset(
             str(item).strip().upper() for item in (excluded_symbols or ())
             if item is not None and str(item).strip()
         )
-        scanner_eligible = tuple(sorted(
-            (item for item in scanner_result.candidates if item.scanner_eligible),
-            key=lambda item: item.symbol,
-        ))
-        extracted = tuple(self._extract(item, now) for item in scanner_eligible)
+        if candidate_source == "market_eligible":
+            pool = tuple(scanner_result.candidates) + tuple(scanner_result.rejections)
+            chosen = tuple(
+                item for item in pool if item.market_eligible
+            )
+            require_capital = False
+        else:
+            chosen = tuple(
+                item for item in scanner_result.candidates if item.scanner_eligible
+            )
+            require_capital = True
+        chosen = tuple(sorted(chosen, key=lambda item: item.symbol))
+        extracted = tuple(
+            self._extract(item, now, require_capital=require_capital)
+            for item in chosen
+        )
         rankable = tuple(
             item for item in extracted
             if item.ranking_eligible and item.symbol not in excluded
@@ -363,7 +376,8 @@ class CandidateRankingEngine:
             item.symbol,
         )
 
-    def _extract(self, candidate: ScannerCandidate, now: datetime):
+    def _extract(self, candidate: ScannerCandidate, now: datetime, *,
+                 require_capital: bool = True):
         required_valid = (
             _valid_positive(candidate.best_bid)
             and _valid_positive(candidate.best_ask)
@@ -389,9 +403,11 @@ class CandidateRankingEngine:
             None, top_liquidity, None, activity, None, None, None,
             candidate.capital_eligible,
         )
-        eligible = required_valid and candidate.capital_eligible
+        eligible = required_valid and (
+            candidate.capital_eligible if require_capital else True
+        )
         return RankingCandidate(
-            candidate.symbol, True, features, None, None, eligible,
+            candidate.symbol, candidate.scanner_eligible, features, None, None, eligible,
             tuple(reasons), now,
         )
 

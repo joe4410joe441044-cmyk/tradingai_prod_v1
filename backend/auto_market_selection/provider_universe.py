@@ -117,6 +117,13 @@ class QuantityUnit(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+# Account eligibility is an execution fact.  It must not make a structurally
+# complete instrument invisible to market analysis.
+_EXECUTION_ELIGIBILITY_REASONS = frozenset({
+    "ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN",
+})
+
+
 class ProviderInstrumentReason(str, Enum):
     QUANTITY_UNIT_UNKNOWN = "QUANTITY_UNIT_UNKNOWN"
     QUANTITY_UNIT_INCONSISTENT = "QUANTITY_UNIT_INCONSISTENT"
@@ -257,9 +264,17 @@ class ProviderInstrument:
         reasons.extend(self.missing_reason_codes)
         return tuple(dict.fromkeys(reasons))
 
+    def structural_reason_codes(self) -> Tuple[str, ...]:
+        """Reasons that block market scanning.  Execution UNKNOWN is excluded."""
+
+        return tuple(
+            code for code in self.validation_reason_codes()
+            if code not in _EXECUTION_ELIGIBILITY_REASONS
+        )
+
     @property
     def structurally_usable(self) -> bool:
-        return not self.validation_reason_codes()
+        return not self.structural_reason_codes()
 
     def to_market_metadata(self) -> FuturesContractMetadata:
         """Project into the existing KuCoin-shaped metadata contract.
