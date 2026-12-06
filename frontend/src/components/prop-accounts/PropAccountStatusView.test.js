@@ -224,11 +224,10 @@ test("Phase B: provider and challenge controls share one compact panel", async (
     const { default: View } = await loadView();
     const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
     assert.match(html, /data-testid="prop-account-controls"/);
-    // The compact panel wraps both the provider selector and challenge selector.
+    // The compact panel wraps the provider selector, account type and account rows.
     assert.match(html, /data-testid="prop-account-controls"[\s\S]*data-testid="prop-provider-selector"/);
     assert.match(html, /data-testid="prop-account-controls"[\s\S]*data-testid="prop-challenge-selector"/);
-    // The challenge selector is now a structured dropdown hierarchy.
-    assert.match(html, /data-testid="prop-challenge-selection"/);
+    assert.match(html, /data-testid="prop-account-controls"[\s\S]*data-testid="prop-account-select"/);
     assert.match(html, /data-testid="prop-account-type-selector"/);
     assert.match(html, /data-testid="prop-account-type-option-free_trial"/);
     assert.match(html, /data-testid="prop-account-type-option-paid_challenge"/);
@@ -242,8 +241,10 @@ test("Phase C: challenge status renders a grouped grid with rule violations prom
     assert.match(html, /data-testid="challenge-stage"/);
     assert.match(html, /data-testid="challenge-status"/);
     assert.match(html, /data-testid="challenge-current-loss"/);
-    // Unknown metrics remain explicitly unavailable, never fabricated.
-    assert.match(html, /data-testid="challenge-daily-loss-limit">—<\/span>/);
+    // Selected-contract reference rules are always present as a separate panel.
+    assert.match(html, /data-testid="prop-contract-reference"/);
+    // Free trial has no purchased-contract reference rules.
+    assert.match(html, /data-testid="prop-contract-reference-unavailable"/);
 });
 
 test("Phase C/D5: identity/provenance are demoted to ACCOUNT / CHALLENGE DETAILS", async () => {

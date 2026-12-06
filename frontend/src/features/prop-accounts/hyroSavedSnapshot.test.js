@@ -172,6 +172,10 @@ test("saved snapshots never carry execution authority", () => {
 test("model does not leak raw identifiers present in a hostile payload", () => {
     const hostile = projection({
         accountId: "acc_FIXTURE000000000000000000000000",
+        accountContext: {
+            ...projection().accountContext,
+            accountId: "acc_FIXTURE000000000000000000000000",
+        },
         trialFingerprint: "0123456789abcdef",
         token: "secret-token",
     });
@@ -179,6 +183,32 @@ test("model does not leak raw identifiers present in a hostile payload", () => {
     assert.doesNotMatch(rendered, /acc_FIXTURE000000000000000000000000/);
     assert.doesNotMatch(rendered, /0123456789abcdef/);
     assert.doesNotMatch(rendered, /secret-token/);
+});
+
+test("a valid immutable acc_ account id in accountContext is preserved", () => {
+    const model = buildHyroSavedSnapshotModel(projection({
+        accountContext: {
+            ...projection().accountContext,
+            accountId: "acc_30000000000040008000000000000006",
+        },
+    }));
+    assert.equal(model.accountContext.accountId, "acc_30000000000040008000000000000006");
+});
+
+test("a non-pattern account id in accountContext is dropped (fail-closed)", () => {
+    for (const bad of [
+        "acc_FIXTURE000000000000000000000000",
+        "acc_3000000000004000800000000000000G", // non-hex char
+        "acct_30000000000040008000000000000006",
+        "ACC_30000000000040008000000000000006",
+        "",
+        null,
+    ]) {
+        const model = buildHyroSavedSnapshotModel(projection({
+            accountContext: { ...projection().accountContext, accountId: bad },
+        }));
+        assert.equal(model.accountContext.accountId, null, `dropped: ${String(bad)}`);
+    }
 });
 
 test("snapshot-to-AMS projection keeps selection blocked and read-only", () => {

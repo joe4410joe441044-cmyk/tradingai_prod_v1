@@ -38,7 +38,26 @@ import "./prop-accounts.css";
    runtime execution account, never activates a connection,
    never starts a trading cycle, and never writes any
    configuration.
+
+   Account-specific data (financial, challenge progress,
+   positions, protection) is shown ONLY when the selected
+   account is formally associated with the verified runtime
+   account identity (fail-closed). A mismatched / unbound
+   account shows UNAVAILABLE, never another account's data.
 ================================================= */
+
+/* Semantic tone mapping for status values. Verified/positive -> safe (green),
+   unknown/unavailable -> neutral, warning/historical -> muted amber,
+   violation/stop -> danger. Never a misleading positive color. */
+function propTone(value) {
+    const v = String(value ?? "").trim().toUpperCase();
+    const set = (list) => list.some((entry) => v === entry);
+    if (set(["VERIFIED", "CONNECTED", "CONNECTED_READ_ONLY", "MATCH", "ENABLED", "COMPLETE", "APPLIED", "PROTECTION_APPLIED", "ACTIVE", "ALLOWED", "ELIGIBLE", "SAFE", "FLAT_CONFIRMED", "LIVE"])) return "safe";
+    if (set(["WARNING", "STALE", "MISMATCH", "CONFLICT"])) return "warning";
+    if (set(["HISTORICAL", "HISTORICAL_ONLY", "SAVED_SNAPSHOT", "NOT_LIVE", "NOT LIVE"])) return "historical";
+    if (set(["STOPPED", "BLOCKED", "ENTRY_BLOCKED", "VIOLATION", "AUTH_FAILED", "SCOPE_MISMATCH", "NOT ELIGIBLE", "NOT_ELIGIBLE", "DISABLED", "PROTECTION_DISABLED"])) return "danger";
+    return "neutral";
+}
 
 const FINANCIAL_GLYPHS = {
     equity: (
@@ -154,9 +173,9 @@ function PropFinancialMetricCard({ metric }) {
     );
 }
 
-/* Phase C: challenge status as a compact responsive grid. Primary metrics are
-   grouped by domain; rule violations are emphasized; identity/provenance live
-   in the expandable details below (never in the primary metric grid). */
+/* Phase C: account-specific challenge runtime, gated on identity binding.
+   The selected-contract reference rules (authority A) live in the separate
+   PropContractReferencePanel and are never mixed with runtime values. */
 function PropChallengeStatus({ challenge }) {
     const violations = Number.isInteger(challenge.ruleViolations)
         ? String(challenge.ruleViolations)
@@ -171,27 +190,11 @@ function PropChallengeStatus({ challenge }) {
             ],
         },
         {
-            title: "Profit & Trading Progress（利益・取引進捗）",
+            title: "Provider-Reported Loss（プロバイダー報告損失）",
             rows: [
-                ["Profit Target（利益目標）", formatPropChallengeMetric(challenge.profitTarget), "challenge-profit-target"],
-                ["Profit Progress（利益進捗）", formatPropChallengeMetric(challenge.profitProgress), "challenge-profit-progress"],
-                ["Trading Day Requirements（取引日要件）", formatPropChallengeMetric(challenge.tradingDayRequirements), "challenge-trading-days"],
-            ],
-        },
-        {
-            title: "Daily Loss（日次損失）",
-            rows: [
-                ["Daily Loss Limit（日次損失上限）", formatPropChallengeMetric(challenge.dailyLossLimit), "challenge-daily-loss-limit"],
-                ["Current Daily Loss（現在の日次損失）", formatPropChallengeMetric(challenge.currentDailyLoss), "challenge-current-daily-loss"],
-                ["Remaining Daily Loss（残存日次損失許容）", formatPropChallengeMetric(challenge.remainingDailyLossAllowance), "challenge-remaining-daily-loss"],
-            ],
-        },
-        {
-            title: "Maximum Drawdown（最大ドローダウン）",
-            rows: [
-                ["Maximum Drawdown Limit（最大DD上限）", formatPropChallengeMetric(challenge.maximumDrawdownLimit), "challenge-max-drawdown-limit"],
-                ["Current Drawdown（現在DD）", formatPropChallengeMetric(challenge.currentDrawdown), "challenge-current-drawdown"],
-                ["Remaining Drawdown（残存DD許容）", formatPropChallengeMetric(challenge.remainingDrawdownAllowance), "challenge-remaining-drawdown"],
+                ["Current Loss（現在損失・観測時点）", formatPropChallengeMetric(challenge.currentLoss), "challenge-current-loss"],
+                ["Current Daily Loss（現在の日次損失）", "UNAVAILABLE（日次損失として未検証）", "challenge-current-daily-loss"],
+                ["Current Drawdown（現在ドローダウン）", formatPropChallengeMetric(challenge.currentDrawdown), "challenge-current-drawdown"],
             ],
         },
     ];
@@ -207,18 +210,60 @@ function PropChallengeStatus({ challenge }) {
                     <span className="prop-challenge-group-title">{group.title}</span>
                     <div className="semantic-metric-grid three-columns">
                         {group.rows.map(([label, value, testId]) => (
-                            <StatusMetric key={testId} label={label} value={value} testId={testId} tone="connection" />
+                            <StatusMetric key={testId} label={label} value={value} testId={testId} tone={propTone(value)} />
                         ))}
                     </div>
                 </div>
             ))}
-            <div className="prop-challenge-group">
-                <span className="prop-challenge-group-title">Provider-Reported Loss（プロバイダー報告損失）</span>
-                <div className="semantic-metric-grid three-columns">
-                    <StatusMetric label="Current Loss（現在損失・観測時点）" value={formatPropChallengeMetric(challenge.currentLoss)} testId="challenge-current-loss" tone="connection" />
-                    <StatusMetric label="Daily Loss Provenance（日次損失の出所）" value="NOT VERIFIED（日次損失として未検証）" testId="challenge-current-loss-provenance" tone="connection" />
-                </div>
+        </div>
+    );
+}
+
+/* Selected-contract reference rules (authority A: WORK_DD public catalog).
+   Independent of any account connection. Clearly labelled as reference, never
+   presented as verified purchased-contract terms. */
+function formatContractRuleValue(rule) {
+    if (!rule || rule.presentable === false) return "—";
+    const unit = rule.unit && rule.unit !== "UNKNOWN" ? rule.unit : "";
+    return `${Number(rule.value).toLocaleString("en-US", { maximumFractionDigits: 2 })}${unit}`;
+}
+
+function PropContractReferencePanel({ contractReference }) {
+    const ref = contractReference ?? {};
+    const rows = [
+        ["Profit Target（利益目標）", formatContractRuleValue(ref.profitTarget), ref.profitTarget?.ruleStatus ?? "UNKNOWN", "prop-contract-profit-target"],
+        ["Daily Loss Limit（日次損失上限）", formatContractRuleValue(ref.dailyLossLimit), ref.dailyLossLimit?.ruleStatus ?? "UNKNOWN", "prop-contract-daily-loss-limit"],
+        ["Maximum Loss Limit（最大損失上限）", formatContractRuleValue(ref.maximumLossLimit), ref.maximumLossLimit?.ruleStatus ?? "UNKNOWN", "prop-contract-max-loss-limit"],
+        ["Minimum Trading Days（最低取引日数）", formatContractRuleValue(ref.minimumTradingDays), ref.minimumTradingDays?.ruleStatus ?? "UNKNOWN", "prop-contract-min-days"],
+    ];
+    return (
+        <div className="prop-contract-reference" data-testid="prop-contract-reference">
+            <div className="prop-contract-reference-head">
+                <span className="semantic-card-kicker">Selected Contract Reference（選択契約の参照規則）</span>
+                <span className={`semantic-badge tone-${propTone(ref.contractStatus)}`} data-testid="prop-contract-status">
+                    {ref.available ? ref.contractStatus : "UNAVAILABLE"}
+                </span>
             </div>
+            {ref.available ? (
+                <>
+                    <div className="semantic-metric-grid four-columns">
+                        {rows.map(([label, value, status, testId]) => (
+                            <div className="prop-contract-rule" key={testId} data-testid={testId}>
+                                <span className="prop-contract-rule-label">{label}</span>
+                                <span className="prop-contract-rule-value">{value}</span>
+                                <span className={`prop-contract-rule-status tone-${propTone(status)}`} data-testid={`${testId}-status`}>{status}</span>
+                            </div>
+                        ))}
+                    </div>
+                    <small className="semantic-card-note" data-testid="prop-contract-reference-note">
+                        公開カタログの参照値です（購入済み契約条件ではありません）。契約バージョン: {ref.versionLabel} · 出所: {ref.source}
+                    </small>
+                </>
+            ) : (
+                <p className="semantic-card-note" data-testid="prop-contract-reference-unavailable">
+                    無料トライアルには購入契約の参照規則がありません。
+                </p>
+            )}
         </div>
     );
 }
@@ -242,14 +287,14 @@ function PropChallengeDetails({ challenge, provenance, freshness, completeness }
             {open && (
                 <div className="as-financial-details as-financial-details--open" data-testid="prop-challenge-details-body">
                     <div className="as-primary-details">
-                        <StatusMetric label="Provider Identity（プロバイダー識別）" value={challenge.provider} testId="challenge-provider" tone="connection" />
-                        <StatusMetric label="Account Reference（口座参照）" value={challenge.accountIdentity} testId="challenge-account-identity" tone="connection" />
-                        <StatusMetric label="Challenge Reference（チャレンジ参照）" value={challenge.challengeIdentity} testId="challenge-identity" tone="connection" />
-                        <StatusMetric label="Observation Scope（観測スコープ）" value={challenge.observationScope} testId="challenge-observation-scope" tone="connection" />
-                        <StatusMetric label="Observed At (UTC)（観測時刻）" value={provenance.observedAtUtc} testId="challenge-observed-at" tone="connection" />
-                        <StatusMetric label="Data Source（データソース）" value={provenance.source} testId="challenge-data-source" tone="connection" />
-                        <StatusMetric label="Acquisition Freshness（取得時鮮度）" value={freshness.status} testId="challenge-acquisition-freshness" tone="connection" />
-                        <StatusMetric label="Universe Status（ユニバース状態）" value={completeness.universeStatus} testId="challenge-universe-status" tone="connection" />
+                        <StatusMetric label="Provider Identity（プロバイダー識別）" value={challenge.provider} testId="challenge-provider" tone="neutral" />
+                        <StatusMetric label="Account Reference（口座参照）" value={challenge.accountIdentity} testId="challenge-account-identity" tone="neutral" />
+                        <StatusMetric label="Challenge Reference（チャレンジ参照）" value={challenge.challengeIdentity} testId="challenge-identity" tone="neutral" />
+                        <StatusMetric label="Observation Scope（観測スコープ）" value={challenge.observationScope} testId="challenge-observation-scope" tone="neutral" />
+                        <StatusMetric label="Observed At (UTC)（観測時刻）" value={provenance.observedAtUtc} testId="challenge-observed-at" tone="neutral" />
+                        <StatusMetric label="Data Source（データソース）" value={provenance.source} testId="challenge-data-source" tone="neutral" />
+                        <StatusMetric label="Acquisition Freshness（取得時鮮度）" value={freshness.status} testId="challenge-acquisition-freshness" tone={propTone(freshness.status)} />
+                        <StatusMetric label="Universe Status（ユニバース状態）" value={completeness.universeStatus} testId="challenge-universe-status" tone={propTone(completeness.universeStatus)} />
                     </div>
                     <p className="semantic-card-note">
                         Provider capability is read-only and historical; no execution authority is derived.
@@ -281,8 +326,8 @@ function formatAccountSizeOption(amount) {
 function PropAccountTypeControl({ selection, onSelect }) {
     const accountTypes = listAccountTypes();
     return (
-        <div className="as-account-view" data-testid="prop-account-type-selector">
-            <span className="as-account-view-label">ACCOUNT TYPE（口座種別）</span>
+        <div className="prop-selection-field" data-testid="prop-account-type-selector">
+            <span className="prop-select-control-label">ACCOUNT TYPE（口座種別）</span>
             <div className="as-account-view-options">
                 {accountTypes.map((type) => (
                     <button
@@ -301,13 +346,12 @@ function PropAccountTypeControl({ selection, onSelect }) {
     );
 }
 
-function PropSelectControl({ label, value, options, onSelect, field, testId, jpLabel }) {
+function PropSelectControl({ label, value, options, onSelect, field, testId }) {
     return (
-        <div className="prop-select-control" data-testid={testId}>
-            <span className="prop-select-control-label">
-                {label}{jpLabel ? <small>{jpLabel}</small> : null}
-            </span>
+        <div className="prop-selection-field prop-select-control" data-testid={testId}>
+            <label className="prop-select-control-label" htmlFor={`${testId}-input`}>{label}</label>
             <select
+                id={`${testId}-input`}
                 className="prop-select-control-input"
                 value={value ?? ""}
                 onChange={(event) => onSelect(field, event.target.value)}
@@ -323,138 +367,35 @@ function PropSelectControl({ label, value, options, onSelect, field, testId, jpL
     );
 }
 
-function PropChallengeSelector({ selection, status, onSelect }) {
-    const view = status.selection ?? {};
-    const isPaid = selection.accountType === PROP_ACCOUNT_TYPE.PAID_CHALLENGE;
-    const program = view.selectedProgram ?? null;
-    const programs = view.programs ?? [];
-
-    const versionOptions = (program?.versions ?? []).map((version) => ({
-        value: version.id,
-        label: version.label,
-    }));
-    const sizeOptions = (program?.sizes ?? []).map((size) => ({
-        value: String(size.amount),
-        label: `${formatAccountSizeOption(size.amount)}${size.denomination ? ` ${size.denomination}` : ""}`,
-    }));
-    const phaseOptions = (view.phases ?? []).map((phase) => ({
-        value: phase.id,
-        label: phase.label,
-    }));
-    const accountOptions = (view.registeredAccounts ?? []).map((account) => ({
-        value: account.accountId,
-        label: `${account.label} (${account.phase}${account.verified ? " · VERIFIED" : ""}${account.historical ? " · HISTORICAL" : ""})`,
-    }));
-
-    const hasRegisteredAccounts = accountOptions.length > 0;
-
-    return (
-        <div className="as-account-view" data-testid="prop-challenge-selector">
-            <span className="as-account-view-label">CHALLENGE / ACCOUNT（チャレンジ）</span>
-            <div className="prop-challenge-selection" data-testid="prop-challenge-selection">
-                <PropAccountTypeControl selection={selection} onSelect={onSelect} />
-
-                {isPaid && program ? (
-                    <>
-                        <PropSelectControl
-                            label="CHALLENGE PROGRAM（プログラム）"
-                            value={selection.programId}
-                            options={programs.map((entry) => ({ value: entry.id, label: `${entry.label}${entry.status === "DISCONTINUED" ? " · DISCONTINUED" : ""}` }))}
-                            onSelect={onSelect}
-                            field="programId"
-                            testId="prop-program-select"
-                        />
-                        <PropSelectControl
-                            label="CONTRACT VERSION（契約バージョン）"
-                            value={selection.versionId}
-                            options={versionOptions}
-                            onSelect={onSelect}
-                            field="versionId"
-                            testId="prop-version-select"
-                        />
-                        <PropSelectControl
-                            label="ACCOUNT SIZE（口座サイズ）"
-                            value={String(selection.accountSize ?? "")}
-                            options={sizeOptions}
-                            onSelect={(field, value) => onSelect(field, value === "" ? "" : Number(value))}
-                            field="accountSize"
-                            testId="prop-size-select"
-                        />
-                        <PropSelectControl
-                            label="PHASE（フェーズ）"
-                            value={selection.phaseId}
-                            options={phaseOptions}
-                            onSelect={onSelect}
-                            field="phaseId"
-                            testId="prop-phase-select"
-                        />
-                    </>
-                ) : (
-                    <div className="prop-free-trial-note" data-testid="prop-free-trial-note">
-                        公式無料トライアル。購入契約のプログラム・バージョン・サイズ・フェーズはありません。
-                    </div>
-                )}
-
-                <div className="prop-account-select" data-testid="prop-account-select">
-                    <span className="prop-select-control-label">
-                        REGISTERED ACCOUNT（登録口座）<small>個別口座を選択（表示のみ）</small>
-                    </span>
-                    {hasRegisteredAccounts ? (
-                        <select
-                            className="prop-select-control-input"
-                            value={selection.accountId ?? ""}
-                            onChange={(event) => onSelect("accountId", event.target.value || null)}
-                            data-testid="prop-account-select-input"
-                        >
-                            <option value="">— 口座を選択 —</option>
-                            {accountOptions.map((option) => (
-                                <option key={option.value} value={option.value}>{option.label}</option>
-                            ))}
-                        </select>
-                    ) : (
-                        <span className="prop-account-association-unavailable" data-testid="prop-account-association-unavailable">
-                            {view.accountAssociation?.label ?? "口座関連付けが利用できません"}
-                        </span>
-                    )}
-                </div>
-            </div>
-        </div>
-    );
-}
-
-/* =================================================
-   Account identity presentation (authority-separated).
-================================================= */
-function PropAccountIdentityPanel({ identity, selection }) {
+/* Compact connection / identity status. Selection-derived fields (provider,
+   type, program, version, size, phase) already live in the dropdowns; this
+   strip only surfaces the verified-vs-selected distinction. */
+function PropConnectionStatus({ selection, identity }) {
     const association = selection?.accountAssociation ?? {};
     const binding = selection?.identityBinding ?? {};
+    const bindingLabel = binding.identityMatches === true
+        ? "MATCH"
+        : (binding.identityMatches === false ? "MISMATCH" : "UNVERIFIED");
     const shown = (value) => (value === null || value === undefined || value === "" ? "UNAVAILABLE" : String(value));
     return (
-        <div className="prop-account-identity" data-testid="prop-account-identity-section">
-            <div className="prop-account-identity-header">
-                <span className="semantic-card-kicker">Account Identity（口座識別）</span>
-                <span className="semantic-badge" data-testid="prop-account-association-status">
+        <div className="prop-selection-field prop-connection-status" data-testid="prop-account-identity-section">
+            <span className="prop-select-control-label">CONNECTION / IDENTITY（接続・識別）</span>
+            <div className="prop-connection-status-metrics">
+                <span className={`prop-connection-chip tone-${propTone(association.status)}`} data-testid="prop-account-association-status">
                     {association.status ?? "UNKNOWN"}
                 </span>
-            </div>
-            <div className="semantic-metric-grid three-columns" data-testid="prop-account-identity-grid">
-                <StatusMetric label="Provider（プロバイダー）" value={shown(identity.providerLabel)} testId="prop-identity-provider" tone="connection" />
-                <StatusMetric label="Account Type（口座種別）" value={shown(identity.accountTypeLabel)} testId="prop-identity-account-type" tone="connection" />
-                <StatusMetric label="Challenge（チャレンジ）" value={shown(identity.challenge)} testId="prop-identity-challenge" tone="connection" />
-                <StatusMetric label="Contract Version（契約バージョン）" value={shown(identity.contractVersion)} testId="prop-identity-contract-version" tone="connection" />
-                <StatusMetric label="Account Size（口座サイズ）" value={identity.accountSize === "UNAVAILABLE" ? "UNAVAILABLE" : formatAccountSizeOption(identity.accountSize)} testId="prop-identity-account-size" tone="connection" />
-                <StatusMetric label="Phase（フェーズ）" value={shown(identity.phase)} testId="prop-identity-phase" tone="connection" />
-                <StatusMetric label="Account ID（口座ID）" value={shown(identity.accountId)} testId="prop-identity-account-id" tone="connection" />
-                <StatusMetric label="Connection Status（接続状態）" value={shown(identity.connectionStatus)} testId="prop-identity-connection-status" tone="connection" />
-                <StatusMetric
-                    label="Identity Binding（識別子照合）"
-                    value={binding.identityMatches === true ? "MATCH" : (binding.identityMatches === false ? "MISMATCH" : "UNVERIFIED")}
-                    testId="prop-identity-binding"
-                    tone="execution"
-                />
+                <span className={`prop-connection-chip tone-${propTone(bindingLabel)}`} data-testid="prop-identity-binding">
+                    BINDING: {bindingLabel}
+                </span>
+                <span className={`prop-connection-chip tone-${propTone(identity.connectionStatus)}`} data-testid="prop-identity-connection-status">
+                    {shown(identity.connectionStatus)}
+                </span>
+                <span className="prop-connection-chip prop-connection-chip--account-id" data-testid="prop-identity-account-id">
+                    ACCOUNT ID: {shown(identity.accountId)}
+                </span>
             </div>
             <small className="semantic-card-note" data-testid="prop-identity-selection-note">
-                表示選択と検証済み口座は区別されます。実行口座はこの画面の選択では変更されません。
+                表示選択と検証済み口座は区別されます。実行口座は変更されません。
             </small>
         </div>
     );
@@ -463,13 +404,20 @@ function PropAccountIdentityPanel({ identity, selection }) {
 /* =================================================
    Protection status (read-only consumer boundary).
 ================================================= */
-function PropProtectionStatusPanel({ protection, readPath }) {
+function PropProtectionStatusPanel({ protection, readPath, observationAccepted }) {
     const runtime = protection?.runtime ?? {};
     const account = protection?.accountRuntimeState ?? {};
-    const userConfigured = protection?.userConfigured ?? {};
     const summary = protection?.summary ?? { status: "UNKNOWN", label: "UNKNOWN" };
     const shown = (value) => (value === null || value === undefined || value === "" ? "UNKNOWN" : String(value));
-    const revision = runtime.protectionConfigRevision;
+    const [open, setOpen] = useState(false);
+
+    const primaryStates = [
+        ["Protection（保護状態）", summary.label, summary.status, "prop-protection-summary-metric"],
+        ["Warning（警告状態）", shown(account.warningStatus), account.warningStatus ?? "UNKNOWN", "prop-protection-warning"],
+        ["Entry Block（エントリー遮断）", shown(account.entryBlockStatus), account.entryBlockStatus ?? "UNKNOWN", "prop-protection-entry-block"],
+        ["Position Protection（建玉保護）", shown(account.positionProtectionStatus), account.positionProtectionStatus ?? "UNKNOWN", "prop-protection-position"],
+    ];
+
     return (
         <section className="semantic-card as-card clear" data-testid="prop-protection-section">
             <header className="semantic-card-header">
@@ -477,39 +425,65 @@ function PropProtectionStatusPanel({ protection, readPath }) {
                     <span className="semantic-card-kicker">Protection status（保護状態）</span>
                     <h2>Pre-Breach Protection（事前保護）</h2>
                 </div>
-                <span className="semantic-badge" data-testid="prop-protection-summary">{summary.label}</span>
+                <span className={`semantic-badge tone-${propTone(summary.status)}`} data-testid="prop-protection-summary">{summary.label}</span>
             </header>
-            <div className="as-authority-grid" data-testid="prop-protection-grid">
-                <StatusMetric label="Protection Enabled（保護有効）" value={runtime.protectionEnabled === true ? "ENABLED" : (runtime.protectionEnabled === false ? "DISABLED" : "UNKNOWN")} testId="prop-protection-enabled" tone="execution" />
-                <StatusMetric label="Runtime Application（ランタイム適用）" value={shown(runtime.runtimeApplicationStatus)} testId="prop-protection-runtime-application" tone="execution" />
-                <StatusMetric label="Configuration Revision（設定リビジョン）" value={revision === null || revision === undefined ? "UNKNOWN" : String(revision)} testId="prop-protection-revision" tone="connection" />
-                <StatusMetric label="Data Freshness（データ鮮度）" value={shown(protection?.freshness?.dataFreshness)} testId="prop-protection-freshness" tone="connection" />
-            </div>
-            <div className="semantic-metric-grid three-columns" data-testid="prop-protection-state-grid">
-                <StatusMetric label="Warning Status（警告状態）" value={shown(account.warningStatus)} testId="prop-protection-warning" tone="connection" />
-                <StatusMetric label="Entry Block Status（エントリー遮断）" value={shown(account.entryBlockStatus)} testId="prop-protection-entry-block" tone="connection" />
-                <StatusMetric label="Position Protection（建玉保護）" value={shown(account.positionProtectionStatus)} testId="prop-protection-position" tone="connection" />
-                <StatusMetric label="Stop Reason（停止理由）" value={account.stopReason === null || account.stopReason === undefined ? "NONE" : String(account.stopReason)} testId="prop-protection-stop-reason" tone="connection" />
-                <StatusMetric label="Stop Triggered At（停止時刻）" value={account.stopTriggeredAt === null || account.stopTriggeredAt === undefined ? "NONE" : String(account.stopTriggeredAt)} testId="prop-protection-stop-at" tone="connection" />
-                <StatusMetric label="Release Condition（解除条件）" value={account.releaseCondition === null || account.releaseCondition === undefined ? "UNKNOWN" : String(account.releaseCondition)} testId="prop-protection-release" tone="connection" />
-                <StatusMetric label="Restart Eligibility（再開資格）" value={account.restartEligible === true ? "ELIGIBLE" : (account.restartEligible === false ? "NOT ELIGIBLE" : "UNKNOWN")} testId="prop-protection-restart" tone="connection" />
-                <StatusMetric label="Daily Band (stop/warning)" value={userConfigured.daily?.present ? `${shown(userConfigured.daily.stop)} / ${shown(userConfigured.daily.warning)}` : "UNKNOWN"} testId="prop-protection-daily-band" tone="connection" />
-                <StatusMetric label="Maximum Band (stop/warning)" value={userConfigured.maximum?.present ? `${shown(userConfigured.maximum.stop)} / ${shown(userConfigured.maximum.warning)}` : "UNKNOWN"} testId="prop-protection-max-band" tone="connection" />
+            <div className="prop-protection-primary" data-testid="prop-protection-grid">
+                {primaryStates.map(([label, value, status, testId]) => (
+                    <StatusMetric key={testId} label={label} value={value} testId={testId} tone={propTone(status)} />
+                ))}
             </div>
             <small className="semantic-card-note" data-testid="prop-protection-note">
-                公式契約上限・ユーザー設定保護・ランタイム有効保護・口座実行状態は別々の権威です。
+                公式契約上限・ユーザー設定・ランタイム有効・口座実行状態は別々の権威です。
                 {" "}この画面に保護設定の書込・STOP・解除・再開操作はありません。
-                {readPath ? ` Producer contract: ${readPath}（FF02/本番には未デプロイ）` : ""}
+                {!observationAccepted ? " 口座固有データが未検証のため表示されません。" : ""}
             </small>
+            <div className="prop-protection-details">
+                <button
+                    type="button"
+                    className="as-details-toggle"
+                    aria-expanded={open}
+                    aria-controls="prop-protection-details-body"
+                    onClick={() => setOpen((value) => !value)}
+                    data-testid="prop-protection-details-toggle"
+                >
+                    PROTECTION DIAGNOSTICS {open ? "▲" : "▼"}
+                </button>
+                {open && (
+                    <div className="as-financial-details as-financial-details--open" data-testid="prop-protection-details-body">
+                        <div className="as-primary-details">
+                            <StatusMetric label="Protection Enabled（保護有効）" value={runtime.protectionEnabled === true ? "ENABLED" : (runtime.protectionEnabled === false ? "DISABLED" : "UNKNOWN")} testId="prop-protection-enabled" tone={propTone(runtime.protectionEnabled === true ? "ENABLED" : "UNKNOWN")} />
+                            <StatusMetric label="Runtime Application（ランタイム適用）" value={shown(runtime.runtimeApplicationStatus)} testId="prop-protection-runtime-application" tone={propTone(runtime.runtimeApplicationStatus)} />
+                            <StatusMetric label="Configuration Revision（設定リビジョン）" value={runtime.protectionConfigRevision == null ? "UNKNOWN" : String(runtime.protectionConfigRevision)} testId="prop-protection-revision" tone="neutral" />
+                            <StatusMetric label="Data Freshness（データ鮮度）" value={shown(protection?.freshness?.dataFreshness)} testId="prop-protection-freshness" tone={propTone(protection?.freshness?.dataFreshness)} />
+                            <StatusMetric label="Stop Reason（停止理由）" value={account.stopReason == null ? "NONE" : String(account.stopReason)} testId="prop-protection-stop-reason" tone={propTone(account.stopReason)} />
+                            <StatusMetric label="Stop Triggered At（停止時刻）" value={account.stopTriggeredAt == null ? "NONE" : String(account.stopTriggeredAt)} testId="prop-protection-stop-at" tone="neutral" />
+                            <StatusMetric label="Release Condition（解除条件）" value={account.releaseCondition == null ? "UNKNOWN" : String(account.releaseCondition)} testId="prop-protection-release" tone="neutral" />
+                            <StatusMetric label="Restart Eligibility（再開資格）" value={account.restartEligible === true ? "ELIGIBLE" : (account.restartEligible === false ? "NOT ELIGIBLE" : "UNKNOWN")} testId="prop-protection-restart" tone={propTone(account.restartEligible === true ? "ELIGIBLE" : "UNKNOWN")} />
+                        </div>
+                        {readPath ? (
+                            <p className="semantic-card-note" data-testid="prop-protection-read-path">
+                                Producer contract: {readPath}（FF02/本番には未デプロイ）
+                            </p>
+                        ) : null}
+                    </div>
+                )}
+            </div>
         </section>
     );
 }
 
-function PropObservationBanner({ status, loading }) {
+function PropObservationBanner({ status, loading, dataGating }) {
     if (loading) {
         return (
             <div className="hyro-trial-warning" role="status" data-testid="prop-observation-banner-loading">
                 PROP口座の保存済み観測を読み込み中…（ページ構造は表示したままです）
+            </div>
+        );
+    }
+    if (status.provider.fixture) {
+        return (
+            <div className="hyro-trial-warning" role="status" data-testid="prop-observation-banner-fixture">
+                SIMULATED FIXTURE（シミュレーションフィクスチャ） — 購入済み口座ではありません。
             </div>
         );
     }
@@ -518,6 +492,14 @@ function PropObservationBanner({ status, loading }) {
             <div className="hyro-trial-warning" role="status" data-testid="prop-observation-banner-unavailable">
                 PROP ACCOUNT STATUS UNAVAILABLE — {status.reason || "PROP_OBSERVATION_UNAVAILABLE"}
                 {" "}（保存済みの読み取り専用プロジェクションが必要です。ライブ照会・注文・実行権限はありません。）
+            </div>
+        );
+    }
+    if (dataGating && dataGating.observationAccepted === false) {
+        return (
+            <div className="hyro-trial-warning" role="status" data-testid="prop-observation-banner-unbound">
+                未検証の口座関連付け — 口座固有データ（残高・進捗・建玉・保護）は表示されません。
+                {" "}選択契約の公開参照規則のみ表示します。
             </div>
         );
     }
@@ -598,7 +580,33 @@ export default function PropAccountStatusView({
         ...(includeTestProvider ? Object.values(TEST_ONLY_PROP_ACCOUNT_PROVIDERS) : []),
     ];
 
-    const { provider, financial, challenge, position, freshness, provenance, authority, completeness, selection, accountIdentity, protectionStatus } = status;
+    const {
+        provider, financial, challenge, position, freshness, provenance, authority,
+        completeness, selection, accountIdentity, protectionStatus, contractReference, dataGating,
+    } = status;
+
+    const isPaid = challengeSelection.accountType === PROP_ACCOUNT_TYPE.PAID_CHALLENGE;
+    const view = selection ?? {};
+    const program = view.selectedProgram ?? null;
+    const programs = view.programs ?? [];
+
+    const versionOptions = (program?.versions ?? []).map((version) => ({
+        value: version.id,
+        label: version.label,
+    }));
+    const sizeOptions = (program?.sizes ?? []).map((size) => ({
+        value: String(size.amount),
+        label: `${formatAccountSizeOption(size.amount)}${size.denomination ? ` ${size.denomination}` : ""}`,
+    }));
+    const phaseOptions = (view.phases ?? []).map((phase) => ({
+        value: phase.id,
+        label: phase.label,
+    }));
+    const accountOptions = (view.registeredAccounts ?? []).map((account) => ({
+        value: account.accountId,
+        label: `${account.label} (${account.phase}${account.verified ? " · VERIFIED" : ""}${account.historical ? " · HISTORICAL" : ""})`,
+    }));
+    const hasRegisteredAccounts = accountOptions.length > 0;
 
     const updateSelection = (field, value) => {
         setChallengeSelection((previous) => {
@@ -612,34 +620,107 @@ export default function PropAccountStatusView({
 
     return (
         <section className="account-status-page account-runtime-overview" data-testid="prop-account-status">
-            {/* Phase B: compact account selection panel (provider + challenge). */}
-            <div className="prop-account-controls" data-testid="prop-account-controls">
-                <div className="as-account-view" data-testid="prop-provider-selector">
-                    <span className="as-account-view-label">PROP PROVIDER（PROPプロバイダー）</span>
-                    <div className="as-account-view-options">
-                        {providers.map((entry) => (
-                            <button
-                                key={entry.id}
-                                type="button"
-                                className={`as-account-view-option${provider.id === entry.id ? " as-account-view-option--selected" : ""}`}
-                                aria-pressed={provider.id === entry.id}
-                                data-testid={`prop-provider-option-${entry.id.toLowerCase()}`}
-                                onClick={() => { setSelectedProviderId(entry.id); onProviderChange?.(entry.id); }}
-                            >
-                                {entry.label}
-                            </button>
-                        ))}
+            {/* Phase B: one compact PROP ACCOUNT SELECTION panel. */}
+            <section className="prop-account-selection semantic-card clear" data-testid="prop-account-controls">
+                <header className="prop-account-selection-header">
+                    <span className="semantic-card-kicker">PROP ACCOUNT SELECTION（PROP口座選択）</span>
+                    <span className="semantic-badge">DISPLAY ONLY</span>
+                </header>
+
+                <div className="prop-selection-row prop-selection-row--primary" data-testid="prop-challenge-selector">
+                    <div className="prop-selection-field" data-testid="prop-provider-selector">
+                        <span className="prop-select-control-label">PROP PROVIDER（プロバイダー）</span>
+                        <div className="as-account-view-options">
+                            {providers.map((entry) => (
+                                <button
+                                    key={entry.id}
+                                    type="button"
+                                    className={`as-account-view-option${provider.id === entry.id ? " as-account-view-option--selected" : ""}`}
+                                    aria-pressed={provider.id === entry.id}
+                                    data-testid={`prop-provider-option-${entry.id.toLowerCase()}`}
+                                    onClick={() => { setSelectedProviderId(entry.id); onProviderChange?.(entry.id); }}
+                                >
+                                    {entry.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
+
+                    <PropAccountTypeControl selection={challengeSelection} onSelect={updateSelection} />
                 </div>
-                <PropChallengeSelector
-                    selection={challengeSelection}
-                    status={status}
-                    onSelect={updateSelection}
-                />
-            </div>
+
+                {isPaid && program ? (
+                    <div className="prop-selection-row prop-selection-row--contract" data-testid="prop-challenge-selection">
+                        <PropSelectControl
+                            label="CHALLENGE PROGRAM（プログラム）"
+                            value={challengeSelection.programId}
+                            options={programs.map((entry) => ({ value: entry.id, label: `${entry.label}${entry.status === "DISCONTINUED" ? " · DISCONTINUED" : ""}` }))}
+                            onSelect={updateSelection}
+                            field="programId"
+                            testId="prop-program-select"
+                        />
+                        <PropSelectControl
+                            label="CONTRACT VERSION（契約バージョン）"
+                            value={challengeSelection.versionId}
+                            options={versionOptions}
+                            onSelect={updateSelection}
+                            field="versionId"
+                            testId="prop-version-select"
+                        />
+                        <PropSelectControl
+                            label="ACCOUNT SIZE（口座サイズ）"
+                            value={String(challengeSelection.accountSize ?? "")}
+                            options={sizeOptions}
+                            onSelect={(field, value) => updateSelection(field, value === "" ? "" : Number(value))}
+                            field="accountSize"
+                            testId="prop-size-select"
+                        />
+                        <PropSelectControl
+                            label="PHASE（フェーズ）"
+                            value={challengeSelection.phaseId}
+                            options={phaseOptions}
+                            onSelect={updateSelection}
+                            field="phaseId"
+                            testId="prop-phase-select"
+                        />
+                    </div>
+                ) : (
+                    <div className="prop-free-trial-note" data-testid="prop-free-trial-note">
+                        無料トライアル — 購入契約のプログラム・バージョン・サイズ・フェーズはありません。
+                    </div>
+                )}
+
+                <div className="prop-selection-row prop-selection-row--account" data-testid="prop-account-select">
+                    <div className="prop-selection-field prop-selection-field--account">
+                        <label className="prop-select-control-label" htmlFor="prop-account-select-input">
+                            REGISTERED ACCOUNT（登録口座）<small>個別口座を選択（表示のみ）</small>
+                        </label>
+                        {hasRegisteredAccounts ? (
+                            <select
+                                id="prop-account-select-input"
+                                className="prop-select-control-input"
+                                value={challengeSelection.accountId ?? ""}
+                                onChange={(event) => updateSelection("accountId", event.target.value || null)}
+                                data-testid="prop-account-select-input"
+                            >
+                                <option value="">— 口座を選択 —</option>
+                                {accountOptions.map((option) => (
+                                    <option key={option.value} value={option.value}>{option.label}</option>
+                                ))}
+                            </select>
+                        ) : (
+                            <span className="prop-account-association-unavailable" data-testid="prop-account-association-unavailable">
+                                {view.accountAssociation?.label ?? "口座関連付けが利用できません"}
+                            </span>
+                        )}
+                    </div>
+
+                    <PropConnectionStatus selection={selection} identity={accountIdentity} />
+                </div>
+            </section>
 
             {/* Observation state banner — never replaces the page structure */}
-            <PropObservationBanner status={status} loading={loading} />
+            <PropObservationBanner status={status} loading={loading} dataGating={dataGating} />
 
             <article className="semantic-card as-primary-card clear" data-testid="prop-account-section">
                 <header className="as-account-summary" data-testid="prop-account-header" data-view="PROP">
@@ -657,9 +738,6 @@ export default function PropAccountStatusView({
                     <span className="as-account-summary-authority" data-testid="prop-account-authority">READ ONLY</span>
                 </header>
 
-                {/* ACCOUNT IDENTITY — extended identity area */}
-                <PropAccountIdentityPanel identity={accountIdentity} selection={selection} />
-
                 {/* ACCOUNT FINANCIAL STATUS — nine-card grid, always rendered */}
                 <section className="as-financial-frame" data-testid="prop-financial-status" data-view="PROP">
                     <header className="as-financial-frame-header">
@@ -672,6 +750,7 @@ export default function PropAccountStatusView({
                     </div>
                     <small className="semantic-card-note" data-testid="prop-financial-not-executable">
                         Equity・残高は保存済み観測です。現在の実行可能資金の権威ではありません。
+                        {" "}口座が未検証の場合は表示されません。
                     </small>
                 </section>
 
@@ -684,6 +763,7 @@ export default function PropAccountStatusView({
                         </div>
                         <span className="semantic-badge">CHALLENGE</span>
                     </header>
+                    <PropContractReferencePanel contractReference={contractReference} />
                     <PropChallengeStatus challenge={challenge} />
                     <PropChallengeDetails
                         challenge={challenge}
@@ -698,6 +778,7 @@ export default function PropAccountStatusView({
             <PropProtectionStatusPanel
                 protection={protectionStatus}
                 readPath={provider.protectionStatusReadPath ?? null}
+                observationAccepted={dataGating.observationAccepted}
             />
 
             {/* CURRENT POSITION / LAST POSITION EVENT — always rendered */}
@@ -708,14 +789,14 @@ export default function PropAccountStatusView({
                         <span className="semantic-badge">HISTORICAL</span>
                     </header>
                     <div className="semantic-metric-grid three-columns" data-testid="prop-position-grid">
-                        <StatusMetric label="Positions（ポジション件数）" value={Number.isInteger(position.positionsCount) ? String(position.positionsCount) : "UNAVAILABLE"} testId="prop-position-count" tone="connection" />
-                        <StatusMetric label="Positions Completeness（完全性）" value={position.positionsCompleteness} testId="prop-position-completeness" tone="connection" />
-                        <StatusMetric label="Open Orders Completeness（通常注文完全性）" value={position.openOrdersCompleteness} testId="prop-open-orders-completeness" tone="connection" />
-                        <StatusMetric label="Conditional Orders（条件注文）" value={position.conditionalOrdersCompleteness} testId="prop-conditional-orders" tone="connection" />
-                        <StatusMetric label="FLAT Claim（FLAT主張）" value={position.flatClaim} testId="prop-flat-claim" tone="connection" />
+                        <StatusMetric label="Positions（ポジション件数）" value={Number.isInteger(position.positionsCount) ? String(position.positionsCount) : "UNAVAILABLE"} testId="prop-position-count" tone="neutral" />
+                        <StatusMetric label="Positions Completeness（完全性）" value={position.positionsCompleteness} testId="prop-position-completeness" tone={propTone(position.positionsCompleteness)} />
+                        <StatusMetric label="Open Orders Completeness（通常注文完全性）" value={position.openOrdersCompleteness} testId="prop-open-orders-completeness" tone={propTone(position.openOrdersCompleteness)} />
+                        <StatusMetric label="Conditional Orders（条件注文）" value={position.conditionalOrdersCompleteness} testId="prop-conditional-orders" tone={propTone(position.conditionalOrdersCompleteness)} />
+                        <StatusMetric label="FLAT Claim（FLAT主張）" value={position.flatClaim} testId="prop-flat-claim" tone={propTone(position.flatClaim)} />
                     </div>
                     <small className="semantic-card-note">
-                        未確認の注文完全性を「0件」として表示しません。
+                        未確認の注文完全性を「0件」として表示しません。口座が未検証の場合は表示されません。
                     </small>
                 </article>
 
@@ -738,10 +819,10 @@ export default function PropAccountStatusView({
                         <span className="semantic-badge">READ ONLY</span>
                     </header>
                     <div className="as-authority-grid" data-testid="prop-runtime-authority-grid">
-                        <StatusMetric label="Runtime Authority（実行権限）" value={authority.runtimeAuthority} testId="prop-runtime-authority" tone="execution" />
-                        <StatusMetric label="Order Authority（注文権限）" value={authority.orderAuthority ? "PRESENT" : "NONE"} testId="prop-order-authority" tone="execution" />
-                        <StatusMetric label="Execution Authority（実行権限）" value={authority.executionAuthority} testId="prop-execution-authority" tone="execution" />
-                        <StatusMetric label="PROP Rule Authority（規則権威）" value={authority.propRuleAuthority} testId="prop-rule-authority" tone="execution" />
+                        <StatusMetric label="Runtime Authority（実行権限）" value={authority.runtimeAuthority} testId="prop-runtime-authority" tone="neutral" />
+                        <StatusMetric label="Order Authority（注文権限）" value={authority.orderAuthority ? "PRESENT" : "NONE"} testId="prop-order-authority" tone="neutral" />
+                        <StatusMetric label="Execution Authority（実行権限）" value={authority.executionAuthority} testId="prop-execution-authority" tone="neutral" />
+                        <StatusMetric label="PROP Rule Authority（規則権威）" value={authority.propRuleAuthority} testId="prop-rule-authority" tone="neutral" />
                     </div>
                     <p className="semantic-card-note">この画面から取引システムを操作することはありません。実行・注文権限はありません。</p>
                 </article>
@@ -752,12 +833,12 @@ export default function PropAccountStatusView({
                         <span className="semantic-badge">CONTEXT</span>
                     </header>
                     <div className="semantic-metric-grid three-columns" data-testid="prop-context-grid">
-                        <StatusMetric label="Data Source（データソース）" value={provenance.source} testId="prop-context-source" tone="connection" />
-                        <StatusMetric label="Observed At (UTC)（観測時刻）" value={provenance.observedAtUtc} testId="prop-context-observed-at" tone="connection" />
-                        <StatusMetric label="Observation Class（観測種別）" value={freshness.className} testId="prop-context-freshness" tone="connection" />
-                        <StatusMetric label="Not Live Observation（非ライブ観測）" value={provenance.notLiveObservation === true ? "NOT LIVE" : "LIVE"} testId="prop-context-not-live" tone="connection" />
-                        <StatusMetric label="Universe Status（ユニバース状態）" value={completeness.universeStatus} testId="prop-context-universe" tone="connection" />
-                        <StatusMetric label="Account Instrument Authority" value={completeness.accountInstrumentAuthority} testId="prop-context-instrument-authority" tone="connection" />
+                        <StatusMetric label="Data Source（データソース）" value={provenance.source} testId="prop-context-source" tone="neutral" />
+                        <StatusMetric label="Observed At (UTC)（観測時刻）" value={provenance.observedAtUtc} testId="prop-context-observed-at" tone="neutral" />
+                        <StatusMetric label="Observation Class（観測種別）" value={freshness.className} testId="prop-context-freshness" tone="historical" />
+                        <StatusMetric label="Not Live Observation（非ライブ観測）" value={provenance.notLiveObservation === true ? "NOT LIVE" : "LIVE"} testId="prop-context-not-live" tone="historical" />
+                        <StatusMetric label="Universe Status（ユニバース状態）" value={completeness.universeStatus} testId="prop-context-universe" tone={propTone(completeness.universeStatus)} />
+                        <StatusMetric label="Account Instrument Authority" value={completeness.accountInstrumentAuthority} testId="prop-context-instrument-authority" tone={propTone(completeness.accountInstrumentAuthority)} />
                     </div>
                     <small className="semantic-card-note" data-testid="prop-context-sha256">
                         Snapshot SHA256: {provenance.snapshotSha256}

@@ -370,7 +370,14 @@ function buildIdentityBinding({ normalized, selectedAccount, verifiedIdentity })
     if (identityVerified) {
         if (accountIdMatches === true) {
             observationAccepted = true;
-        } else if (verifiedAccountId === null && accountType === PROP_ACCOUNT_TYPE.FREE_TRIAL) {
+        } else if (
+            verifiedAccountId === null
+            && accountType === PROP_ACCOUNT_TYPE.FREE_TRIAL
+            && accountScope === "CURRENT_TRIAL_ONLY"
+        ) {
+            // The verified current-trial observation IS the single free-trial
+            // account. Any other scope (expired / missing / mismatched) fails
+            // closed to a rejected observation.
             observationAccepted = true;
         }
     }

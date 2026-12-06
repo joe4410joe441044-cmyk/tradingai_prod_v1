@@ -75,6 +75,56 @@ const metric = (
 
 const unavailableMetric = (availability = PROP_STATUS_AVAILABILITY.UNAVAILABLE) => metric(null, null, null, availability);
 
+/* A reference-only contract rule (authority A: the WORK_DD public catalog).
+   It is never an account runtime value, never a purchased-contract term, and
+   never derived from account-specific observations. */
+const contractRuleMetric = (record) => {
+    const hasValue = record && record.value != null;
+    return Object.freeze({
+        availability: hasValue ? PROP_STATUS_AVAILABILITY.AVAILABLE : PROP_STATUS_AVAILABILITY.UNAVAILABLE,
+        value: hasValue ? String(record.value) : null,
+        unit: record?.unit ?? null,
+        currency: null,
+        currencyAuthority: null,
+        presentable: hasValue,
+        ruleStatus: record?.status ?? "UNKNOWN",
+        source: "WORK_DD_PUBLIC_CATALOG",
+        referenceAmount: record?.referenceAmount ?? null,
+        isReferenceOnly: true,
+    });
+};
+
+/* Selected-contract reference rules (authority A). Independent of any account
+   connection: the selected contract's public rules are always displayable even
+   when no verified account is bound. FREE TRIAL has no purchased-contract
+   catalog, so it yields an explicitly unavailable reference block. */
+function projectContractReference(selectionView) {
+    const rules = selectionView?.contractRules ?? null;
+    const version = selectionView?.selectedVersion ?? null;
+    if (!rules || !version) {
+        return Object.freeze({
+            available: false,
+            contractStatus: "UNAVAILABLE",
+            source: "UNAVAILABLE",
+            versionLabel: "UNAVAILABLE",
+            profitTarget: contractRuleMetric(null),
+            dailyLossLimit: contractRuleMetric(null),
+            maximumLossLimit: contractRuleMetric(null),
+            minimumTradingDays: contractRuleMetric(null),
+        });
+    }
+    return Object.freeze({
+        available: true,
+        contractStatus: selectionView?.contractStatus ?? "UNVERIFIED",
+        source: "WORK_DD_PUBLIC_CATALOG",
+        versionLabel: version?.label ?? "UNAVAILABLE",
+        profitTarget: contractRuleMetric(rules.profitTarget),
+        dailyLossLimit: contractRuleMetric(rules.dailyLoss),
+        maximumLossLimit: contractRuleMetric(rules.maximumLoss),
+        minimumTradingDays: contractRuleMetric(rules.minimumDays),
+    });
+}
+
 /* A structured status line for every financial cell. Never fabricates a zero. */
 const financialCell = (def, raw) => Object.freeze({
     ...def,
@@ -100,9 +150,12 @@ const financialCell = (def, raw) => Object.freeze({
    - open orders count -> stageMetrics.openOrdersCount
    Everything else is UNAVAILABLE.
 ================================================= */
-function projectHyroFinancial(snapshotModel) {
+function projectHyroFinancial(snapshotModel, observationAccepted = true) {
     const stage = snapshotModel?.stageMetrics ?? {};
-    const equity = stage.equity && typeof stage.equity === "object" && stage.equity.value
+    // Account-specific equity is shown only when the observation identity is
+    // accepted for the selected account. A mismatched / unbound account shows
+    // UNAVAILABLE, never another account's equity.
+    const equity = observationAccepted && stage.equity && typeof stage.equity === "object" && stage.equity.value
         ? metric(
             stage.equity.value,
             null,
@@ -130,16 +183,21 @@ function projectHyroFinancial(snapshotModel) {
     });
 }
 
-function projectHyroChallenge(snapshotModel, observationView) {
+function projectHyroChallenge(snapshotModel, observationView, { observationAccepted = true, selectionView = null } = {}) {
     const accountContext = snapshotModel?.accountContext ?? {};
     const stage = snapshotModel?.stageMetrics ?? {};
     const target = observationView?.target ?? {};
+    const contractRules = selectionView?.contractRules ?? null;
 
     // D4: the provider contract reports a generic "current loss" (challenge
     // equity deviation), NOT a "daily loss". It is mapped to the
     // provider-reported CURRENT LOSS metric; CURRENT DAILY LOSS stays
     // unavailable because no verified daily-loss semantics exist.
-    const currentLoss = stage.currentLoss && typeof stage.currentLoss === "object" && stage.currentLoss.value
+    // Account-specific values (loss, violations, stage/status, identity) are
+    // shown only when the observation identity is accepted for the selected
+    // account. Otherwise they fail closed to UNAVAILABLE.
+    const currentLoss = observationAccepted
+        && stage.currentLoss && typeof stage.currentLoss === "object" && stage.currentLoss.value
         ? metric(
             stage.currentLoss.value,
             null,
@@ -156,39 +214,49 @@ function projectHyroChallenge(snapshotModel, observationView) {
         // a future verified contract supplies a sanitized account reference.
         accountIdentity: "UNAVAILABLE",
         observationScope: text(accountContext.accountScope, "UNAVAILABLE"),
-        challengeIdentity: text(target.opaqueKey, "UNAVAILABLE"),
-        challengeStage: text(target.stageType, text(accountContext.stageType, "UNAVAILABLE")),
-        challengeStatus: text(accountContext.challengeStatus, text(target.challengeStatus, "UNAVAILABLE")),
+        challengeIdentity: observationAccepted ? text(target.opaqueKey, "UNAVAILABLE") : "UNAVAILABLE",
+        challengeStage: observationAccepted
+            ? text(target.stageType, text(accountContext.stageType, "UNAVAILABLE"))
+            : "UNAVAILABLE",
+        challengeStatus: observationAccepted
+            ? text(accountContext.challengeStatus, text(target.challengeStatus, "UNAVAILABLE"))
+            : "UNAVAILABLE",
         // D6: these are status values captured at observation time, never a
         // claim about the trial's current live status.
         statusIsHistorical: true,
-        statusObservedAt: text(snapshotModel?.observedAtUtc, "UNAVAILABLE"),
+        statusObservedAt: observationAccepted
+            ? text(snapshotModel?.observedAtUtc, "UNAVAILABLE")
+            : "UNAVAILABLE",
         initialChallengeCapital: unavailableMetric(),
-        profitTarget: unavailableMetric(),
+        // Reference-only contract rules (authority A) — independent of account
+        // connection, sourced from the WORK_DD public catalog.
+        profitTarget: contractRuleMetric(contractRules?.profitTarget),
         profitProgress: unavailableMetric(),
-        dailyLossLimit: unavailableMetric(),
+        dailyLossLimit: contractRuleMetric(contractRules?.dailyLoss),
         currentDailyLoss: unavailableMetric(),
         remainingDailyLossAllowance: unavailableMetric(),
-        maximumDrawdownLimit: unavailableMetric(),
+        maximumDrawdownLimit: contractRuleMetric(contractRules?.maximumLoss),
         currentDrawdown: unavailableMetric(),
         remainingDrawdownAllowance: unavailableMetric(),
         currentLoss,
-        ruleViolations: integerOrNull(stage.violations),
-        tradingDayRequirements: unavailableMetric(),
+        ruleViolations: observationAccepted ? integerOrNull(stage.violations) : null,
+        tradingDayRequirements: contractRuleMetric(contractRules?.minimumDays),
     });
 }
 
-function projectHyroPosition(snapshotModel) {
+function projectHyroPosition(snapshotModel, observationAccepted = true) {
     const stage = snapshotModel?.stageMetrics ?? {};
     const completeness = snapshotModel?.completeness ?? {};
     return Object.freeze({
-        availability: PROP_STATUS_AVAILABILITY.HISTORICAL,
-        positionsCount: integerOrNull(stage.positionsCount),
-        openOrdersCount: integerOrNull(stage.openOrdersCount),
-        positionsCompleteness: text(completeness.positions, "UNAVAILABLE"),
-        openOrdersCompleteness: text(completeness.openOrders, "UNAVAILABLE"),
-        conditionalOrdersCompleteness: text(completeness.conditionalOpenOrders, "UNAVAILABLE"),
-        flatClaim: text(completeness.flatClaim, "UNAVAILABLE"),
+        availability: observationAccepted
+            ? PROP_STATUS_AVAILABILITY.HISTORICAL
+            : PROP_STATUS_AVAILABILITY.UNAVAILABLE,
+        positionsCount: observationAccepted ? integerOrNull(stage.positionsCount) : null,
+        openOrdersCount: observationAccepted ? integerOrNull(stage.openOrdersCount) : null,
+        positionsCompleteness: observationAccepted ? text(completeness.positions, "UNAVAILABLE") : "UNAVAILABLE",
+        openOrdersCompleteness: observationAccepted ? text(completeness.openOrders, "UNAVAILABLE") : "UNAVAILABLE",
+        conditionalOrdersCompleteness: observationAccepted ? text(completeness.conditionalOpenOrders, "UNAVAILABLE") : "UNAVAILABLE",
+        flatClaim: observationAccepted ? text(completeness.flatClaim, "UNAVAILABLE") : "UNAVAILABLE",
         lastPositionEvent: unavailableMetric(PROP_STATUS_AVAILABILITY.UNAVAILABLE),
     });
 }
@@ -296,7 +364,11 @@ function projectAccountIdentity(selectionView, savedSnapshotModel) {
    Separates OFFICIAL CONTRACT RULE / USER CONFIGURED /
    RUNTIME EFFECTIVE / ACCOUNT RUNTIME STATE.
 ================================================= */
-function projectProtectionStatus(protectionReadModel) {
+function projectProtectionStatus(protectionReadModel, observationAccepted = true) {
+    // The protection read model is account-specific. When the observation
+    // identity is not accepted for the selected account, the protection state
+    // fails closed to NOT_APPLIED / UNKNOWN (never another account's state).
+    if (!observationAccepted) return buildPropProtectionStatusView(null);
     return buildPropProtectionStatusView(protectionReadModel);
 }
 
@@ -342,6 +414,12 @@ export function buildPropAccountStatus({
             selection: buildChallengeSelectionView(null, { accounts: [], verifiedIdentity: null }),
             accountIdentity: Object.freeze(projectAccountIdentity(null, null)),
             protectionStatus: Object.freeze(projectProtectionStatus(null)),
+            contractReference: Object.freeze(projectContractReference(null)),
+            dataGating: Object.freeze({
+                observationAccepted: false,
+                accountSpecificDataShown: false,
+                status: "OBSERVATION_REJECTED_FAIL_CLOSED",
+            }),
             freshness: Object.freeze({
                 className: "HISTORICAL_SNAPSHOT",
                 status: "UNAVAILABLE",
@@ -400,19 +478,24 @@ export function buildPropAccountStatus({
     );
 
     const accountIdentity = projectAccountIdentity(selectionView, savedSnapshotModel);
-    const protectionStatus = projectProtectionStatus(protectionReadModel);
+
+    // Fail-closed account-data gating: account-specific financial / challenge /
+    // position / protection data is shown only when the selected account is
+    // formally associated with the verified runtime account identity.
+    const observationAccepted = selectionView?.identityBinding?.observationAccepted === true;
+    const protectionStatus = projectProtectionStatus(protectionReadModel, observationAccepted);
 
     const financial = isFixture
         ? projectFixtureFinancial()
-        : projectHyroFinancial(savedSnapshotModel);
+        : projectHyroFinancial(savedSnapshotModel, observationAccepted);
 
     const challenge = isFixture
         ? projectFixtureChallenge()
-        : projectHyroChallenge(savedSnapshotModel, observationView);
+        : projectHyroChallenge(savedSnapshotModel, observationView, { observationAccepted, selectionView });
 
     const position = isFixture
         ? projectFixturePosition()
-        : projectHyroPosition(savedSnapshotModel);
+        : projectHyroPosition(savedSnapshotModel, observationAccepted);
 
     const snapshotFreshness = savedSnapshotModel?.freshness ?? {};
     const safety = savedSnapshotModel?.safety ?? {};
@@ -444,6 +527,14 @@ export function buildPropAccountStatus({
         selection: selectionView,
         accountIdentity: Object.freeze(accountIdentity),
         protectionStatus: Object.freeze(protectionStatus),
+        contractReference: Object.freeze(projectContractReference(selectionView)),
+        dataGating: Object.freeze({
+            observationAccepted,
+            accountSpecificDataShown: observationAccepted,
+            status: observationAccepted
+                ? "OBSERVATION_ACCEPTED"
+                : "OBSERVATION_REJECTED_FAIL_CLOSED",
+        }),
         freshness: Object.freeze({
             // D2: distinguish the snapshot class (always historical) from the
             // acquisition-time freshness. "HISTORICAL_FRESH" only means the

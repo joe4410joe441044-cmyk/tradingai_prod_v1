@@ -7,6 +7,15 @@ const text = (value, fallback = "UNKNOWN") => (
     typeof value === "string" && value.trim() ? value.trim() : fallback
 );
 const integerOrNull = (value) => (Number.isInteger(value) ? value : null);
+// Immutable account identity contract (WORK_DD/WORK_CC `AccountIdentity`):
+// `acc_<32 lowercase hex>`. The saved snapshot MAY carry this sanitized id in
+// `accountContext`; it is the only account identity token that may survive
+// projection, and it is accepted ONLY when it matches the immutable pattern.
+// Credentials, fingerprints, opaque keys and non-pattern ids are dropped.
+const ACCOUNT_ID_PATTERN = /^acc_[0-9a-f]{32}$/;
+const sanitizedAccountId = (value) => (
+    typeof value === "string" && ACCOUNT_ID_PATTERN.test(value) ? value : null
+);
 const reasonList = (value) => (
     Array.isArray(value) ? value.filter((item) => typeof item === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(item)) : []
 );
@@ -85,6 +94,7 @@ export function buildHyroSavedSnapshotModel(snapshot) {
         observedAtUtc,
         snapshotSha256: text(snapshot.snapshotSha256, null),
         accountContext: Object.freeze({
+            accountId: sanitizedAccountId(accountContext.accountId),
             accountType: text(accountContext.accountType),
             accountScope: text(accountContext.accountScope),
             propProgram: text(accountContext.propProgram),
