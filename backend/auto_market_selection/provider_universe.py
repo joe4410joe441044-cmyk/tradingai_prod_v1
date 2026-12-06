@@ -38,7 +38,11 @@ PROVIDER_UNIVERSE_SCHEMA_VERSION = "tradingai-provider-universe/v1"
 HYRO_PROVIDER = "HYROTRADER"
 HYRO_EXECUTION_VENUES = frozenset({"HYRO_MCP", "BYBIT_DEMO"})
 
-# Market-data venues that may never be used to evaluate a Hyro candidate.
+# KuCoin public futures venues.  These are the common market-analysis feeds for
+# Work CC (Market Selection, Microstructure, Micro Edge, Trading Cycle) and are
+# therefore permitted as a *market-data* venue for a Hyro candidate.  They are
+# never permitted as a Hyro *execution* venue: ``HYRO_EXECUTION_VENUES`` excludes
+# them, so a KuCoin execution fallback is disabled by construction.
 KUCOIN_MARKET_DATA_VENUES = frozenset({
     "KUCOIN", "KUCOIN_FUTURES", "KUCOIN_FUTURES_PUBLIC",
 })

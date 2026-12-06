@@ -932,9 +932,10 @@ def market_data_compatibility_from_bybit_observation(
         observation,
         max_price_divergence_percent=max_price_divergence_percent,
     )
-    if venue in KUCOIN_DATA_VENUES:
-        contract_compatible = False
-        quantity_unit_compatible = False
+    # The market-data venue is accepted here regardless of provider: KuCoin is
+    # the common market-analysis feed for Work CC, and the execution venue is
+    # enforced separately (``MarketObservation.venue`` / ``InstrumentContract.venue``
+    # stay ``HYRO_MCP``).  A KuCoin *execution* fallback remains impossible.
     return build_market_data_compatibility(
         symbol=instrument.symbol,
         market_data_venue=venue,

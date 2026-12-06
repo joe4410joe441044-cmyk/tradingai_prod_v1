@@ -391,12 +391,17 @@ def test_cross_account_universe_rejected():
     assert result.selected_symbol is None
 
 
-def test_hyro_rejects_kucoin_market_data_venue():
+def test_hyro_accepts_kucoin_market_data_venue():
+    # KuCoin is the common market-analysis feed for Work CC.  Using it as the
+    # *market-data* venue for a Hyro candidate is permitted; only a KuCoin
+    # *execution* fallback is forbidden (the execution venue stays HYRO_MCP /
+    # BYBIT_DEMO, never KuCoin — enforced by HYRO_EXECUTION_VENUES).
     account = hyro_account()
     request = hyro_request(account, md_venue="KUCOIN_FUTURES_PUBLIC")
     result = select_provider_market(request)
-    assert result.status is ProviderSelectionStatus.UNAVAILABLE
-    assert "HYRO_KUCOIN_FALLBACK_FORBIDDEN" in result.reason_codes
+    assert "HYRO_KUCOIN_FALLBACK_FORBIDDEN" not in result.reason_codes
+    assert result.status is not ProviderSelectionStatus.UNAVAILABLE
+    assert result.market_data_venue == "KUCOIN_FUTURES_PUBLIC"
 
 
 def test_cross_account_prop_evaluation_rejected():

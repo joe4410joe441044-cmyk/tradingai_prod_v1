@@ -22,12 +22,13 @@ from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
 
 from backend.accounts.models import AccountIdentity, AccountType
 from backend.auto_market_selection.hyro_official_data import (
-    BYBIT_DEMO_DATA_VENUE,
-    BybitDemoMarketDataProducer,
     OfficialInstrumentAuthority,
     OfficialUniverseResult,
     account_environment,
     market_data_compatibility_from_bybit_observation,
+)
+from backend.auto_market_selection.kucoin_market_data import (
+    KUCOIN_MARKET_DATA_VENUE,
 )
 from backend.auto_market_selection.provider_selection import (
     ProviderSelectionContext,
@@ -528,7 +529,7 @@ class HyroProviderSelectionRuntime:
         *,
         account_identity: AccountIdentity,
         universe_producer: Any,
-        market_data_venue: str = BYBIT_DEMO_DATA_VENUE,
+        market_data_venue: str = KUCOIN_MARKET_DATA_VENUE,
         account_inputs_provider: Optional[Callable[..., OfficialAccountInputs]] = None,
         prop_evaluation_provider: Optional[Callable[..., PropRuleEvaluation]] = None,
         policy: Any,

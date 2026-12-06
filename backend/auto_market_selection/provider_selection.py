@@ -56,7 +56,6 @@ from .market_scanner import (
 from .provider_universe import (
     HYRO_EXECUTION_VENUES,
     HYRO_PROVIDER,
-    KUCOIN_MARKET_DATA_VENUES,
     ProviderUniverseSnapshot,
     UniverseCompleteness,
     account_stage,
@@ -525,8 +524,10 @@ def _validate_binding(request: ProviderSelectionInput) -> Tuple[str, ...]:
             or account_venue not in HYRO_EXECUTION_VENUES
         ):
             reasons.append("EXECUTION_VENUE_MISMATCH")
-        if context.market_data_venue in KUCOIN_MARKET_DATA_VENUES:
-            reasons.append("HYRO_KUCOIN_FALLBACK_FORBIDDEN")
+        # KuCoin is a permitted market-data venue for the common analysis
+        # pipeline.  A KuCoin *execution* fallback is impossible by
+        # construction: the account execution venue must be HYRO_MCP (enforced
+        # above) and HYRO_MCP never routes an order to a KuCoin exchange.
     elif universe.execution_venue != account_venue:
         reasons.append("EXECUTION_VENUE_MISMATCH")
 
@@ -701,11 +702,6 @@ def _gate_symbol(request, symbol, observation, instrument, prop_gate):
             outcomes.append(("REJECT", ("MARKET_DATA_VENUE_MISMATCH",)))
         if compatibility.symbol != symbol:
             outcomes.append(("REJECT", ("MARKET_DATA_SYMBOL_MISMATCH",)))
-        if (
-            provider_identity(request.context.account_identity) == HYRO_PROVIDER
-            and compatibility.market_data_venue in KUCOIN_MARKET_DATA_VENUES
-        ):
-            outcomes.append(("REJECT", ("HYRO_KUCOIN_FALLBACK_FORBIDDEN",)))
         status, reasons = compatibility.evaluate(
             now=request.evaluated_at,
             max_age_seconds=request.maximum_compatibility_age_seconds,

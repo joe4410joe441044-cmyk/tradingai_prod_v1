@@ -40,6 +40,9 @@ from backend.auto_market_selection.hyro_official_data import (
     OfficialInstrumentEvidence,
     account_environment,
 )
+from backend.auto_market_selection.kucoin_market_data import (
+    KUCOIN_MARKET_DATA_VENUE,
+)
 from backend.auto_market_selection.provider_universe import QuantityUnit
 from backend.execution.adapter_contracts import (
     ExecutionIntent,
@@ -693,6 +696,7 @@ def run_decision(
     prop_evaluation_provider: Any = None,
     target_active: bool = True,
     detail: Optional[OfficialAccountDetail] = None,
+    market_data_venue: str = KUCOIN_MARKET_DATA_VENUE,
 ) -> dict[str, Any]:
     """FF selection, Micro Edge, MM and a pre-send intent.  Nothing is sent."""
 
@@ -711,7 +715,7 @@ def run_decision(
     runtime = HyroProviderSelectionRuntime(
         account_identity=identity,
         universe_producer=universe_producer,
-        market_data_venue=BYBIT_DEMO_DATA_VENUE,
+        market_data_venue=market_data_venue,
         account_inputs_provider=account_inputs_provider,
         prop_evaluation_provider=prop_evaluation_provider,
         policy=policy,

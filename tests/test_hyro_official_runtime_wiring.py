@@ -588,29 +588,25 @@ def test_bybit_base_asset_quantity_semantics_are_explicit():
     )
 
 
-def test_market_data_venue_mismatch_and_kucoin_fallback_are_forbidden():
+def test_kucoin_market_data_venue_is_accepted_for_common_analysis():
     ident = identity()
     universe = official_producer(ident).fetch(now=NOW)
     obs = observations({"BTCUSDT": market_row()})["BTCUSDT"]
-    mismatched = market_data_compatibility_from_bybit_observation(
+    # The compatibility builder is venue-agnostic: a declared KuCoin
+    # market-data venue is no longer forced INCOMPATIBLE.
+    compatibility = market_data_compatibility_from_bybit_observation(
         universe.provider_snapshot.instruments[0], obs,
         market_data_venue="KUCOIN_FUTURES_PUBLIC", now=NOW,
     )
-    assert mismatched.contract_compatible is False
-    assert mismatched.quantity_unit_compatible is False
-    assert mismatched.evaluate(now=NOW, max_age_seconds=60)[0] is (
-        MarketDataCompatibilityStatus.INCOMPATIBLE
-    )
+    assert compatibility.contract_compatible is True
+    assert compatibility.quantity_unit_compatible is True
 
     rt = runtime(ident, official_producer(ident), market_venue="KUCOIN_FUTURES_PUBLIC")
     selection = rt.evaluate(
         account=account(), universe=universe,
         observations=(obs,), now=NOW,
     )
-    assert selection.status is not ProviderSelectionStatus.SELECTED
-    assert "HYRO_KUCOIN_FALLBACK_FORBIDDEN" in {
-        str(code) for code in selection.reason_codes
-    } or "MARKET_DATA_VENUE_MISMATCH" in {
+    assert "HYRO_KUCOIN_FALLBACK_FORBIDDEN" not in {
         str(code) for code in selection.reason_codes
     }
 
