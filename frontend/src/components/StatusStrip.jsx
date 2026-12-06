@@ -178,6 +178,22 @@ export default function StatusStrip({ runtimeHealth }) {
 
             </div>
 
+            {/* ============================================= */}
+            {/* SCOPE LABEL — this strip is the shared runtime, not Hyro */}
+            {/* ============================================= */}
+
+            <div className="status-item status-item--scope">
+
+                <span className="status-label">
+                    共通BOT状態 / COMMON RUNTIME
+                </span>
+
+                <span className="status-value">
+                    KuCoin実行基盤（Hyro接続状態ではありません）
+                </span>
+
+            </div>
+
         </div>
 
     );

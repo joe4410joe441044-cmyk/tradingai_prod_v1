@@ -6,6 +6,11 @@ from enum import Enum
 from threading import RLock
 from typing import Optional, Tuple
 
+from .authority import get_authority
+from .authority_resolver import (
+    ACCOUNT_CONTEXT_NORMAL,
+    set_runtime_authority_evidence,
+)
 from .enums import TradingMode
 from .loss_application_models import (
     ApplicationLifecycleState,
@@ -738,8 +743,37 @@ def register_money_management_runtime_hook(
                 raise ValueError("runtime trading mode unavailable")
             return TradingMode(mode.strip().upper())
 
+        def runtime_account_context():
+            value = getattr(bot_manager, "account_context", None)
+            if isinstance(value, str) and value.strip():
+                return value.strip().upper()
+            return ACCOUNT_CONTEXT_NORMAL
+
+        def runtime_config_revision():
+            boundary = getattr(
+                getattr(app, "state", None),
+                "money_management_http_boundary",
+                None,
+            )
+            revision = getattr(boundary, "configuration_revision", None)
+            return revision if type(revision) is int else None
+
+        def runtime_base_config():
+            provider = getattr(
+                registration, "base_config_provider", None
+            )
+            getter = getattr(provider, "get_config", None)
+            return getter() if callable(getter) else None
+
         evaluation_bridge = LossRuntimeEvaluationBridge(
-            trading_mode_provider=runtime_trading_mode
+            trading_mode_provider=runtime_trading_mode,
+            authority_provider=lambda: get_authority(app),
+            authority_evidence_sink=(
+                lambda evidence: set_runtime_authority_evidence(app, evidence)
+            ),
+            config_revision_provider=runtime_config_revision,
+            base_config_provider=runtime_base_config,
+            account_context_provider=runtime_account_context,
         )
         dispatcher = LossRuntimeUpdateDispatcher(
             source, evaluation_bridge=evaluation_bridge

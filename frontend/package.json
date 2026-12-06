@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "PORT=5173 vite",
     "build": "vite build",
+    "build:production": "VITE_API_BASE=/api VITE_HYRO_TRIAL_OPERATOR_ENABLED=true VITE_HYRO_TRIAL_OPERATOR_PREVIEW_ENABLED=false vite build",
     "lint": "eslint .",
     "test": "node --test",
     "preview": "vite preview",
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "decimal.js-light": "^2.5.1",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "recharts": "^3.8.1"

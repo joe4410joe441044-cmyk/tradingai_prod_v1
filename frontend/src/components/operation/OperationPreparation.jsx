@@ -877,17 +877,19 @@ return (
                         </Section>
 
                         <Section number="3" testId="final-prep-money-management" title="MONEY MANAGEMENT">
-                            <MoneyManagementStatusCard
-                                accountContext="NORMAL_TRADING"
-                                capitalStatus={{
-                                    authority: capitalAuthorityDisplay,
-                                    availableCapital,
-                                    capitalBasis,
-                                    riskBudget,
-                                }}
-                                mode="dashboard"
-                                moneyManagement={moneyManagement}
-                            />
+                            <div className="operation-prep-mm-card" data-testid="mm-card-layout">
+                                <MoneyManagementStatusCard
+                                    accountContext="NORMAL_TRADING"
+                                    capitalStatus={{
+                                        authority: capitalAuthorityDisplay,
+                                        availableCapital,
+                                        capitalBasis,
+                                        riskBudget,
+                                    }}
+                                    mode="dashboard"
+                                    moneyManagement={moneyManagement}
+                                />
+                            </div>
                         </Section>
                         <section className="operation-prep-section operation-prep-section--final-readiness" data-testid="final-prep-start-readiness">
                             <header><h3>START / READINESS（開始 / 準備状態）</h3></header>

@@ -413,6 +413,7 @@ class BotManager:
         self.auto_market_selection_observation_generation = 0
         self.production_ams_mm_config_provider = None
         self.money_management_config_provider = None
+        self.money_management_authority_provider = None
         self.production_ams_observation_ttl = 30
         self.production_ams_last_observed_at = 0.0
         self.production_ams_observation_lock = threading.Lock()
@@ -5450,6 +5451,19 @@ class BotManager:
             raise TypeError("Money Management config provider required")
         self.money_management_config_provider = config_provider
 
+    def configure_money_management_authority_provider(self, authority_provider):
+        """Attach the saved per-rule Money Management authority.
+
+        The same provider feeds the shared execution sizing authority for both
+        PAPER and LIVE so a disabled optional sizing rule never blocks an entry.
+        """
+        if not callable(authority_provider):
+            raise TypeError("Money Management authority provider required")
+        self.money_management_authority_provider = authority_provider
+        engine = getattr(self, "engine", None)
+        if engine is not None:
+            engine.sizing_authority_provider = authority_provider
+
     def _production_ams_executability_settings(self):
         """Resolve candidate-sizing inputs from canonical runtime authority.
 
@@ -7459,6 +7473,9 @@ class BotManager:
                 price_manager=self.ob_manager
             )
             self.engine.sizing_policy_provider = self.money_management_config_provider
+            self.engine.sizing_authority_provider = (
+                self.money_management_authority_provider
+            )
             from backend.market.kucoin_futures_public import get_order_contract_rules
             self.engine.sizing_contract_provider = get_order_contract_rules
             self.engine.set_execution_entry_guard(

@@ -35,7 +35,7 @@ function PerformanceChart({ data, lines, loading, title, authority, unit = null 
                 className="mm-card--top-graph"
                 title={title}
             >
-                <p className="mm-card__placeholder">No {authority} MM history available（履歴データなし）</p>
+                <p className="mm-card__placeholder">NO DATA AVAILABLE — No {authority} MM history available（履歴データなし）</p>
             </MoneyManagementCardShell>
         );
     }
@@ -87,7 +87,10 @@ function PerformanceChart({ data, lines, loading, title, authority, unit = null 
 
 export default function MoneyManagementCapitalDrawdownSection({ viewAuthority, history }) {
     const [period, setPeriod] = useState(MONEY_MANAGEMENT_ANALYTICS_PERIOD.THIRTY_DAYS);
-    const events = history.authority === viewAuthority ? history.history : [];
+    const events = useMemo(
+        () => (history.authority === viewAuthority ? history.history : []),
+        [history.authority, history.history, viewAuthority],
+    );
     const loading = history.authority !== viewAuthority || history.historyState === "LOADING";
     const error = history.authority === viewAuthority && history.historyState === "ERROR";
     const pnlLabel = realizedPnlLabel(viewAuthority);

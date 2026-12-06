@@ -690,12 +690,27 @@ test("Final Preparation delegates MM status to the shared read-only card", async
         riskBudget: "5",
     });
     const section = findTestId(renderer.root, "final-prep-money-management");
-    const card = findTestId(section, "dashboard-mm-status-card");
+    const layout = findTestId(section, "mm-card-layout");
+    assert.ok(layout);
+    assert.equal(layout.props.className, "operation-prep-mm-card");
+    const card = findTestId(layout, "dashboard-mm-status-card");
     assert.ok(card);
     const content = normalizedText(card);
     for (const label of ["MM MASTER", "CONFIGURATION", "EFFECTIVE", "RUNTIME", "ACTIVE RULES", "BLOCK REASONS", "AVAILABLE CAPITAL", "CAPITAL BASIS", "RISK BUDGET", "COMPOUNDING"]) {
         assert.equal(content.includes(label), true, label);
     }
+});
+
+test("Final Preparation MM layout wrapper spans the parent grid without changing shared cards", async () => {
+    const styles = await readFile(
+        new URL("../../styles/operation-preparation.css", import.meta.url),
+        "utf8",
+    );
+    const rule = styles.match(/\.operation-prep-mm-card\s*\{([^}]*)\}/)?.[1] ?? "";
+    assert.match(rule, /grid-column:\s*1\s*\/\s*-1/);
+    assert.match(rule, /min-width:\s*0/);
+    assert.match(rule, /width:\s*100%/);
+    assert.doesNotMatch(styles, /\.mm-dashboard-status-card\s*\{[^}]*grid-column/);
 });
 
 test("requested, MM maximum, and Backend effective leverage remain distinct", async () => {

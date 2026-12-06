@@ -23,8 +23,24 @@ from backend.runtime.runtime_state_contract import (
     evaluate_trading_permission_authority,
     project_permission_contract,
 )
-from backend.money_management.order_sizing import OrderSizingAuthority, SizingRejected, number
+from backend.money_management.order_sizing import (
+    OrderSizingAuthority,
+    SizingRejected,
+    number,
+    margin_limited_notional,
+)
 from backend.money_management.models import MoneyManagementConfig
+from backend.money_management.authority import (
+    RULE_MAXIMUM_LEVERAGE,
+    RULE_MAXIMUM_POSITION_NOTIONAL,
+    RULE_RISK_PER_TRADE,
+    RULE_SINGLE_SYMBOL_EXPOSURE,
+    RULE_SMALL_ACCOUNT,
+    RULE_TOTAL_EXPOSURE,
+)
+from backend.money_management.authority_resolver import (
+    resolve_money_management_authority,
+)
 
 import backend.config as backend_config
 import copy
@@ -87,6 +103,7 @@ class ExecutionEngine:
         self._sizing_account_cache = None
         self._sizing_contract_cache = None
         self.sizing_policy_provider = None
+        self.sizing_authority_provider = None
         self.sizing_contract_provider = None
         self.exchange = exchange
         self.logger = logger or app_logger
@@ -4074,6 +4091,26 @@ class ExecutionEngine:
         if not isinstance(policy, MoneyManagementConfig):
             raise SizingRejected("SIZING_MM_POLICY_UNAVAILABLE")
         live = self.mode == "live"
+        authority_resolution = None
+        authority_provider = getattr(self, "sizing_authority_provider", None)
+        if callable(authority_provider):
+            try:
+                authority_resolution = resolve_money_management_authority(
+                    authority_provider(),
+                    base_config=policy,
+                    runtime_mode="LIVE" if live else "PAPER",
+                )
+            except Exception:
+                authority_resolution = None
+        authority_applies = bool(
+            authority_resolution is not None
+            and authority_resolution.applies
+        )
+
+        def sizing_rule_enabled(rule):
+            if not authority_applies:
+                return True
+            return authority_resolution.sizing_rule_enabled(rule)
         if live:
             cached = self._sizing_account_cache
             if not fresh and cached and 0 <= time.time() - cached[0] <= 2:
@@ -4118,7 +4155,13 @@ class ExecutionEngine:
                 or rules.get("settle_currency") != "USDT" or rules.get("quote_currency") != "USDT"):
             raise SizingRejected("SIZING_CONTRACT_MISMATCH")
         leverage = number(self.config.get("effective_leverage") if live else self.config.get("leverage"))
-        if leverage > min(policy.maximum_leverage, number(rules.get("max_leverage"))):
+        exchange_max_leverage = number(rules.get("max_leverage"))
+        policy_max_leverage = (
+            policy.maximum_leverage
+            if sizing_rule_enabled(RULE_MAXIMUM_LEVERAGE)
+            else exchange_max_leverage
+        )
+        if leverage > min(policy_max_leverage, exchange_max_leverage):
             raise SizingRejected("SIZING_LEVERAGE_EXCEEDS_AUTHORITY")
         raw_tick = rules.get("tick_size")
         try:
@@ -4133,20 +4176,40 @@ class ExecutionEngine:
             raise SizingRejected("SIZING_TICK_SIZE_UNAVAILABLE")
         context = authority_context if isinstance(authority_context, dict) else getattr(self, "_manual_sizing_authority_context", None)
         context = context if isinstance(context, dict) else {}
+        margin_ceiling = margin_limited_notional(available, leverage)
+        position_cap = (
+            policy.maximum_position_notional
+            if sizing_rule_enabled(RULE_MAXIMUM_POSITION_NOTIONAL)
+            else margin_ceiling
+        )
+        symbol_capacity = (
+            equity * policy.single_symbol_exposure_pct / 100
+            if sizing_rule_enabled(RULE_SINGLE_SYMBOL_EXPOSURE)
+            else margin_ceiling
+        )
+        total_capacity = (
+            equity * policy.total_exposure_pct / 100
+            if sizing_rule_enabled(RULE_TOTAL_EXPOSURE)
+            else margin_ceiling
+        )
         return OrderSizingAuthority(
             symbol=symbol, price=price, equity=equity, available=available,
             risk_percent=min(number(self.config.get("risk_percent")), policy.risk_per_trade_pct),
             sl_percent=self.config.get("sl_percent"), leverage=leverage,
             fixed_notional=self.config.get("position_size"),
-            position_cap=policy.maximum_position_notional,
-            symbol_capacity=equity * policy.single_symbol_exposure_pct / 100,
-            total_capacity=equity * policy.total_exposure_pct / 100,
+            position_cap=position_cap,
+            symbol_capacity=symbol_capacity,
+            total_capacity=total_capacity,
             multiplier=rules.get("multiplier"), minimum=rules.get("min_size"),
             step=rules.get("qty_step"), maximum=rules.get("max_size"),
             cost_percent=number(rules.get("taker_fee_rate"), zero=True) * 200,
             slippage_reserve_percent=policy.slippage_reserve_percent,
             tick_size=tick_size,
-            small_account_mode=policy.small_account_minimum_contract_mode,
+            enforce_risk_budget=sizing_rule_enabled(RULE_RISK_PER_TRADE),
+            small_account_mode=(
+                policy.small_account_minimum_contract_mode
+                and sizing_rule_enabled(RULE_SMALL_ACCOUNT)
+            ),
             small_account_allowed_symbol=policy.small_account_allowed_symbol,
             small_account_max_contracts=policy.small_account_max_contracts,
             small_account_max_risk_percent=policy.small_account_max_risk_percent,

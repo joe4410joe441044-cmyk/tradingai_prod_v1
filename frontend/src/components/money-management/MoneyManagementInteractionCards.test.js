@@ -9,7 +9,7 @@ test("configuration card renders accessible string-preserving inputs", async () 
   const source = await readSource("MoneyManagementConfigurationCard.jsx");
   assert.match(source, /htmlFor=\{inputId\}/);
   assert.match(source, /type="checkbox"/);
-  assert.match(source, /type="text"/);
+  assert.match(source, /field\.type === "symbol" \? "text" : "number"/);
   assert.match(source, /inputMode=\{inputMode\}/);
   assert.match(source, /"numeric"/);
   assert.match(source, /"decimal"/);

@@ -55,6 +55,27 @@ test("valid status preserves Decimal strings, reason order, and revisions", () =
   assert.equal(typeof status.metrics.dailyPnl, "string");
 });
 
+test("known backend safe reasons remain diagnostic reasons, not UNKNOWN", () => {
+  const status = normalizeMoneyManagementStatus(validStatus({
+    diagnosticReasons: [
+      "AUTHORITATIVE_EVALUATION_NOT_ESTABLISHED",
+      "AUTHORITATIVE_EVALUATION_FAILED",
+      "RUNTIME_MODE_AUTHORITY_UNAVAILABLE",
+      "CASH_FLOW_AUTHORITY_UNAVAILABLE",
+      "LIVE_MM_EQUITY_NOT_RECONCILED",
+    ],
+  }));
+  assert.deepEqual(status.diagnosticReasons, [
+    "AUTHORITATIVE_EVALUATION_NOT_ESTABLISHED",
+    "AUTHORITATIVE_EVALUATION_FAILED",
+    "RUNTIME_MODE_AUTHORITY_UNAVAILABLE",
+    "CASH_FLOW_AUTHORITY_UNAVAILABLE",
+    "LIVE_MM_EQUITY_NOT_RECONCILED",
+  ]);
+  assert.ok(!status.diagnosticReasons.includes("UNKNOWN"));
+  assert.ok(!status.diagnosticReasons.includes("UNKNOWN_DIAGNOSTICREASONS"));
+});
+
 test("unknown enum is retained as UNKNOWN with diagnostics and fail closed", () => {
   const raw = normalizeMoneyManagementStatus(
     validStatus({ riskState: "FUTURE_RISK_STATE" }),
@@ -402,4 +423,49 @@ test("validation and draft creation do not elevate canonical defaults", () => {
                    ["0.50", "10.00", "20.00"]);
   assert.equal(JSON.stringify(draft), before);
   assert.equal(config.riskPerTradePercent, "0.50");
+});
+
+test("status preserves read-only provenance and small account authority", () => {
+  const provenance = {
+    savedRevision: 7,
+    savedGlobalEnabled: false,
+    runtimeAvailable: true,
+    runtimeAuthority: "DISABLED",
+    effectiveRevision: 7,
+    effectiveGlobalEnabled: false,
+    effectiveRules: [],
+    executionAuthority: "KNOWN",
+  };
+  const smallAccountAuthority = {
+    configured: true,
+    state: "CONFIGURED",
+    eligible: false,
+    effective: false,
+    reason: "RUNTIME_UNAVAILABLE",
+    lastSizingPolicyMode: "NORMAL_MM",
+    lastSizingApplied: false,
+    lastSizingReason: "NONE",
+  };
+  const status = normalizeMoneyManagementStatus(validStatus({
+    provenance,
+    smallAccountAuthority,
+  }));
+  assert.deepEqual(status.provenance, provenance);
+  assert.deepEqual(status.smallAccountAuthority, smallAccountAuthority);
+  assert.equal(status.configurationRevision, 7);
+});
+
+test("missing provenance and small account authority normalize to null", () => {
+  const status = normalizeMoneyManagementStatus(validStatus());
+  assert.equal(status.provenance, null);
+  assert.equal(status.smallAccountAuthority, null);
+});
+
+test("invalid provenance shape is not treated as authority", () => {
+  const status = normalizeMoneyManagementStatus(validStatus({
+    provenance: ["not", "an", "object"],
+    smallAccountAuthority: "UNKNOWN",
+  }));
+  assert.equal(status.provenance, null);
+  assert.equal(status.smallAccountAuthority, null);
 });

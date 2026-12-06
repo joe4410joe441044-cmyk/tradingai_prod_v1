@@ -1,0 +1,47 @@
+/* PROP Overview uses the NORMAL visual grammar without borrowing NORMAL values. */
+.market-intelligence .mm-prop-visual-overview{align-items:start}
+.market-intelligence .mm-prop-config-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.market-intelligence .mm-prop-config-card{--prop-accent:var(--status-color-info);display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;gap:4px 8px;min-width:0;min-height:110px;padding:10px;border:1px solid color-mix(in srgb,var(--prop-accent) 65%,var(--mi-border-soft));border-top:3px solid var(--prop-accent);border-radius:8px;background:linear-gradient(145deg,color-mix(in srgb,var(--prop-accent) 10%,var(--mi-surface-raised)),var(--mi-surface))}
+.market-intelligence .mm-prop-config-card[data-prop-config="type"]{--prop-accent:var(--status-color-yellow)}
+.market-intelligence .mm-prop-config-card[data-prop-config="size"]{--prop-accent:color-mix(in srgb,var(--status-color-info) 55%,var(--status-color-red))}
+.market-intelligence .mm-prop-config-card[data-prop-config="status"]{--prop-accent:var(--status-color-green)}
+.market-intelligence .mm-prop-config-card>span{grid-row:1/3;color:var(--prop-accent);font-size:22px}
+.market-intelligence .mm-prop-config-card small{color:var(--mi-text);font:750 8px/1.2 var(--mi-font-ui)}
+.market-intelligence .mm-prop-config-card p{margin:2px 0 0;color:var(--mi-text-muted);font-size:7px}
+.market-intelligence .mm-prop-config-card strong{grid-column:1/-1;align-self:end;margin-top:8px;color:var(--mi-text);font:750 13px/1.15 var(--mi-font-mono);overflow-wrap:anywhere}
+.market-intelligence .mm-prop-config-card em{grid-column:1/-1;color:var(--prop-accent);font:700 6px/1.2 var(--mi-font-mono);font-style:normal}
+.market-intelligence .mm-prop-contract-details{display:grid;gap:8px}
+.market-intelligence .mm-prop-contract-details p{margin:0;color:var(--mi-text-muted);font-size:8px}
+.market-intelligence .mm-prop-contract-details dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.market-intelligence .mm-prop-contract-details dl>div{padding:7px;border:1px solid var(--mi-border-soft);border-radius:5px}
+.market-intelligence .mm-prop-contract-details dt{color:var(--mi-text-muted);font-size:7px}
+.market-intelligence .mm-prop-contract-details dd{margin:3px 0 0;color:var(--mi-text);font:700 8px/1.2 var(--mi-font-mono)}
+.market-intelligence .mm-prop-risk-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.market-intelligence .mm-prop-risk-card{--prop-risk-accent:var(--status-color-info);display:grid;align-content:start;gap:4px;min-width:0;min-height:112px;padding:7px;border:1px solid color-mix(in srgb,var(--prop-risk-accent) 55%,var(--mi-border-soft));border-top:3px solid var(--prop-risk-accent);border-radius:8px;background:var(--mi-surface)}
+.market-intelligence .mm-prop-risk-card[data-prop-risk="target-progress"]{--prop-risk-accent:var(--status-color-green)}
+.market-intelligence .mm-prop-risk-card[data-prop-risk="daily-loss"]{--prop-risk-accent:var(--status-color-yellow)}
+.market-intelligence .mm-prop-risk-card[data-prop-risk="maximum-drawdown"]{--prop-risk-accent:color-mix(in srgb,var(--status-color-red) 70%,var(--status-color-yellow))}
+.market-intelligence .mm-prop-risk-card[data-prop-risk="loss-buffer"]{--prop-risk-accent:var(--status-color-red)}
+.market-intelligence .mm-prop-risk-card header{display:flex;align-items:flex-start;justify-content:space-between;gap:5px}
+.market-intelligence .mm-prop-risk-card h3{margin:0;color:var(--mi-text);font:750 8px/1.15 var(--mi-font-ui)}
+.market-intelligence .mm-prop-risk-card header p{margin:2px 0 0;color:var(--mi-text-muted);font-size:7px}
+.market-intelligence .mm-prop-risk-card header>span{color:var(--mi-text-muted);font:700 6px/1 var(--mi-font-mono)}
+.market-intelligence .mm-prop-risk-card__value{display:grid;justify-items:center;gap:2px;padding:2px 0;text-align:center}
+.market-intelligence .mm-prop-risk-card__value strong{color:var(--mi-text);font:750 13px/1.15 var(--mi-font-mono);overflow-wrap:anywhere}
+.market-intelligence .mm-prop-risk-card__meter{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
+.market-intelligence .mm-prop-risk-card__meter i{height:8px;border-radius:99px;background:repeating-linear-gradient(135deg,var(--mi-border-soft),var(--mi-border-soft) 4px,var(--mi-surface-raised) 4px,var(--mi-surface-raised) 8px)}
+.market-intelligence .mm-prop-risk-card__meter b{color:var(--mi-text-muted);font:700 7px/1 var(--mi-font-mono)}
+.market-intelligence .mm-prop-risk-card>details{border-top:1px solid var(--mi-border-soft)}
+.market-intelligence .mm-prop-risk-card>details>summary{padding-top:4px;color:var(--prop-risk-accent);font:700 7px/1.2 var(--mi-font-ui);cursor:pointer}
+.market-intelligence .mm-prop-risk-card__details{display:grid;gap:5px;padding-top:5px}
+.market-intelligence .mm-prop-risk-card__details p{margin:0;color:var(--mi-text-muted);font-size:7px}
+.market-intelligence .mm-prop-risk-card__details dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:0}
+.market-intelligence .mm-prop-risk-card__details dl>div{min-width:0;padding:4px;background:var(--mi-surface-raised)}
+.market-intelligence .mm-prop-risk-card__details dt{color:var(--mi-text-muted);font-size:6px}
+.market-intelligence .mm-prop-risk-card__details dd{margin:2px 0 0;color:var(--mi-text);font:700 6px/1.2 var(--mi-font-mono);overflow-wrap:anywhere}
+.market-intelligence .mm-prop-risk-card summary:focus-visible{outline:2px solid var(--mi-focus);outline-offset:2px}
+.market-intelligence .mm-prop-effect-visualization{border-color:color-mix(in srgb,var(--status-color-info) 70%,var(--mi-border))}
+.market-intelligence .mm-prop-authority-details{border-color:var(--status-color-info)}
+@media(max-width:1180px){.market-intelligence .mm-prop-config-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.market-intelligence .mm-prop-risk-grid,.market-intelligence .mm-prop-contract-details dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.market-intelligence .mm-prop-config-grid,.market-intelligence .mm-prop-risk-grid,.market-intelligence .mm-prop-contract-details dl{grid-template-columns:minmax(0,1fr)}}

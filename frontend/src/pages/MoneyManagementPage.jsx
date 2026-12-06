@@ -1,84 +1,95 @@
-import { useEffect, useState } from "react";
-import MoneyManagementMonitoringView from "../components/money-management/MoneyManagementMonitoringView";
-import { initialViewAuthority, requireViewAuthority } from "../features/money-management/contracts/moneyManagementMonitoringContracts.js";
-import { useMoneyManagementMonitoring } from "../features/money-management/hooks/useMoneyManagementMonitoring.js";
-import { createMonitoringViewModel } from "../features/money-management/view/moneyManagementMonitoringViewModel.js";
-import MoneyManagementBottomSection from "../components/money-management/MoneyManagementBottomSection";
-import MoneyManagementCapitalDrawdownSection from "../components/money-management/MoneyManagementCapitalDrawdownSection";
+import { useRef, useState } from "react";
+import MoneyManagementAnalysisWorkspace from "../components/money-management/MoneyManagementAnalysisWorkspace";
+import MoneyManagementConfigurationWorkspace from "../components/money-management/MoneyManagementConfigurationWorkspace";
 import MoneyManagementHeader from "../components/money-management/MoneyManagementHeader";
-import MoneyManagementMainSection from "../components/money-management/MoneyManagementMainSection";
-import MoneyManagementStatusCard from "../components/money-management/MoneyManagementStatusCard";
-import MoneyManagementRuntimeSummarySection from "../components/money-management/MoneyManagementRuntimeSummarySection";
-import MoneyManagementTopSummarySection from "../components/money-management/MoneyManagementTopSummarySection";
-import {
-    createMoneyManagementInteractionViewModel,
-    useMoneyManagement,
-} from "../features/money-management";
-import {
-    createMoneyManagementViewModel,
-} from "../features/money-management/view/moneyManagementViewModel";
+import MoneyManagementMasterControlStatusPanel from "../components/money-management/MoneyManagementMasterControlStatusPanel";
+import MoneyManagementMonitoringWorkspace from "../components/money-management/MoneyManagementMonitoringWorkspace";
+import MoneyManagementOverviewWorkspace from "../components/money-management/MoneyManagementOverviewWorkspace";
+import MoneyManagementPriorityStatus from "../components/money-management/MoneyManagementPriorityStatus";
+import MoneyManagementPropTabWorkspace from "../components/money-management/MoneyManagementPropTabWorkspace";
+import MoneyManagementProfileSelector from "../components/money-management/MoneyManagementProfileSelector";
+import MoneyManagementSimulationWorkspace from "../components/money-management/MoneyManagementSimulationWorkspace";
+import { initialViewAuthority, requireViewAuthority } from "../features/money-management/contracts/moneyManagementMonitoringContracts.js";
+import { createMoneyManagementDesignReconciliationViewModel } from "../features/money-management/view/moneyManagementDesignReconciliationViewModel.js";
+import { createMoneyManagementApplicationProjectionViewModel } from "../features/money-management/view/moneyManagementApplicationProjectionViewModel.js";
+import { useMoneyManagementMonitoring } from "../features/money-management/hooks/useMoneyManagementMonitoring.js";
+import { createAccountSurvivalViewModel, createCurrentConfigurationViewModel, createRiskGaugeViewModel, MM_PROFILE, parseTradeSettingsRevision } from "../features/money-management/view/moneyManagementAuthorityViewModel.js";
+import { createMoneyManagementInteractionViewModel, useMoneyManagement } from "../features/money-management";
+import { createMoneyManagementViewModel } from "../features/money-management/view/moneyManagementViewModel";
+
+const TRADE_SETTINGS_KEY = "tradingai.dashboard.savedTradeSettings.v1";
+const TABS = Object.freeze([
+    Object.freeze({ id: "OVERVIEW", label: "① MM OVERVIEW", labelJa: "総合概要" }),
+    Object.freeze({ id: "CONFIGURATION", label: "② CONFIGURATION", labelJa: "設定" }),
+    Object.freeze({ id: "MONITORING", label: "③ MONITORING", labelJa: "監視" }),
+    Object.freeze({ id: "SIMULATION", label: "④ SIMULATION", labelJa: "シミュレーション" }),
+    Object.freeze({ id: "ANALYSIS", label: "⑤ ANALYSIS & PROJECTION", labelJa: "分析・予測" }),
+]);
+
+function readTradeSettingsRevision() {
+    try {
+        if (typeof window === "undefined") return null;
+        return parseTradeSettingsRevision(window.localStorage.getItem(TRADE_SETTINGS_KEY));
+    } catch { return null; }
+}
 
 export default function MoneyManagementPage() {
-    const moneyManagement = useMoneyManagement();
+    // Configuration controls are draft-only until the operator explicitly
+    // selects Save Configuration. Profile/tab/slider interaction must never
+    // auto-persist or mutate Runtime authority.
+    const moneyManagement = useMoneyManagement({ allowDraftPersistence: false });
     const [selection, setSelection] = useState(null);
-    const viewAuthority = selection ?? "PAPER";
-    useEffect(() => {
-        if (moneyManagement.rawStatus || moneyManagement.statusError || !moneyManagement.isInitialLoading) {
-            setSelection((current) => current ?? initialViewAuthority(moneyManagement.rawStatus?.mode));
-        }
-    }, [moneyManagement.rawStatus, moneyManagement.statusError, moneyManagement.isInitialLoading]);
-    const monitoring = useMoneyManagementMonitoring(viewAuthority, selection !== null);
-    const monitoringViewModel = createMonitoringViewModel(monitoring);
-    const selectView = (authority) => setSelection(requireViewAuthority(authority));
+    const [profile, setProfile] = useState(MM_PROFILE.NORMAL_TRADING);
+    const [tab, setTab] = useState("OVERVIEW");
+    const tabRefs = useRef([]);
+    const [tradeSettingsRevision] = useState(readTradeSettingsRevision);
+    const viewAuthority = selection ?? initialViewAuthority(moneyManagement.rawStatus?.mode);
+    const monitoringEnabled = selection !== null || moneyManagement.rawStatus !== null || moneyManagement.statusError !== null || !moneyManagement.isInitialLoading;
+    const monitoring = useMoneyManagementMonitoring(viewAuthority, monitoringEnabled);
+    const viewModel = createMoneyManagementViewModel(moneyManagement);
+    const interaction = createMoneyManagementInteractionViewModel(moneyManagement);
+    const isProp = profile === MM_PROFILE.PROP_CHALLENGE;
     const refresh = async () => {
         const [runtimeResult] = await Promise.all([moneyManagement.refresh(), monitoring.refresh()]);
         return runtimeResult;
     };
-    const viewModel = createMoneyManagementViewModel(moneyManagement);
-    const interaction =
-        createMoneyManagementInteractionViewModel(moneyManagement);
+    const current = createCurrentConfigurationViewModel({ profile, status: moneyManagement.status, configuration: moneyManagement.configuration, configurationDraft: moneyManagement.configurationDraft, draftStatus: interaction.configuration.draftStatus, displayState: viewModel.state, tradeSettingsRevision });
+    const gauges = createRiskGaugeViewModel({ status: moneyManagement.status, configuration: moneyManagement.configuration, displayState: viewModel.state, profile });
+    const survival = createAccountSurvivalViewModel({ status: moneyManagement.status, configuration: moneyManagement.configuration, displayState: viewModel.state, profile });
+    const reconciliation = createMoneyManagementDesignReconciliationViewModel({ current, status: moneyManagement.status, configuration: moneyManagement.configuration, draft: moneyManagement.configurationDraft, interaction });
+    const applicationProjection = createMoneyManagementApplicationProjectionViewModel({ current, status: moneyManagement.status, configuration: moneyManagement.configuration, draft: moneyManagement.configurationDraft, interaction });
+    const selectTab = (nextTab, focus = false) => {
+        setTab(nextTab);
+        if (focus && typeof requestAnimationFrame === "function") requestAnimationFrame(() => tabRefs.current[TABS.findIndex((entry) => entry.id === nextTab)]?.focus());
+    };
+    const onTabKeyDown = (event, index) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length;
+        selectTab(TABS[nextIndex].id, true);
+    };
 
     return (
         <main className="mi-page mm-page">
-            <MoneyManagementHeader
-                header={viewModel.header}
-                onRefresh={refresh}
-                refresh={interaction.refresh}
-            />
-
-            {viewModel.banner && viewModel.state !== "UNAVAILABLE" && (
-                <p
-                    className={[
-                        "mm-page__state",
-                        `mm-page__state--${viewModel.state.toLowerCase()}`,
-                    ].join(" ")}
-                    role="status"
-                >
-                    {viewModel.banner}
-                </p>
-            )}
-
-            <MoneyManagementStatusCard
-                accountContext="NORMAL_TRADING"
-                displayState={viewModel.state}
-                mode="money-management"
-                moneyManagement={moneyManagement}
-            />
-
-            <MoneyManagementMonitoringView viewAuthority={viewAuthority} onSelect={selectView} data={monitoring} runtime={moneyManagement.status} />
-            <MoneyManagementCapitalDrawdownSection viewAuthority={viewAuthority} history={monitoring} />
-            <MoneyManagementTopSummarySection viewModel={monitoringViewModel} />
-            <MoneyManagementRuntimeSummarySection viewModel={viewModel} />
-            <MoneyManagementMainSection
-                interaction={interaction}
-                moneyManagement={moneyManagement}
-                viewModel={viewModel}
-            />
-            <MoneyManagementBottomSection
-                interaction={interaction}
-                moneyManagement={moneyManagement}
-                viewModel={viewModel}
-            />
+            <MoneyManagementHeader header={viewModel.header} onRefresh={refresh} refresh={interaction.refresh} />
+            {viewModel.banner && viewModel.state !== "UNAVAILABLE" && <p className={["mm-page__state", `mm-page__state--${viewModel.state.toLowerCase()}`].join(" ")} role="status">{viewModel.banner}</p>}
+            <MoneyManagementProfileSelector effectiveProfile={moneyManagement.rawStatus?.profile ?? moneyManagement.rawStatus?.accountContext ?? "UNKNOWN"} freshness={current.freshness} mode={moneyManagement.rawStatus?.mode ?? "UNKNOWN"} onChange={setProfile} profile={profile} />
+            <MoneyManagementPriorityStatus configuration={moneyManagement.configuration} current={current} profile={profile} status={moneyManagement.status} />
+            <details className="mm-master-disclosure">
+                <summary>SAVED / EFFECTIVE / EXECUTED DETAILS（Authority詳細）</summary>
+                <MoneyManagementMasterControlStatusPanel displayState={viewModel.state} isProp={isProp} moneyManagement={moneyManagement} />
+            </details>
+            <nav aria-label="Money Management sections" className="mm-tabs" role="tablist">
+                {TABS.map((entry, index) => <button aria-controls={`mm-panel-${entry.id.toLowerCase()}`} aria-selected={tab === entry.id} className={tab === entry.id ? "mm-tabs__button is-selected" : "mm-tabs__button"} data-tab={entry.id.toLowerCase()} id={`mm-tab-${entry.id.toLowerCase()}`} key={entry.id} onClick={() => selectTab(entry.id)} onKeyDown={(event) => onTabKeyDown(event, index)} ref={(node) => { tabRefs.current[index] = node; }} role="tab" tabIndex={tab === entry.id ? 0 : -1} type="button"><strong>{entry.label}</strong><span>（{entry.labelJa}）</span></button>)}
+            </nav>
+            <section aria-label={`${tab} panel`} aria-labelledby={`mm-tab-${tab.toLowerCase()}`} className="mm-tab-panel" id={`mm-panel-${tab.toLowerCase()}`} role="tabpanel">
+                {tab === "OVERVIEW" && <MoneyManagementOverviewWorkspace applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} monitoring={monitoring} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} viewAuthority={viewAuthority} />}
+                {isProp && tab !== "OVERVIEW" && <MoneyManagementPropTabWorkspace survival={survival} tab={tab} />}
+                {!isProp && tab === "CONFIGURATION" && <MoneyManagementConfigurationWorkspace configuration={moneyManagement.configuration} draft={moneyManagement.configurationDraft} interaction={interaction} moneyManagement={moneyManagement} status={moneyManagement.status} survival={survival} />}
+                {!isProp && tab === "MONITORING" && <MoneyManagementMonitoringWorkspace current={current} gauges={gauges} monitoring={monitoring} onSelect={(authority) => setSelection(requireViewAuthority(authority))} profile={profile} runtime={moneyManagement.status} viewAuthority={viewAuthority} viewModel={viewModel} />}
+                {!isProp && tab === "SIMULATION" && <MoneyManagementSimulationWorkspace configuration={moneyManagement.configuration} viewModel={viewModel} />}
+                {!isProp && tab === "ANALYSIS" && <MoneyManagementAnalysisWorkspace viewAuthority={viewAuthority} viewModel={viewModel} />}
+            </section>
         </main>
     );
 }
