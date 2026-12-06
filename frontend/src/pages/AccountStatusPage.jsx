@@ -7,6 +7,7 @@ import {
     PROP_ISOLATED_DEMO_PATH,
 } from "../features/prop-accounts/propIsolatedDemoFeature.js";
 import HyroTrialAccountStatus from "../components/prop-accounts/HyroTrialAccountStatus.jsx";
+import PropAccountStatusView from "../components/prop-accounts/PropAccountStatusView.jsx";
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../features/prop-accounts/hyroTrialOperatorFeature.js";
 import { useHyroTrialOperator } from "../state/hyro-trial/HyroTrialOperatorContext.jsx";
 import { navigateTo } from "../utils/appNavigation.js";
@@ -222,10 +223,11 @@ function FinancialMetricCard({ metric }) {
 }
 
 /* Compact segmented selector — display only. */
-function AccountViewSwitch({ accountView, onAccountViewChange }) {
+export function AccountViewSwitch({ accountView, onAccountViewChange }) {
     const options = [
         { value: "PAPER", label: "PAPER" },
         { value: "LIVE", label: "REAL" },
+        { value: "PROP", label: "PROP" },
     ];
     return (
         <div
@@ -678,6 +680,15 @@ export default function AccountStatusPage() {
     const botStatus = data?.data;
     const [detailsExpanded, setDetailsExpanded] = useState(false);
     const [manualAccountView, setManualAccountView] = useState(null);
+
+    if (manualAccountView === "PROP") {
+        return (
+            <section className="account-status-page">
+                <AccountViewSwitch accountView="PROP" onAccountViewChange={setManualAccountView} />
+                <PropAccountStatusView />
+            </section>
+        );
+    }
 
     if (hyroTrial.enabled && hyroTrial.accountMode === "HYRO") {
         return <HyroTrialAccountStatus />;

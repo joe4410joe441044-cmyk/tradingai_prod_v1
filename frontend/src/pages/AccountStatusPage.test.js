@@ -27,6 +27,7 @@ const loadModule = async () => {
         "export default()=>({data:{data:null},loading:false,error:false});",
     );
     const hyroStatusStub = moduleUrl("export default()=>null;");
+    const propAccountStatusStub = moduleUrl("export default()=>null;");
     const hyroFeatureStub = moduleUrl("export const HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW=false;");
     const hyroContextStub = moduleUrl("export const useHyroTrialOperator=()=>({enabled:false,accountMode:'KUCOIN'});");
     try {
@@ -36,6 +37,7 @@ const loadModule = async () => {
             .replace('"../components/runtime/LastPositionEventCard.jsx"', '"./LastPositionEventCard.mjs"')
             .replace('from "../hooks/usePolling";', `from "${usePollingStub}";`)
             .replace('from "../components/prop-accounts/HyroTrialAccountStatus.jsx";', `from "${hyroStatusStub}";`)
+            .replace('from "../components/prop-accounts/PropAccountStatusView.jsx";', `from "${propAccountStatusStub}";`)
             .replace('from "../features/prop-accounts/hyroTrialOperatorFeature.js";', `from "${hyroFeatureStub}";`)
             .replace('from "../state/hyro-trial/HyroTrialOperatorContext.jsx";', `from "${hyroContextStub}";`)
             .replace('from "../features/prop-accounts/propIsolatedDemoFeature.js";', `from "${featureUrl}";`)
@@ -300,6 +302,24 @@ test("D/E. switching PAPER <-> REAL invokes the change handler with semantic val
     assert.deepEqual(calls, ["LIVE", "PAPER"]);
 });
 
+test("D/E2. ACCOUNT VIEW offers PAPER, REAL, and PROP options", () => {
+    const nodes = view(PAPER_BOT_STATUS, "PAPER");
+    assert.equal(findByTestId(nodes, "account-view-option-paper").props["aria-pressed"], true);
+    assert.equal(findByTestId(nodes, "account-view-option-live").props["aria-pressed"], false);
+    assert.equal(findByTestId(nodes, "account-view-option-prop").props["aria-pressed"], false);
+});
+
+test("D/E3. selecting PROP invokes the change handler with semantic value", () => {
+    const calls = [];
+    const nodes = walk(AccountStatusView({
+        botStatus: PAPER_BOT_STATUS,
+        accountView: "PAPER",
+        onAccountViewChange: (value) => calls.push(value),
+    }));
+    findByTestId(nodes, "account-view-option-prop").props.onClick();
+    assert.deepEqual(calls, ["PROP"]);
+});
+
 test("F. manual ACCOUNT VIEW is preserved across polling refreshes", async () => {
     // selectedMode changes under the mounted view, but a manual choice always wins.
     const { resolveAccountView, initialAccountView } = await loadPrefixedModule();
@@ -307,6 +327,8 @@ test("F. manual ACCOUNT VIEW is preserved across polling refreshes", async () =>
     assert.equal(resolveAccountView("LIVE", "PAPER"), "PAPER");
     assert.equal(resolveAccountView("LIVE", null), "LIVE");
     assert.equal(resolveAccountView("PAPER", null), "PAPER");
+    assert.equal(resolveAccountView("PAPER", "PROP"), "PROP");
+    assert.equal(resolveAccountView("LIVE", "PROP"), "PROP");
     assert.equal(initialAccountView("LIVE"), "LIVE");
     assert.equal(initialAccountView("PAPER"), "PAPER");
     assert.equal(initialAccountView("garbage"), "PAPER");
@@ -652,7 +674,7 @@ test("Account Status renders only the view switch, DETAILS toggle and paper capi
     assert.equal(findByTestId(nodes, "account-details-toggle"), undefined);
     const buttons = nodes.filter((node) => typeof node === "object" && node.type === "button");
     const testIds = buttons.map((button) => button.props["data-testid"]).filter(Boolean);
-    assert.deepEqual(testIds, ["account-view-option-paper", "account-view-option-live"]);
+    assert.deepEqual(testIds, ["account-view-option-paper", "account-view-option-live", "account-view-option-prop"]);
     const allText = texts(nodes);
     const operationPhrases = [
         "START BOT", "STOP BOT", "AUTO TRADE ON", "AUTO TRADE OFF",
