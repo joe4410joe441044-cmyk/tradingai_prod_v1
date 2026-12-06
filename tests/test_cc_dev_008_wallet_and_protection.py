@@ -109,33 +109,49 @@ def test_protection_validator_rejects_unknown_and_missing_fields():
 
 def test_wallet_parser_distinguishes_balance_equity_and_margins():
     payload = {
-        "balance": "25000.00",
-        "equity": "25125.50",
-        "availableBalance": "24500.00",
-        "availableMargin": "24800.00",
-        "usedMargin": "200.00",
-        "unrealizedPnl": "125.50",
-        "realizedPnl": "0.00",
-        "currency": "USDT",
-        "contractVersion": "v3",
+        "list": [
+            {
+                "totalWalletBalance": "25000.00",
+                "totalEquity": "25125.50",
+                "totalAvailableBalance": "24500.00",
+                "totalMarginBalance": "24800.00",
+                "totalInitialMargin": "200.00",
+                "totalPerpUPL": "125.50",
+                "coin": [
+                    {
+                        "coin": "USDT",
+                        "equity": "25125.50",
+                        "walletBalance": "25000.00",
+                        "unrealisedPnl": "125.50",
+                    }
+                ],
+            }
+        ],
+        "nextPageCursor": "",
     }
     snapshot = parse_wallet_snapshot(payload, observed_at=NOW)
     assert snapshot.balance == Decimal("25000.00")
     assert snapshot.equity == Decimal("25125.50")
     assert snapshot.balance != snapshot.equity
-    # available balance and available margin are distinct and must not collapse.
-    assert snapshot.available_balance is not None
-    assert snapshot.available_margin is not None
-    assert snapshot.available_balance != snapshot.available_margin
+    # available balance and available margin are distinct concepts.  The observed
+    # schema has available_balance but no free-margin field, so available_margin
+    # stays None and is never equated with available_balance or margin_balance.
+    assert snapshot.available_balance == Decimal("24500.00")
+    assert snapshot.available_margin is None
+    assert snapshot.margin_balance == Decimal("24800.00")
+    assert snapshot.available_balance != snapshot.margin_balance
+    assert snapshot.used_margin == Decimal("200.00")
+    assert snapshot.unrealized_pnl == Decimal("125.50")
     assert snapshot.currency == "USDT"
-    assert snapshot.contract_version == "v3"
+    assert snapshot.unknown_field_count == 0
     authority = snapshot.authority()
     assert authority["balance"] == "VERIFIED"
-    assert authority["availableMargin"] == "VERIFIED"
+    assert authority["availableBalance"] == "VERIFIED"
+    assert authority["availableMargin"] == "UNAVAILABLE"
 
 
 def test_wallet_parser_never_zero_fills_missing_fields():
-    snapshot = parse_wallet_snapshot({"balance": "100"}, observed_at=NOW)
+    snapshot = parse_wallet_snapshot({"totalWalletBalance": "100"}, observed_at=NOW)
     assert snapshot.balance is not None
     assert snapshot.equity is None
     assert snapshot.available_margin is None
@@ -147,7 +163,7 @@ def test_wallet_parser_never_zero_fills_missing_fields():
 
 def test_wallet_parser_counts_unknown_fields_and_rejects_non_object():
     snapshot = parse_wallet_snapshot(
-        {"balance": "100", "mysteryKey": "secret", "wallet": {"hidden": 1}},
+        {"totalWalletBalance": "100", "mysteryKey": "secret", "wallet": {"hidden": 1}},
         observed_at=NOW,
     )
     assert snapshot.unknown_field_count == 2
@@ -198,11 +214,17 @@ class WalletFakeTransport:
     def __init__(self, *, mismatch=False, wallet_payload=None):
         self.mismatch = mismatch
         self.wallet_payload = wallet_payload or {
-            "balance": "25000.00",
-            "equity": "25125.50",
-            "availableBalance": "24500.00",
-            "availableMargin": "24800.00",
-            "currency": "USDT",
+            "list": [
+                {
+                    "totalWalletBalance": "25000.00",
+                    "totalEquity": "25125.50",
+                    "totalAvailableBalance": "24500.00",
+                    "totalMarginBalance": "24800.00",
+                    "totalInitialMargin": "200.00",
+                    "coin": [{"coin": "USDT"}],
+                }
+            ],
+            "nextPageCursor": "",
         }
         self.calls = []
 
@@ -244,8 +266,12 @@ def test_wallet_service_reads_and_returns_safe_projection():
     assert result["identityVerified"] is True
     assert result["challengeStatus"] == "ACTIVE"
     assert result["balance"] == "25000.00"
-    assert result["availableMargin"] == "24800.00"
+    assert result["equity"] == "25125.50"
+    assert result["availableBalance"] == "24500.00"
+    assert result["availableMargin"] is None
     assert result["authority"]["balance"] == "VERIFIED"
+    assert result["authority"]["availableBalance"] == "VERIFIED"
+    assert result["authority"]["availableMargin"] == "UNAVAILABLE"
     assert result["balanceVsEquityDistinct"] is True
     assert result["availableBalanceVsMarginDistinct"] is True
     rendered = json.dumps(result)
