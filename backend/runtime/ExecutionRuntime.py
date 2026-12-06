@@ -205,6 +205,36 @@ class ExecutionRuntime:
             self.handoff_blocked_reason = "ORDER_INTENT_SYMBOL_MISMATCH"
             return
 
+        # External simulation (Hyro MCP) is a separate venue, not a PAPER
+        # fallback.  It is only reached when the engine has an explicitly
+        # installed sink; otherwise the normal KuCoin path is unchanged.
+        if getattr(self.engine, "external_execution_venue", None) is not None:
+            try:
+                result = self.engine.submit_signal(adapter_output)
+            except Exception as error:
+                self.handoff_blocked_reason = "EXTERNAL_EXECUTION_EXCEPTION"
+                runtime_debug(
+                    "External execution handoff failed error=%s",
+                    error,
+                )
+                return
+            attempted = (
+                isinstance(result, dict)
+                and result.get("orderAttempted") is True
+            )
+            self.handoff_executed = attempted
+            self.handoff_blocked_reason = (
+                None
+                if attempted
+                else (
+                    result.get("reason")
+                    if isinstance(result, dict)
+                    else None
+                )
+                or "EXTERNAL_EXECUTION_NOT_ATTEMPTED"
+            )
+            return
+
         execution_mode = self._authoritative_execution_mode()
 
         if execution_mode is None:
@@ -1210,15 +1240,28 @@ class ExecutionRuntime:
             if not self.handoff_executed:
                 clear_preflight()
 
+            external_venue = getattr(
+                self.engine, "external_execution_venue", None,
+            )
             execution_status = (
-                "PAPER_FILLED"
+                "EXTERNAL_ORDER_SUBMITTED"
+                if external_venue is not None and self.handoff_executed
+                else "FAILED"
+                if external_venue is not None
+                else "PAPER_FILLED"
                 if mode == "PAPER" and self.handoff_executed
                 else "ORDER_SUBMITTED"
                 if mode == "LIVE" and self.handoff_executed
                 else "FAILED"
             )
             order_id = None
-            if (
+            if external_venue is not None:
+                external_result = getattr(
+                    self.engine, "last_external_execution", None,
+                )
+                if isinstance(external_result, dict):
+                    order_id = external_result.get("clientOrderId")
+            elif (
                 mode == "PAPER"
                 and self.engine is not None
                 and getattr(self.engine, "paper_orders", None)

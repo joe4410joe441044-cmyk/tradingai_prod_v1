@@ -129,6 +129,13 @@ class ExecutionEngine:
 
         self.mode = "paper"
 
+        # Optional external-simulation execution route.  It is None by
+        # default, so the existing KuCoin PAPER/LIVE path is unchanged unless
+        # an explicit Hyro sink is installed.
+        self.external_execution_venue = None
+        self.external_execution_sink = None
+        self.last_external_execution = None
+
         # =====================================
         # EXECUTION AUTHORITY STATE
         # =====================================
@@ -2783,6 +2790,23 @@ class ExecutionEngine:
             return
 
         # =====================================
+        # EXTERNAL SIMULATION AUTHORITY
+        # =====================================
+
+        # An ambiguous external order must be reconciled before another entry
+        # is generated.  Re-sending is never a valid reconciliation strategy.
+        if self.external_execution_venue is not None:
+            previous = self.last_external_execution
+            if (
+                isinstance(previous, dict)
+                and previous.get("orderAttempted") is True
+                and previous.get("fillState") == "UNKNOWN"
+            ):
+                return self._entry_rejection(
+                    "HYRO_UNRESOLVED_ORDER_RECONCILE_REQUIRED"
+                )
+
+        # =====================================
         # EXECUTION COOLDOWN
         # =====================================
 
@@ -3055,6 +3079,52 @@ class ExecutionEngine:
             self.pending_order = True
 
         try:
+
+            # =====================================
+            # EXTERNAL SIMULATION (HYRO MCP)
+            # =====================================
+
+            if self.external_execution_venue is not None:
+
+                sink = self.external_execution_sink
+                if sink is None:
+                    return self._entry_rejection(
+                        "HYRO_EXECUTION_SINK_UNAVAILABLE"
+                    )
+
+                outcome = sink.submit_entry(
+                    symbol=order["symbol"],
+                    side=order["side"],
+                    quantity=qty,
+                    price=price,
+                    trace_id=order.get("traceId"),
+                    signal_id=signal.get("id"),
+                    runtime_symbol_context=signal.get(
+                        "runtimeSymbolContext"
+                    ),
+                )
+                self.last_external_execution = outcome
+                self.last_execution_time = time.time()
+
+                # Never fabricate a local position from an unconfirmed fill.
+                if outcome.get("orderAttempted") is not True:
+                    return self._entry_rejection(
+                        outcome.get("reason")
+                        or "HYRO_ORDER_NOT_SUBMITTED"
+                    )
+
+                return {
+                    "allowed": True,
+                    "externalExecutionVenue": (
+                        self.external_execution_venue
+                    ),
+                    "orderSubmitted": outcome.get("orderAccepted")
+                    is True,
+                    "orderAttempted": True,
+                    "fillState": outcome.get("fillState"),
+                    "clientOrderId": outcome.get("clientOrderId"),
+                    "reason": outcome.get("reason"),
+                }
 
             # =====================================
             # PAPER

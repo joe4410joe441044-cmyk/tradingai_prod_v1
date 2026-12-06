@@ -1,0 +1,45 @@
+{
+  "_note": "Derived only from the value-free structure probe. Numeric/string values below are fabricated illustrations, not observed account data. No credential, raw ID, or account value is included.",
+  "source": "HYRO_OFFICIAL_MCP_STRUCTURE_PROBE",
+  "structureProbeSha256": "29de53d335a21faac7b9b3b9559b1863b0eed5e627d8224d0a54c3cf919b4f49",
+  "containerKey": "list",
+  "paginationKey": "nextPageCursor",
+  "successKeys": [],
+  "contracts": {
+    "list_positions": {
+      "classification": "CONTENT_TEXT_JSON_OBJECT",
+      "payloadObjectAvailable": true,
+      "observedArrayKind": "empty",
+      "observedLength": "0",
+      "samplePayload": { "list": [], "nextPageCursor": "" }
+    },
+    "list_open_orders": {
+      "classification": "CONTENT_TEXT_JSON_OBJECT",
+      "payloadObjectAvailable": true,
+      "observedArrayKind": "empty",
+      "observedLength": "0",
+      "samplePayload": { "list": [], "nextPageCursor": "" }
+    },
+    "get_instruments": {
+      "classification": "CONTENT_TEXT_JSON_OBJECT",
+      "payloadObjectAvailable": true,
+      "observedArrayKind": "object",
+      "observedLength": "1",
+      "symbolMatch": "BTCUSDT_PRESENT",
+      "confirmedElementFields": ["contractType", "status", "symbol"],
+      "unconfirmedElementFieldCount": 26,
+      "confirmedConstraintFields": [],
+      "unconfirmedConstraintFields": ["qtyStep", "minOrderQty", "maxOrderQty", "minNotional"],
+      "fabricatedIllustration": {
+        "list": [
+          {
+            "symbol": "BTCUSDT",
+            "contractType": "LinearPerpetual",
+            "status": "Trading"
+          }
+        ],
+        "nextPageCursor": ""
+      }
+    }
+  }
+}
