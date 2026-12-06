@@ -17,6 +17,7 @@ export default function MoneyManagementPropConfigurationField({
     disabled = false,
     error = null,
     field,
+    guidance = null,
     onChange,
     value,
 }) {
@@ -94,6 +95,7 @@ export default function MoneyManagementPropConfigurationField({
                 </div>
             )}
 
+            {guidance && <p className="mm-current-field__meta">{guidance}</p>}
             {error && <p className="mm-prop-field__error" id={errorId} role="alert">{error}</p>}
 
             <details className="mm-prop-field__explain">

@@ -81,6 +81,10 @@ export default function MoneyManagementPage() {
                 <p className="mm-authority-legend">Authority Source、Configuration Revision、Runtime Connection、Saved / Effective Difference、Technical Blocker Code。重大な停止理由はControl Centerに残します。</p>
                 <MoneyManagementMasterControlStatusPanel displayState={viewModel.state} isProp={isProp} moneyManagement={moneyManagement} />
             </details>
+            {isProp && <p className="mm-prop-runtime-status" role="status">
+                <strong>PROP RUNTIME · NOT CONNECTED</strong>
+                <span>実際の損失・契約遵守・保護の適用状態は未確認です。</span>
+            </p>}
             <nav aria-label="Money Management sections" className="mm-tabs" role="tablist">
                 {TABS.map((entry, index) => <button aria-controls={`mm-panel-${entry.id.toLowerCase()}`} aria-selected={tab === entry.id} className={tab === entry.id ? "mm-tabs__button is-selected" : "mm-tabs__button"} data-tab={entry.id.toLowerCase()} id={`mm-tab-${entry.id.toLowerCase()}`} key={entry.id} onClick={() => selectTab(entry.id)} onKeyDown={(event) => onTabKeyDown(event, index)} ref={(node) => { tabRefs.current[index] = node; }} role="tab" tabIndex={tab === entry.id ? 0 : -1} type="button"><strong>{entry.label}</strong><span>（{entry.labelJa}）</span></button>)}
             </nav>

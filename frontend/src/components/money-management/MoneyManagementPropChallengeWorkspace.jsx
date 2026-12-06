@@ -183,7 +183,7 @@ function PropProfileSelection({
             number="01"
             status="LOCAL PREVIEW"
             title="PROP PROFILE SELECTION"
-            titleJa="プロップ契約プロフィール選択"
+            titleJa="チャレンジ選択（プロバイダー・種別・フェーズ）"
             zone="SETTINGS"
         >
             <div className="mm-prop-controls">
@@ -235,6 +235,14 @@ function PropProfileSelection({
                     />
                 </label>
             </div>
+            <details className="mm-prop-detail-disclosure">
+                <summary>CONTRACT METADATA（契約バージョン・口座サイズ・購入価格）</summary>
+                <div className="mm-prop-status-summary">
+                    <StatusRow label="CONTRACT VERSION" labelJa="契約バージョン" value="NOT VERIFIED" />
+                    <StatusRow label="ACCOUNT SIZE" labelJa="口座サイズ" value="NOT VERIFIED" />
+                    <StatusRow label="PURCHASE PRICE" labelJa="購入価格" value="NOT VERIFIED" />
+                </div>
+            </details>
             <div className="mm-prop-profile-summary" role="status">
                 <div>
                     <span>SELECTED PROFILE（選択中）</span>
@@ -253,9 +261,6 @@ function PropProfileSelection({
                     <strong>{accountId || PROP_ACCOUNT_UNLINKED}</strong>
                 </div>
             </div>
-            <p className="mm-current-field__note" data-state="NOT_CONNECTED">
-                RUNTIME NOT CONNECTED · 保存成功は取引ルールのRuntime適用ではありません。Runtime適用状態は② MONITORINGで確認してください。
-            </p>
             <p className="mm-current-field__note">
                 {provider} / {challenge} / {phase} / {accountId || PROP_ACCOUNT_UNLINKED} の設定はProvider・Challenge・Phase・Account別に分離して保存します。
                 NORMAL TRADING設定の読込・上書き・流用は行いません。この画面からRuntime・Execution・注文へは接続しません。
@@ -285,6 +290,7 @@ function PropConfigurationEditor({
     phases,
     provider,
     providers,
+    simulation,
     survival,
 }) {
     const profile = { provider, challenge, phase };
@@ -297,6 +303,7 @@ function PropConfigurationEditor({
         ? backendSaved
         : initialDraft(profile);
     const [saved, setSaved] = useState(initialSaved);
+    const [savedToBackend, setSavedToBackend] = useState(backendPersisted && Boolean(backendSaved));
     const [draft, setDraft] = useState(initialDraftValue);
     const [fieldErrors, setFieldErrors] = useState(() => validatePropConfiguration(initialDraftValue).errors);
     const [feedback, setFeedback] = useState(
@@ -372,6 +379,7 @@ function PropConfigurationEditor({
         try {
             const result = savePropConfiguration(storage, draft, saved.revision);
             setSaved(result);
+            setSavedToBackend(false);
             setDraft(result);
             setFieldErrors({});
             discardPropDraft(storage, draft.profile);
@@ -380,6 +388,7 @@ function PropConfigurationEditor({
             if (error?.code === "PROP_CONFIGURATION_REVISION_CONFLICT") {
                 const reloaded = loadPropConfiguration(storage, draft.profile);
                 setSaved(reloaded);
+                setSavedToBackend(false);
                 setDraft(reloaded);
                 setFieldErrors({});
                 setFeedback("REVISION CONFLICT（別タブで保存済み）。最新の保存値を再読込しました。再編集してください。");
@@ -438,16 +447,18 @@ function PropConfigurationEditor({
         }
     };
 
-    const statusText = storageAvailable
-        ? saved.savedAt
-            ? `LOCAL SAVED · REV ${saved.revision} · ${saved.savedAt}`
-            : "SYNTHETIC PREVIEW DEFAULT · NOT YET SAVED"
-        : "LOCAL STORAGE UNAVAILABLE · CHANGES NOT PERSISTED";
+    const statusText = savedToBackend
+        ? "BACKEND SAVED"
+        : storageAvailable
+            ? saved.savedAt
+                ? `LOCAL SAVED · REV ${saved.revision} · ${saved.savedAt}`
+                : "SYNTHETIC PREVIEW DEFAULT · NOT YET SAVED"
+            : "LOCAL STORAGE UNAVAILABLE · CHANGES NOT PERSISTED";
 
     const configurationState = dirty
         ? "UNSAVED CHANGES"
-        : backendPersisted
-            ? `${backendConfigurationStatus} · BACKEND`
+        : savedToBackend
+            ? `${backendConfigurationStatus} · BACKEND SAVED`
             : saved.savedAt
                 ? "SAVED · BROWSER LOCAL"
                 : "SYNTHETIC PREVIEW DEFAULT";
@@ -459,10 +470,47 @@ function PropConfigurationEditor({
                 ? "BACKEND UNAVAILABLE (LOCAL PREVIEW ONLY)"
                 : "NONE DETECTED";
 
+    if (simulation) {
+        return (
+            <section className="mm-prop-tab-status" aria-label="Local risk comparison">
+                <h2>RISK IMPACT PREVIEW</h2>
+                <p>LOCAL PREVIEW · {provider} / {challenge} / {phase} / {accountId || PROP_ACCOUNT_UNLINKED}</p>
+                <MoneyManagementPropRiskPreview draft={draft} preview={preview} />
+            </section>
+        );
+    }
+
     return (
-        <div className="mm-prop-zones">
+        <div className="mm-prop-zones" data-prop-config-groups="phase3">
+            <section className="mm-prop-tab-status" aria-label="MM status summary">
+                <h2>MM STATUS SUMMARY</h2>
+                <div className="mm-prop-status-summary" role="status">
+                    <StatusRow label="ACTIVE PROFILE" labelJa="選択中のPROPプロフィール"
+                        value={`${provider} / ${challenge} / ${phase} / ${accountId || PROP_ACCOUNT_UNLINKED}`} />
+                    <StatusRow label="CONFIGURATION STATUS" labelJa="設定状態" value={configurationState} />
+                    <StatusRow label="RUNTIME CONNECTION" labelJa="Runtime接続状態" state="NOT_CONNECTED" value="NOT CONNECTED" />
+                    <StatusRow label="EFFECTIVE MM STATUS" labelJa="実際の適用状態" value="UNKNOWN" />
+                    <StatusRow label="ACTIVE BLOCK / WARNING" labelJa="Runtimeの停止・警告" value="UNKNOWN" />
+                </div>
+                <p className="mm-current-field__meta">設定の検証 · BLOCKERS {blockers} · WARNINGS {fieldErrorCount}</p>
+                <details className="mm-prop-detail-disclosure">
+                    <summary>CONFIGURATION DETAILS（保存と検証の詳細）</summary>
+                    <div className="mm-prop-status-summary">
+                        <StatusRow label="CONFIGURATION REVISION" labelJa="設定リビジョン"
+                            value={`${savedToBackend ? backend?.configuration?.configurationRevision : saved.revision}`} />
+                        <StatusRow label="PERSISTENCE" labelJa="保存先"
+                            value={statusText} />
+                        <StatusRow label="CONTRACT VERIFICATION" labelJa="契約確認状態" value={backendContractStatus} />
+                    </div>
+                    <p className="mm-current-field__meta">
+                        SAVED ≠ RUNTIME APPLIED · CONFIGURED ≠ EFFECTIVE · NOT CONNECTED ≠ DISABLED · UNKNOWN ≠ SAFE
+                    </p>
+                </details>
+            </section>
+
             <ZoneShell
                 badge={<MoneyManagementZoneBadge label="EDITABLE · LOCAL PREVIEW" zone="UNKNOWN" />}
+                defaultExpanded
                 number="①"
                 subtitle="設定・変更エリア"
                 summary={(
@@ -497,14 +545,6 @@ function PropConfigurationEditor({
                 tone="settings"
                 zone="SETTINGS"
             >
-                <p className="mm-prop-config-groups" data-prop-config-groups="phase3">
-                    GROUP 1 Provider / Challenge / Phase。
-                    GROUP 2 Contract Rules。
-                    GROUP 3 Personal MM（ACCOUNT SURVIVAL MM）。
-                    GROUP 4 Emergency / Safety。
-                    Contract Rules と Personal MM は別データです。未接続の機能は稼働中と表示しません。
-                </p>
-
                 <PropProfileSelection
                     accountId={accountId}
                     backendAvailable={backendAvailable}
@@ -531,7 +571,7 @@ function PropConfigurationEditor({
                         <strong>USER_ENTERED_UNVERIFIED</strong>
                         <span>公式検証済みではありません。内部MM防御設定とは別データです。</span>
                     </div>
-                    <details className="mm-prop-contract-disclosure" open>
+                    <details className="mm-prop-contract-disclosure">
                         <summary>
                             <span>CONTRACT INPUTS（契約条件を編集）</span>
                             <span>
@@ -544,6 +584,7 @@ function PropConfigurationEditor({
                                 <MoneyManagementPropConfigurationField
                                     error={fieldErrors?.[field.key] ?? null}
                                     field={field}
+                                    guidance="手動入力・公式未検証"
                                     key={field.key}
                                     onChange={(value) => changeContractRule(field.key, value)}
                                     value={draft.contractRules[field.key]}
@@ -551,16 +592,18 @@ function PropConfigurationEditor({
                             ))}
                         </div>
                     </details>
-                    <p className="mm-current-field__meta">
-                        CONTRACT RULE SOURCE {draft.contractRuleSource ?? "UNKNOWN"} · RUNTIME NOT_CONNECTED
-                    </p>
+                    <details className="mm-prop-detail-disclosure" data-rule-explanation>
+                        <summary>RULE EXPLANATION（出典・契約確認状態）</summary>
+                        <p>CONTRACT RULE SOURCE · {draft.contractRuleSource ?? "UNKNOWN"}</p>
+                        <p>CONTRACT VERIFICATION · {backendContractStatus}</p>
+                    </details>
                 </PropSection>
 
                 <PropSection
                     number="03"
-                    status="NOT CONNECTED"
+                    status="LOCAL PREVIEW"
                     title="ACCOUNT SURVIVAL MM"
-                    titleJa="口座存続マネーマネジメント（主要設定）"
+                    titleJa="TradingAI保護・口座存続マネーマネジメント"
                     zone="SETTINGS"
                 >
                     <div className="mm-prop-status-banner" role="status">
@@ -573,11 +616,6 @@ function PropConfigurationEditor({
                             <MoneyManagementZoneBadge label={`ERRORS ${fieldErrorCount}`} zone={fieldErrorCount > 0 ? "DANGER_ZONE" : "UNKNOWN"} />
                         </div>
                     </div>
-                    <div className="mm-prop-safety-strip">
-                        <strong>BROWSER LOCAL</strong>
-                        <span>ブラウザ内保存のみ。端末間同期・Runtime適用・注文権限の変更は行いません。</span>
-                    </div>
-
                     <MoneyManagementPropSurvivalEditor
                         draft={draft}
                         fieldErrors={fieldErrors}
@@ -602,8 +640,7 @@ function PropConfigurationEditor({
 
                 <footer className="mm-prop-actions" aria-label="PROP configuration actions">
                     <span>
-                        {dirty ? "UNSAVED CHANGES（未保存）" : "SAVED（保存済み）"}
-                        {" · "}REV {backendPersisted ? backend?.configuration?.configurationRevision : saved.revision}
+                        {configurationState}
                     </span>
                     <div className="mm-action-row">
                         <button disabled={!dirty} onClick={resetDraft} type="button">RESET TO SAVED</button>
@@ -646,40 +683,10 @@ function PropConfigurationEditor({
                 badge={<MoneyManagementZoneBadge label="READ ONLY · VERIFICATION" zone="UNKNOWN" />}
                 number="②"
                 subtitle="設定結果・リスク確認エリア"
-                summary={(
-                    <div className="mm-prop-zone__summary-grid">
-                        <div>
-                            <small>RUNTIME</small>
-                            <strong data-state="NOT_CONNECTED">NOT CONNECTED</strong>
-                        </div>
-                        <div>
-                            <small>EFFECTIVE MM</small>
-                            <strong>UNKNOWN</strong>
-                        </div>
-                        <div data-state={fieldErrorCount > 0 ? "error" : "ok"}>
-                            <small>WARNINGS</small>
-                            <strong>{fieldErrorCount}</strong>
-                        </div>
-                        <div data-state={blockers === "NONE DETECTED" ? "ok" : "error"}>
-                            <small>BLOCKERS</small>
-                            <strong>{blockers}</strong>
-                        </div>
-                    </div>
-                )}
                 title="PROP MM MONITORING & VERIFICATION"
                 tone="verification"
                 zone="VERIFICATION"
             >
-                <PropSection
-                    number="04"
-                    status={preview.valid ? "PREVIEW" : "VALIDATION BLOCKED"}
-                    title="RISK IMPACT PREVIEW"
-                    titleJa="設定変更によるリスク影響（Before / After）"
-                    zone="VERIFICATION"
-                >
-                    <MoneyManagementPropRiskPreview draft={draft} preview={preview} />
-                </PropSection>
-
                 <PropSection
                     className="mm-dual-config-section--authority"
                     number="05"
@@ -775,76 +782,13 @@ function PropConfigurationEditor({
                     </details>
                 </PropSection>
 
-                <PropSection
-                    number="07"
-                    status="READ ONLY"
-                    title="MM STATUS SUMMARY"
-                    titleJa="状態サマリー（設定と適用は別状態）"
-                    zone="VERIFICATION"
-                >
-                    <div className="mm-prop-status-summary" role="status">
-                        <StatusRow
-                            label="SELECTED PROFILE"
-                            labelJa="選択中のPROPプロフィール"
-                            value={`${provider} / ${challenge} / ${phase} / ${accountId || PROP_ACCOUNT_UNLINKED}`}
-                        />
-                        <StatusRow
-                            label="CONFIGURATION"
-                            labelJa="設定状態"
-                            note="CONFIGURED ≠ EFFECTIVE"
-                            state={dirty ? "UNSAVED" : "SAVED"}
-                            value={configurationState}
-                        />
-                        <StatusRow
-                            label="PERSISTENCE"
-                            labelJa="保存先"
-                            value={backendAvailable ? "BACKEND AUTHORITY (+ LOCAL PREVIEW)" : storageAvailable ? "BROWSER LOCAL" : "LOCAL STORAGE UNAVAILABLE"}
-                        />
-                        <StatusRow
-                            label="CONTRACT VERIFICATION"
-                            labelJa="契約確認状態"
-                            note="UNVERIFIED ≠ OFFICIALLY VERIFIED"
-                            value={backendContractStatus}
-                        />
-                        <StatusRow
-                            label="RUNTIME CONNECTION"
-                            labelJa="Runtime接続状態"
-                            state="NOT_CONNECTED"
-                            value="NOT CONNECTED"
-                        />
-                        <StatusRow
-                            label="EFFECTIVE MM"
-                            labelJa="実際の適用状態"
-                            note="NOT CONNECTED ≠ DISABLED / UNKNOWN ≠ SAFE"
-                            value="UNKNOWN"
-                        />
-                        <StatusRow
-                            label="CONFIGURATION REVISION"
-                            labelJa="設定リビジョン"
-                            value={`${backendPersisted ? backend?.configuration?.configurationRevision : saved.revision}`}
-                        />
-                        <StatusRow
-                            label="WARNINGS"
-                            labelJa="検証警告件数"
-                            value={`${fieldErrorCount}`}
-                        />
-                        <StatusRow
-                            label="BLOCKERS"
-                            labelJa="設定上のブロッカー"
-                            note="Runtime・契約遵守の判定ではありません。"
-                            value={blockers}
-                        />
-                    </div>
-                    <p className="mm-current-field__meta">
-                        SAVED ≠ RUNTIME APPLIED · LOCAL PREVIEW ≠ LIVE TRADING · USER ENTERED ≠ OFFICIALLY VERIFIED
-                    </p>
-                </PropSection>
             </ZoneShell>
         </div>
     );
 }
 
 export default function MoneyManagementPropChallengeWorkspace({
+    simulation = false,
     survival,
 }) {
     const backend = usePropConfiguration();
@@ -878,6 +822,7 @@ export default function MoneyManagementPropChallengeWorkspace({
                 phases={phases}
                 provider={provider}
                 providers={providers}
+                simulation={simulation}
                 survival={survival}
             />
         </section>

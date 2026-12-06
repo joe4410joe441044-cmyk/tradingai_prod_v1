@@ -5234,3 +5234,28 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+.mm-prop-runtime-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  padding: 0.6rem 0.8rem;
+  border-inline-start: 3px solid currentColor;
+}
+
+.mm-prop-phase-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+  align-items: start;
+  gap: 0.65rem;
+}
+
+.market-intelligence .mm-prop-phase-grid .mm-prop-tab-status__grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.market-intelligence .mm-prop-phase-grid .mm-decision-row {
+  min-height: 0;
+  overflow-wrap: anywhere;
+}

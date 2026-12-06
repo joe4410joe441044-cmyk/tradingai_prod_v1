@@ -288,7 +288,7 @@ export function MoneyManagementPropCompactRiskChange({ preview }) {
                     <strong>{preview.riskDifference}<small> USDT</small></strong>
                 </div>
             </div>
-            <small className="mm-prop-compact-risk__note">{impact.summary}。詳細はMONITORING &amp; VERIFICATIONで確認してください。</small>
+            <small className="mm-prop-compact-risk__note">{impact.summary}。詳細はSIMULATIONで確認できます。</small>
         </div>
     );
 }

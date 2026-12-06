@@ -140,7 +140,7 @@ test("configuration dual-profile refinement keeps eight independent NORMAL cards
 
 test("PROP challenge splits settings and verification into two zones", async () => {
     const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
-    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 7);
+    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 5);
     for (const section of [
         "PROP PROFILE SELECTION",
         "ACCOUNT SURVIVAL MM",
@@ -152,7 +152,7 @@ test("PROP challenge splits settings and verification into two zones", async () 
     ]) {
         assert.match(source, new RegExp(section.replace("&", "&")));
     }
-    for (const number of ["01", "02", "03", "04", "05", "06", "07"]) {
+    for (const number of ["01", "02", "03", "05", "06"]) {
         assert.match(source, new RegExp(`number="${number}"`));
     }
     assert.match(source, /PROP CHALLENGE SETTINGS/);
@@ -165,7 +165,7 @@ test("PROP challenge splits settings and verification into two zones", async () 
     assert.match(source, /zone="VERIFICATION"/);
     assert.match(source, /mm-prop-profile-summary/);
     assert.match(source, /PERSISTENCE（保存先）/);
-    assert.match(source, /data-state="NOT_CONNECTED"/);
+    assert.match(source, /state="NOT_CONNECTED"/);
     assert.match(source, /<PropProfileConfiguration/);
     assert.match(source, /key=\{`\$\{provider\}::\$\{challenge\}::\$\{phase\}`\}/);
     assert.match(source, /model\.providerMatrix/);
@@ -231,11 +231,11 @@ test("PROP survival editor renders numeric inputs, sliders, before/after, and co
     assert.doesNotMatch(field, /placeOrder|createOrder|submitOrder/);
 });
 
-test("PROP challenge zones collapse by default and expose accessible toggles", async () => {
+test("PROP settings open by default, with accessible toggles for both zones", async () => {
     const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
     assert.equal([...source.matchAll(/<ZoneShell\b/g)].length, 2);
     assert.match(source, /defaultExpanded = false/);
-    assert.doesNotMatch(source, /defaultExpanded=\{true\}/);
+    assert.match(source, /<ZoneShell[\s\S]*?defaultExpanded\s+number="①"/);
     assert.match(source, /useState\(defaultExpanded\)/);
     assert.match(source, /aria-controls=\{bodyId\}/);
     assert.match(source, /aria-expanded=\{expanded\}/);
@@ -248,7 +248,7 @@ test("PROP challenge zones collapse by default and expose accessible toggles", a
     assert.match(source, /EXPAND（開く）/);
 });
 
-test("PROP collapsed summaries consolidate profile, preview, runtime and effective state", async () => {
+test("PROP summaries consolidate profile, preview, runtime and effective state", async () => {
     const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
     assert.match(source, /SELECTED PROFILE[\s\S]*?provider\} \/ \{challenge\} \/ \{phase\}/);
     assert.match(source, /PERSISTENCE[\s\S]*?BROWSER LOCAL/);
