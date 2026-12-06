@@ -184,7 +184,93 @@ test("PROP protects drafts, restores scoped protection, and previews saved and e
     });
     await page.reload();
     await openConfiguration();
-    await expect(protection).toContainText("CUSTOM SETTINGS NEED REVIEW");
+    await expect(page.getByRole("region", { name: "Protection validation summary" })).toContainText("CUSTOM SETTINGS NEED REVIEW");
     await expect(stop).toHaveValue("4.20");
+    expect(mutations).toEqual([]);
+});
+
+test("PROP explains draft thresholds and keeps unverifiable saves separate", async ({ page }) => {
+    const mutations = [];
+    await page.route("**://*/api/**", async (route) => {
+        if (route.request().method() !== "GET") mutations.push(route.request().method());
+        await route.fulfill({ status: 503, json: { detail: "ISOLATED_PREVIEW_BACKEND_UNAVAILABLE" } });
+    });
+    async function openConfiguration() {
+        await page.getByRole("button", { name: /PROP CHALLENGE/ }).click();
+        await page.locator('[data-tab="configuration"]').click();
+    }
+    await page.goto("/money-management");
+    await openConfiguration();
+    const catalog = page.getByRole("region", { name: "PROP challenge catalog" });
+    await catalog.getByLabel("Challenge Type").selectOption("two-step");
+    await catalog.getByLabel("Account Size").selectOption("50000");
+    const protection = page.getByRole("region", { name: "TradingAI protection setup" });
+    const daily = protection.getByRole("region", { name: "Daily Loss Protection" });
+    const summary = page.getByRole("region", { name: "Protection validation summary" });
+    const guide = daily.getByRole("complementary", { name: "Contract and safety guide" });
+    const stop = daily.getByRole("textbox", { name: "Protection STOP", exact: true });
+    const save = protection.getByRole("button", { name: "SAVE PROTECTION LOCALLY" });
+    const draftSave = protection.getByRole("button", { name: "SAVE PROTECTION AS DRAFT" });
+    await expect(guide.locator('[data-protection-explanation="auto"]')).toContainText("4.50%");
+    await expect(guide.locator('[data-protection-explanation="off"]')).toBeVisible();
+    await daily.getByRole("checkbox", { name: "OPTIONAL PROTECTION · OFF" }).check();
+    await expect(guide.locator('[data-protection-explanation="off"]')).toHaveCount(0);
+    await guide.getByText("公式出典と損失の計算方法").click();
+    await expect(guide.getByRole("link", { name: "Daily drawdown FAQ" })).toBeVisible();
+    await expect(guide.getByText("00:00 UTC", { exact: true })).toBeVisible();
+    await guide.getByText("STOPの範囲・解除・再開条件").click();
+    await expect(guide).toContainText("日次リセット（00:00 UTC）後に");
+    await expect(guide).toContainText("自動決済 · NOT IMPLEMENTED");
+    await expect(guide).toContainText("Current public rules");
+    await page.setViewportSize({ width: 1550, height: 1000 });
+    const columns = daily.locator(".mm-prop-protection-columns");
+    const trackCount = () => columns.evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length);
+    await expect.poll(trackCount).toBe(2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(trackCount).toBe(1);
+
+    await daily.getByRole("group", { name: "Protection STOP mode" }).getByRole("button", { name: "CUSTOM" }).click();
+    await stop.fill("5.00");
+    await expect(summary).toContainText("CRITICAL · CONFIGURATION VALIDATION · INVALID");
+    await expect(save).toBeDisabled();
+    const settings = page.locator('[data-prop-zone="SETTINGS"] .mm-prop-zone__toggle');
+    await settings.click();
+    await expect(summary).toBeVisible();
+    await settings.click();
+    await stop.fill("4.30");
+    await expect(guide.locator('[data-protection-explanation="custom"]')).toContainText("0.70 pp");
+    const warning = daily.getByRole("textbox", { name: "Warning Threshold", exact: true });
+    await daily.getByRole("group", { name: "Warning Threshold mode" }).getByRole("button", { name: "CUSTOM" }).click();
+    await warning.fill("4.29");
+    await expect(summary).toContainText("WARNING · CONFIGURATION VALIDATION · WARNING");
+    await expect(guide).toContainText("警告からSTOPまで 0.01 pp");
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(protection).toContainText("SAVED LOCALLY · REV 1 · VALIDATED");
+
+    await catalog.getByLabel(/Purchase Date/).fill("2026-10-01");
+    await stop.fill("4.25");
+    await expect(summary).toContainText("UNVERIFIABLE");
+    await expect(save).toHaveCount(0);
+    await draftSave.click();
+    await expect(protection).toContainText("DRAFT SAVED LOCALLY");
+    await page.reload();
+    await openConfiguration();
+    await expect(stop).toHaveValue("4.25");
+    await expect(summary).toContainText("UNVERIFIABLE");
+    await expect(protection).toContainText("SAVED LOCALLY · REV 1 · VALIDATED");
+
+    await page.locator('[data-tab="monitoring"]').click();
+    await expect(page.getByRole("region", { name: "PROP protection authority" })).toContainText("LOCAL DRAFT AVAILABLE");
+    await expect(page.getByRole("region", { name: "PROP protection authority" })).toContainText("NOT CONNECTED · UNKNOWN");
+    await page.locator('[data-tab="overview"]').click();
+    await expect(page.getByRole("region", { name: "PROP protection authority" })).toContainText("SELECTED CONTRACT");
+    await page.locator('[data-tab="simulation"]').click();
+    await expect(page.getByRole("region", { name: "Local protection preview" })).toContainText("UNVERIFIABLE");
+    await page.locator('[data-tab="configuration"]').click();
+    await protection.getByRole("button", { name: "RESET TO SAVED" }).click();
+    await expect(stop).toHaveValue("4.30");
+    await page.getByRole("button", { name: /NORMAL TRADING/ }).click();
+    await expect(summary).toHaveCount(0);
     expect(mutations).toEqual([]);
 });

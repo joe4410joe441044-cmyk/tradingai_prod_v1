@@ -6,6 +6,7 @@ import MoneyManagementMasterControlStatusPanel from "../components/money-managem
 import MoneyManagementMonitoringWorkspace from "../components/money-management/MoneyManagementMonitoringWorkspace";
 import MoneyManagementOverviewWorkspace from "../components/money-management/MoneyManagementOverviewWorkspace";
 import MoneyManagementPriorityStatus from "../components/money-management/MoneyManagementPriorityStatus";
+import { PropProtectionAuthoritySummary } from "../components/money-management/MoneyManagementPropProtectionGuide.jsx";
 import MoneyManagementPropTabWorkspace from "../components/money-management/MoneyManagementPropTabWorkspace";
 import MoneyManagementProfileSelector from "../components/money-management/MoneyManagementProfileSelector";
 import MoneyManagementSimulationWorkspace from "../components/money-management/MoneyManagementSimulationWorkspace";
@@ -92,6 +93,7 @@ export default function MoneyManagementPage() {
                 {TABS.map((entry, index) => <button aria-controls={`mm-panel-${entry.id.toLowerCase()}`} aria-selected={tab === entry.id} className={tab === entry.id ? "mm-tabs__button is-selected" : "mm-tabs__button"} data-tab={entry.id.toLowerCase()} id={`mm-tab-${entry.id.toLowerCase()}`} key={entry.id} onClick={() => selectTab(entry.id)} onKeyDown={(event) => onTabKeyDown(event, index)} ref={(node) => { tabRefs.current[index] = node; }} role="tab" tabIndex={tab === entry.id ? 0 : -1} type="button"><strong>{entry.label}</strong><span>（{entry.labelJa}）</span></button>)}
             </nav>
             <section aria-label={`${tab} panel`} aria-labelledby={`mm-tab-${tab.toLowerCase()}`} className="mm-tab-panel" id={`mm-panel-${tab.toLowerCase()}`} role="tabpanel">
+                {isProp && tab === "OVERVIEW" && <PropProtectionAuthoritySummary controller={propProtection} />}
                 {tab === "OVERVIEW" && <MoneyManagementOverviewWorkspace propContract={contract} applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} monitoring={monitoring} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} viewAuthority={viewAuthority} />}
                 {isProp && tab !== "OVERVIEW" && <MoneyManagementPropTabWorkspace contract={contract} propProtection={propProtection} survival={survival} tab={tab} />}
                 {!isProp && tab === "CONFIGURATION" && <MoneyManagementConfigurationWorkspace configuration={moneyManagement.configuration} draft={moneyManagement.configurationDraft} interaction={interaction} moneyManagement={moneyManagement} status={moneyManagement.status} survival={survival} />}

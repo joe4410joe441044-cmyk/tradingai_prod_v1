@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildPropContractView, updatePropContractSelection } from "./propContractSelection.js";
 import { buildPropProtection, createProtectionDraft, protectionPoints } from "./propProtectionModel.js";
-import { protectionRulesChanged, readPropProtectionStore, savePropProtection } from "./propProtectionStorage.js";
+import { protectionRulesChanged, readPropProtectionStore, savePropProtection, savePropProtectionDraft } from "./propProtectionStorage.js";
 
 const selection = { providerId: "hyrotrader", programId: "two-step", versionId: "public-current", accountSize: 50000, phaseId: "challenge" };
 const view = (changes = {}) => buildPropContractView(updatePropContractSelection(selection, changes));
@@ -104,4 +104,64 @@ test("save restores selection and isolates account size, phase, program and vers
     const failureStorage = { ...storage, setItem: () => { throw new Error("quota"); } };
     assert.throws(() => savePropProtection(failureStorage, selection, original.draft, 1), /quota/);
     assert.deepEqual(readPropProtectionStore(storage), store);
+});
+
+test("validation classifies valid, narrow warning, invalid and unverified values", () => {
+    const draft = createProtectionDraft();
+    draft.dailyLoss.warning = custom("0");
+    assert.equal(buildPropProtection(view(), draft).validation, "VALID");
+    draft.dailyLoss.warning = custom("4.49");
+    let protection = buildPropProtection(view(), draft);
+    assert.equal(protection.validation, "WARNING");
+    assert.equal(protection.rows.dailyLoss.warningGap, 1);
+    assert.equal(protection.rows.dailyLoss.narrowWarningGap, true);
+    assert.equal(protection.valid, true);
+    draft.dailyLoss.warning = custom("4.50");
+    assert.equal(buildPropProtection(view(), draft).validation, "INVALID");
+    assert.equal(buildPropProtection(view({ versionId: "" }), draft).validation, "UNVERIFIABLE");
+    draft.dailyLoss.warning = custom("-1");
+    assert.equal(buildPropProtection(view({ versionId: "" }), draft).validation, "INVALID");
+
+    const stale = view();
+    stale.rules.dailyLoss.status = "OUTDATED";
+    protection = buildPropProtection(stale, createProtectionDraft());
+    assert.equal(protection.outdated, true);
+    assert.equal(protection.draftOnly, true);
+    assert.equal(protection.rows.dailyLoss.auto.stop, undefined);
+});
+
+test("unverifiable drafts stay distinct from legacy validated profiles and can be promoted explicitly", () => {
+    let payload = null;
+    const storage = {
+        getItem: () => payload,
+        setItem: (_key, value) => { payload = value; },
+    };
+    const first = createProtectionDraft();
+    first.dailyLoss.stop = custom("4.25");
+    const saved = savePropProtection(storage, selection, first, 0);
+    // A Task 3 envelope did not have draft metadata or a status field.
+    const legacy = JSON.parse(payload);
+    delete legacy.activeDraftScope;
+    delete legacy.drafts;
+    delete legacy.profiles[legacy.activeScope].status;
+    payload = JSON.stringify(legacy);
+    const unresolved = { ...selection, purchaseDate: "2026-10-01" };
+    const draft = createProtectionDraft();
+    draft.dailyLoss.stop = custom("4.30");
+    assert.throws(() => savePropProtection(storage, unresolved, draft, 1), /INVALID_PROTECTION/);
+    assert.throws(() => savePropProtectionDraft(storage, selection, draft, 0), /INVALID_PROTECTION/);
+    const pending = savePropProtectionDraft(storage, unresolved, draft, 0);
+    let store = readPropProtectionStore(storage);
+    assert.equal(pending.status, "DRAFT");
+    assert.equal(store.drafts[store.activeDraftScope].draft.dailyLoss.stop.custom, "4.30");
+    assert.equal(store.profiles[store.activeScope].draft.dailyLoss.stop.custom, "4.25");
+    assert.equal(store.profiles[store.activeScope].revision, saved.revision);
+    assert.throws(() => savePropProtection(storage, selection, draft, 1, 0), /REVISION_CONFLICT/);
+    const reviewed = savePropProtection(storage, selection, draft, 1, 1);
+    store = readPropProtectionStore(storage);
+    assert.equal(store.activeDraftScope, null);
+    assert.deepEqual(store.drafts, {});
+    assert.equal(reviewed.status, "VALIDATED");
+    assert.equal(reviewed.revision, 2);
+    assert.equal(reviewed.draft.dailyLoss.stop.custom, "4.30");
 });

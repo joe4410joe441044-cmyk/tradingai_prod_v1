@@ -26,6 +26,7 @@ import MoneyManagementPropSurvivalEditor, {
     MoneyManagementPropRiskPreview,
 } from "./MoneyManagementPropSurvivalEditor.jsx";
 import MoneyManagementPropContractCatalog from "./MoneyManagementPropContractCatalog.jsx";
+import { PropProtectionValidation } from "./MoneyManagementPropProtectionGuide.jsx";
 import MoneyManagementPropProtection, { PendingSelection } from "./MoneyManagementPropProtection.jsx";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
 
@@ -478,6 +479,7 @@ function PropConfigurationEditor({
 
     return (
         <div className="mm-prop-zones" data-prop-config-groups="phase3">
+            <PropProtectionValidation controller={propProtection} />
             <section className="mm-prop-tab-status" aria-label="MM status summary">
                 <h2>MM STATUS SUMMARY</h2>
                 <div className="mm-prop-status-summary" role="status">

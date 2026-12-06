@@ -93,3 +93,22 @@ Task 3 began at `429957e360d1bf5e11fece080e522f6040ae7b70`. The existing unstage
 
 - Vite built to a temporary output directory and all 1,834 frontend tests passed. Both isolated Chromium PROP regressions passed with zero mutating API requests, including decimal/slider synchronization, invalid STOP rejection, five-tab isolation, scope switching, draft decisions, reload, simulation and changed-rule review.
 - The pre-existing NORMAL Overview check at `dd-mm-ui-visual-acceptance.spec.js:185` failed on the same hidden element before and after Task 3. The Task 2 commit was the independent baseline.
+
+## Contract validation and safety guide / Task 4 of 6
+
+`TASK_ID=TRADINGAI-DD-PROP-CONTRACT-VALIDATION-EXPLANATION-4`
+
+`SPEC_ID=TRADINGAI-PROP-CHALLENGE-AUTO-CONFIG-PRE-BREACH-PROTECTION-V1`
+
+Task 4 began at `7ffe86f996eee7a5c127dad26c602c6ab14cb183`. The pre-existing unstaged `frontend/dist/index.html` change was preserved.
+
+- The adjacent guide uses the current catalog record for each loss rule and reacts to active AUTO/CUSTOM values and ON/OFF state. The desktop layout uses two columns, and the guide follows the inputs on smaller screens. Official rule status and purchased-contract applicability are independent. Sourced methods, reset, basis, source revision, fees, and evidence time are available beside the controls. Where the catalog has no verified details the guide uses UNKNOWN.
+- VALID and WARNING permit a local validated save against the supported public rule. INVALID rejects saving. UNVERIFIABLE can be saved as a local draft. An eligible STOP is positive and strictly below the verified public limit, leaves at least the configured buffer, and has a warning from zero up to but below the STOP. Remaining configured gap equals limit minus STOP. The Task 3 10%-of-limit policy and supported calculation methods are retained. A configured gap below the default buffer or a warning gap below the AUTO warning margin raises WARNING. Invalid inputs and source conflict show a persistent CRITICAL summary. OFF and draft-only status are contextual information.
+- The version-1 browser storage envelope reads Task 3 records as validated saves and adds a separate scoped DRAFT collection. Validated and draft saves have distinct revisions and active pointers. Saving a draft preserves the previous validated CUSTOM values. RESET TO SAVED restores the validated record when available. Updated rule fingerprints still preserve CUSTOM values and display REVIEW REQUIRED.
+- WARNING shows notification conditions as an unimplemented Runtime action. ENTRY BLOCK describes the candidate conditions for restricting new entries. POSITION PROTECTION explains why continued open-position exposure needs its own logic, with automated closing marked NOT IMPLEMENTED. Daily release references the verified reset and requires re-evaluation. Maximum loss release requires a rule and account re-evaluation independent of any daily reset. Actual STOP/release/restart authority is disconnected.
+- OVERVIEW and MONITORING separate the selected contract, saved protection, and unknown Runtime-effective settings. SIMULATION uses current draft values and their validation state. Actual loss headroom and breach thresholds remain UNKNOWN. ANALYSIS retains its existing availability states. No Runtime, order, or backend configuration mutation was introduced.
+
+### Verification
+
+- The isolated Vite build and all 1,836 frontend tests passed. The three isolated Chromium PROP regressions passed. They verified live explanations, official source and reset details, desktop and mobile layout, visible critical errors with collapsed controls, warning-allowed validated save, separate draft save and restore, Task 3 custom value preservation, the five tabs and zero mutating API requests.
+- The NORMAL Overview assertion for `.mm-before-after-primary` at `dd-mm-ui-visual-acceptance.spec.js:185` failed identically on the independent Task 3 baseline and after the change. Production and Canonical main were untouched.

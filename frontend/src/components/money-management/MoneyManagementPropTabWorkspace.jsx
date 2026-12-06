@@ -1,5 +1,6 @@
 import MoneyManagementPropChallengeWorkspace from "./MoneyManagementPropChallengeWorkspace.jsx";
 
+import { PropProtectionAuthoritySummary } from "./MoneyManagementPropProtectionGuide.jsx";
 import MoneyManagementPropProtection from "./MoneyManagementPropProtection.jsx";
 import { PropContractSummary } from "./MoneyManagementPropContractCatalog.jsx";
 import { formatContractRule, formatUsdAmount } from "../../features/money-management/view/propContractSelection.js";
@@ -86,7 +87,7 @@ const PROP_GROUPS = Object.freeze({
     ]),
 });
 
-function PropUnavailableWorkspace({ contract, tab }) {
+function PropUnavailableWorkspace({ contract, propProtection, tab }) {
     const title = tab === "ANALYSIS" ? "ANALYSIS & PROJECTION" : tab;
     const groups = PROP_GROUPS[tab];
     return (
@@ -96,6 +97,7 @@ function PropUnavailableWorkspace({ contract, tab }) {
             data-prop-screen={tab === "SIMULATION" ? undefined : tab}
             data-runtime-application="NOT_CONNECTED"
         >
+            {tab === "MONITORING" && <PropProtectionAuthoritySummary controller={propProtection} />}
             {tab !== "SIMULATION" && <PropContractSummary contract={contract} />}
 
             <section className="mm-prop-tab-status" aria-label={`${title} availability`}>
@@ -149,9 +151,9 @@ export default function MoneyManagementPropTabWorkspace({ contract, propProtecti
                     simulation={simulation}
                     survival={survival}
                 />
-                {simulation && <PropUnavailableWorkspace contract={contract} tab={tab} />}
+                {simulation && <PropUnavailableWorkspace contract={contract} propProtection={propProtection} tab={tab} />}
             </div>
         );
     }
-    return <PropUnavailableWorkspace contract={contract} tab={tab} />;
+    return <PropUnavailableWorkspace contract={contract} propProtection={propProtection} tab={tab} />;
 }

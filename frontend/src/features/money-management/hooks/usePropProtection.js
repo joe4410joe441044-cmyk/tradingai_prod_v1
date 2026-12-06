@@ -1,18 +1,23 @@
 import { useState } from "react";
 import { buildPropContractView, INITIAL_PROP_CONTRACT_SELECTION, updatePropContractSelection } from "../view/propContractSelection.js";
 import { buildPropProtection, createProtectionDraft, protectionScope } from "../view/propProtectionModel.js";
-import { PROP_PROTECTION_STORAGE_KEY, protectionRulesChanged, readPropProtectionStore, savePropProtection } from "../view/propProtectionStorage.js";
+import { PROP_PROTECTION_STORAGE_KEY, protectionDraftScope, protectionRulesChanged, readPropProtectionStore, savePropProtection, savePropProtectionDraft } from "../view/propProtectionStorage.js";
 
-function openEditor(selection = null) {
+function openEditor(selection = null, preferDraft = true) {
     try {
         const store = readPropProtectionStore(window.localStorage);
-        const next = updatePropContractSelection(selection ?? store.profiles[store.activeScope]?.selection ?? INITIAL_PROP_CONTRACT_SELECTION, {});
+        const active = store.drafts[store.activeDraftScope] ?? store.profiles[store.activeScope];
+        const next = updatePropContractSelection(selection ?? active?.selection ?? INITIAL_PROP_CONTRACT_SELECTION, {});
         const saved = store.profiles[protectionScope(buildPropContractView(next))] ?? null;
-        return { selection: saved?.selection ?? next, saved, draft: saved?.draft ?? createProtectionDraft(), message: null };
+        const savedDraft = store.drafts[protectionDraftScope(next)] ?? null;
+        const baseline = preferDraft ? savedDraft ?? saved : saved ?? savedDraft;
+        return { selection: baseline?.selection ?? next, saved, savedDraft, baseline, draft: baseline?.draft ?? createProtectionDraft(), message: null };
     } catch {
         return {
             selection: updatePropContractSelection(selection ?? INITIAL_PROP_CONTRACT_SELECTION, {}),
             saved: null,
+            savedDraft: null,
+            baseline: null,
             draft: createProtectionDraft(),
             message: "ブラウザ内の保護設定を読み込めませんでした。",
         };
@@ -25,14 +30,14 @@ export function usePropProtection() {
     const [saving, setSaving] = useState(false);
     const contract = buildPropContractView(editor.selection);
     const protection = buildPropProtection(contract, editor.draft);
-    const dirty = JSON.stringify(editor.draft) !== JSON.stringify(editor.saved?.draft ?? createProtectionDraft());
-    const selectionChanged = Boolean(editor.saved && editor.selection.purchaseDate !== editor.saved.selection.purchaseDate);
+    const dirty = JSON.stringify(editor.draft) !== JSON.stringify(editor.baseline?.draft ?? createProtectionDraft());
+    const selectionChanged = Boolean(editor.baseline && editor.selection.purchaseDate !== editor.baseline.selection.purchaseDate);
     const rulesChanged = protectionRulesChanged(editor.saved, protection);
 
     function select(changes) {
         if (saving || pending) return;
         const next = updatePropContractSelection(editor.selection, changes);
-        const scopeChanged = protectionScope(buildPropContractView(next)) !== protection.scope;
+        const scopeChanged = protectionDraftScope(next) !== protectionDraftScope(editor.selection);
         // Purchase date changes applicability in-place. Program/version/size/phase changes load a new editor.
         if (!scopeChanged) {
             setEditor({ ...editor, selection: next });
@@ -52,30 +57,32 @@ export function usePropProtection() {
 
     function reset() {
         if (saving || pending) return;
-        setEditor(openEditor(editor.saved?.selection ?? editor.selection));
+        setEditor(openEditor(editor.saved?.selection ?? editor.selection, false));
     }
 
     function discard() {
         if (saving || pending) return;
         setEditor((current) => ({
             ...current,
-            selection: current.saved?.selection ?? current.selection,
-            draft: current.saved?.draft ?? createProtectionDraft(),
+            selection: current.baseline?.selection ?? current.selection,
+            draft: current.baseline?.draft ?? createProtectionDraft(),
             message: null,
         }));
     }
 
     async function save(nextSelection = null) {
-        if (saving || !protection.valid) return;
+        if (saving || (!protection.valid && !protection.draftOnly)) return;
         setSaving(true);
         try {
-            const commit = () => savePropProtection(window.localStorage, editor.selection, editor.draft, editor.saved?.revision ?? 0);
-            const saved = globalThis.navigator?.locks
-                ? await navigator.locks.request(PROP_PROTECTION_STORAGE_KEY, commit)
-                : commit();
-            setEditor(nextSelection ? openEditor(nextSelection) : {
-                ...editor, saved, draft: saved.draft, message: "SAVED LOCALLY",
-            });
+            const commit = () => {
+                const draftRevision = editor.savedDraft?.revision ?? 0;
+                return protection.draftOnly
+                    ? savePropProtectionDraft(window.localStorage, editor.selection, editor.draft, draftRevision)
+                    : savePropProtection(window.localStorage, editor.selection, editor.draft, editor.saved?.revision ?? 0, draftRevision);
+            };
+            if (globalThis.navigator?.locks) await navigator.locks.request(PROP_PROTECTION_STORAGE_KEY, commit);
+            else commit();
+            setEditor(openEditor(nextSelection ?? editor.selection));
             setPending(null);
         } catch (error) {
             const message = error.message === "PROTECTION_REVISION_CONFLICT"

@@ -6,6 +6,9 @@ export const PROTECTION_ROWS = {
     maximumLossPerTrade: ["Max Loss per Trade Protection", "CLOSED_POSITION_NET_LOSS_VS_INITIAL_BALANCE"],
 };
 export const PROTECTION_FIELDS = ["stop", "warning", "buffer"];
+export const PROTECTION_VALIDATION = {
+    VALID: "VALID", WARNING: "WARNING", INVALID: "INVALID", UNVERIFIABLE: "UNVERIFIABLE",
+};
 
 export function protectionPoints(value) {
     if (typeof value !== "string" || !/^\d{1,3}(?:\.\d{1,2})?$/.test(value)) return null;
@@ -13,6 +16,10 @@ export function protectionPoints(value) {
 }
 
 export const formatProtectionPoints = (points) => points == null ? "UNKNOWN" : (points / 100).toFixed(2);
+
+export const formatProtectionRate = (points, field = "stop") => points == null
+    ? "UNKNOWN"
+    : `${formatProtectionPoints(points)}${field === "buffer" ? " pp" : "%"}`;
 
 export function createProtectionDraft() {
     return Object.fromEntries(Object.keys(PROTECTION_ROWS).map((id) => [id, {
@@ -53,14 +60,24 @@ function selectedPoints(setting, auto) {
 }
 
 function warningBefore(stop) {
-    if (stop == null || stop <= 1) return null;
+    if (stop == null || stop <= 0) return null;
     return stop - Math.ceil(stop * PROP_PROTECTION_POLICY.warningGapRatio / 100);
 }
 
 function calculateRow(rule, method, settings, blocked) {
     const limit = rule.status === "VERIFIED" && rule.unit === "%" ? protectionPoints(String(rule.value)) : null;
-    const usable = !blocked && limit != null && limit > 2 && method === rule.calculationMethod;
-    if (!usable) return { limit, status: rule.status, settings, auto: {}, selected: {}, errors: {}, remaining: null, usable };
+    const usable = !blocked && limit != null && limit > 1 && method === rule.calculationMethod;
+    if (!usable) {
+        const selected = Object.fromEntries(PROTECTION_FIELDS.map((field) => [field, selectedPoints(settings[field], null)]));
+        const errors = Object.fromEntries(PROTECTION_FIELDS.flatMap((field) => {
+            const { mode, custom } = settings[field];
+            return mode === "CUSTOM" && custom !== "" && (selected[field] == null || (field !== "warning" && selected[field] <= 0))
+                ? [[field, "下書きには小数2桁までの有効な数値を入力してください。"]]
+                : [];
+        }));
+        return { limit, status: rule.status, settings, auto: {}, selected, errors, remaining: null,
+            usable, validation: Object.keys(errors).length ? "INVALID" : "UNVERIFIABLE" };
+    }
 
     const autoBuffer = Math.ceil(limit * PROP_PROTECTION_POLICY.bufferRatio / 100);
     const autoStop = limit - autoBuffer;
@@ -78,15 +95,20 @@ function calculateRow(rule, method, settings, blocked) {
     } else if (remaining < buffer) {
         errors.stop = "STOPと契約上限の差が、設定した余裕幅を下回っています。";
     }
-    if (warning == null || warning <= 0 || stop == null || warning >= stop) {
-        errors.warning = "警告しきい値は0より大きく、STOP未満の数値を入力してください。";
+    if (warning == null || warning < 0 || stop == null || warning >= stop) {
+        errors.warning = "警告しきい値は0以上、STOP未満の数値を入力してください。";
     }
+    const narrowBuffer = remaining > 0 && remaining < autoBuffer;
+    const warningGap = warning == null || stop == null ? null : stop - warning;
+    const recommendedWarningGap = stop == null ? null : Math.ceil(stop * PROP_PROTECTION_POLICY.warningGapRatio / 100);
+    const narrowWarningGap = warningGap > 0 && warningGap < recommendedWarningGap;
+    const validation = Object.keys(errors).length ? "INVALID" : narrowBuffer || narrowWarningGap ? "WARNING" : "VALID";
 
     return {
         limit, status: rule.status, settings, usable, errors, remaining, selected: { stop, warning, buffer },
         auto: { stop: autoStop, warning: warningBefore(autoStop), buffer: autoBuffer },
         autoWithSettings: { stop: effectiveAutoStop, warning: effectiveAutoWarning, buffer: autoBuffer },
-        narrowBuffer: remaining > 0 && remaining < autoBuffer,
+        validation, narrowBuffer, warningGap, narrowWarningGap, recommendedWarningGap,
     };
 }
 
@@ -100,9 +122,15 @@ export function buildPropProtection(contract, draft) {
     const rows = Object.fromEntries(Object.entries(PROTECTION_ROWS)
         .filter(([id]) => id !== "maximumLossPerTrade" || !["UNKNOWN", "NOT_APPLICABLE"].includes(contract.rules[id].status))
         .map(([id, [, method]]) => [id, calculateRow(contract.rules[id], method, draft[id], blocked)]));
+    const outdated = Object.values(contract.rules).some((rule) =>
+        rule.status === "OUTDATED" || rule.evidence?.some((source) => source.status === "OUTDATED"));
+    const statuses = Object.values(rows).map((row) => row.validation);
+    const validation = [PROTECTION_VALIDATION.INVALID, PROTECTION_VALIDATION.UNVERIFIABLE, PROTECTION_VALIDATION.WARNING]
+        .find((status) => statuses.includes(status) || (status === "WARNING" && outdated)) ?? PROTECTION_VALIDATION.VALID;
     return {
-        scope, rows, blocked,
+        scope, rows, blocked, outdated, validation,
         fingerprint: protectionRuleFingerprint(contract),
-        valid: !blocked && Object.values(rows).every((row) => row.usable && Object.keys(row.errors).length === 0),
+        valid: validation === "VALID" || validation === "WARNING",
+        draftOnly: validation === "UNVERIFIABLE",
     };
 }
