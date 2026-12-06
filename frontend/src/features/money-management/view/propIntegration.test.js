@@ -45,6 +45,29 @@ test("historical Trial evidence and isolated PAPER runtime cannot supply current
     assert.equal(paid.lastSuccessfulRead, null);
     assert.equal(paid.selection.accountSize, 50000);
     assert.equal(paid.selection.phaseId, "verification");
+    assert.equal(trial.selectedContractContext, trial.selection);
+    assert.equal(trial.selectedContractContext.accountType, PROP_ACCOUNT_TYPES.TRIAL);
+    assert.equal(trial.dataQuality, "STALE");
+    assert.equal(trial.configurationStatus, "UNVERIFIABLE · DRAFT ONLY");
+    assert.equal(trial.savedLocally, false);
+    assert.equal(trial.runtimeApplied, false);
+    assert.equal(trial.referenceLimits, null);
+    assert.equal(trial.verifiedAccountContext.current, false);
+    assert.equal(trial.currentAccountData.currency, null);
+    assert.equal(paid.selectedContractContext.challengeId, "two-step");
+    assert.equal(paid.accountDataStatus, "UNVERIFIED");
+    assert.equal(paid.verifiedAccountContext, null);
+    assert.equal(paid.referenceLimits, null);
+    const saved = createPropIntegration({
+        ...source, accountType: PROP_ACCOUNT_TYPES.PAID, protection: buildPropProtection(contract(), createProtectionDraft()),
+        configuration: { saved: true, dirty: false, rulesChanged: false, validation: "VALID" },
+    });
+    assert.equal(saved.configurationStatus, "SAVED LOCALLY");
+    assert.equal(saved.validated, true);
+    assert.equal(saved.runtimeApplied, false);
+    assert.equal(saved.referenceLimits.authority, "PUBLIC_REFERENCE");
+    assert.equal(saved.referenceLimits.appliedToAccount, false);
+    assert.ok(saved.referenceLimits.dailyLoss > 0);
 });
 
 test("scenarios follow editable thresholds and OFF states, and keep cash notional hypothetical", () => {

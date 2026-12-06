@@ -213,3 +213,35 @@ Resume checked the existing worktree `/home/joe4410joe/tradingai_prod_v1.worktre
 `CANONICAL_MAIN_CHANGED=NO`
 
 `REAL_ORDER_EXECUTED=NO`
+
+## Task 6 full revalidation / R2
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK6-FULL-COMPLETION-R2`
+
+`TASK6_FULL_REVALIDATION=PASS` for the Money Management PROP UI contract. Live HyroTrader reads remain unverified, so account connection is not PASS.
+
+Baseline `746159d01c0701278cb126ab0ef5ec5e9c55eb82`. The pre-existing `frontend/dist/index.html` asset-pointer diff stayed unstaged. The production build used `/tmp/tradingai-dd-prop-task6-r2-build`.
+
+### Requirement matrix
+
+- Five tabs stay on one PROP context. Paid overview now carries `data-prop-screen="OVERVIEW"`.
+- Free Trial and Paid Challenge do not share protection drafts. Trial configuration stays UNVERIFIABLE and draft-only, with optional protection OFF. Returning to the paid editor restores the in-progress CUSTOM STOP.
+- `createPropIntegration` exposes `selectedContractContext`, `verifiedAccountContext`, `runtimeEffectiveContext`, contract rule status, data quality, configuration status, validation, saved-locally, validated, and `runtimeApplied=false`.
+- Historical Trial equity stays in the historical section. Current balance, equity, PnL, fees, floors, and buffers stay UNKNOWN. `currentLoss` is not a remaining buffer.
+- Paid loss limits shown beside those unknowns are `PUBLIC REFERENCE` and `appliedToAccount=false`.
+- Simulation keeps the local scenario controls and the existing paid risk graphs, and is labeled SIMULATION ONLY / NOT RUNTIME APPLIED. Reference cash is USD NOMINAL, not an observed account currency.
+- Account Status screens and backend routes were not changed. Work C can read `tradingai-prop-ui-context/v1` from `createPropIntegration`. No new backend route was added.
+
+### Tests
+
+- 27 related PROP view unit tests passed.
+- Playwright `dd-mm-ui-reorganization.spec.js` passed 4 tests, including the Trial/Paid round trip.
+- `dd-mm-ui-visual-acceptance.spec.js:185` still fails because `.mm-before-after-primary` is hidden. The same assertion failed before this revalidation. This change does not edit that NORMAL overview block.
+
+### Known limitations
+
+- Free Trial current MCP connection: UNVERIFIED. The 2026-11-28 read remains STALE historical evidence.
+- Paid Challenge current connection: UNVERIFIED.
+- `PROP_RUNTIME_APPLICATION=NOT_APPLIED`.
+- Production and canonical main were not changed. No order was sent.
+

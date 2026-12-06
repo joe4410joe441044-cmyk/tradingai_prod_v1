@@ -66,6 +66,12 @@ export default function MoneyManagementPage() {
         paidContract: contract,
         protection: propProtection.protection,
         scenario: propScenarios[propAccountType] ?? "normal",
+        configuration: {
+            saved: propProtection.saved,
+            dirty: propProtection.dirty,
+            rulesChanged: propProtection.rulesChanged,
+            validation: propProtection.protection?.validation,
+        },
         ...propReads,
     }) : null;
     const refresh = async () => {

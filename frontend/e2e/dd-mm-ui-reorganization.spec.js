@@ -345,11 +345,39 @@ test("Trial snapshots, paid scenarios and Runtime status stay in their own autho
     const monitor = page.getByRole("region", { name: "PROP account and runtime evidence" });
     await expect(monitor).toContainText("NOT_APPLIED");
     await expect(monitor.getByText("Current Equity", { exact: true }).locator("..")).toContainText("UNKNOWN");
+    const context = page.getByRole("region", { name: "HyroTrader account context" });
+    await expect(context).toContainText("HyroTrader");
+    await expect(context).toContainText("FREE TRIAL");
+    await expect(context).toContainText("UNVERIFIABLE");
+    await expect(context).toContainText("NOT RUNTIME APPLIED");
+    await expect(context).toContainText("STALE");
+    await expect(page.getByRole("textbox", { name: "Protection STOP", exact: true })).toHaveCount(0);
+    await openTab("overview");
+    await expect(page.getByRole("region", { name: "Free Trial protection summary" })).toContainText("NOT SAVED LOCALLY");
+    await openTab("simulation");
+    await expect(page.getByRole("region", { name: "PROP scenario simulation" })).toContainText("SIMULATION ONLY · NOT RUNTIME APPLIED");
+    await expect(page.getByRole("region", { name: "PROP scenario simulation" })).toContainText("UNKNOWN");
+    await openTab("monitoring");
+
     await switcher.getByRole("button", { name: "PAID CHALLENGE" }).click();
     await expect(historical).toHaveCount(0);
     await expect(monitor).not.toContainText("24,999.8");
+    await expect(context).toContainText("two-step");
+    await expect(context).toContainText("UNVERIFIED");
+    await expect(monitor).toContainText("PUBLIC REFERENCE");
+    for (const tab of tabs) {
+        await openTab(tab.toLowerCase());
+        await expect(page.locator(`[data-prop-screen="${tab}"]`)).toBeVisible();
+        await expect(page.getByText("24,999.8")).toHaveCount(0);
+    }
     await openTab("configuration");
     await expect(catalog.getByRole("combobox", { name: "Phase", exact: true })).toHaveValue("verification");
+    await expect(stop).toHaveValue("4.25");
+    await switcher.getByRole("button", { name: "FREE TRIAL" }).click();
+    await expect(page.getByRole("region", { name: "Free Trial protection configuration" })).toContainText("UNVERIFIABLE");
+    await expect(page.getByRole("textbox", { name: "Protection STOP", exact: true })).toHaveCount(0);
+    await switcher.getByRole("button", { name: "PAID CHALLENGE" }).click();
+    await openTab("configuration");
     await expect(stop).toHaveValue("4.25");
     expect(calls.filter(([method]) => method !== "GET")).toEqual([]);
     expect(calls.some(([, path]) => path === "/api/prop-accounts/hyro-trial/observation/read-model")).toBe(true);

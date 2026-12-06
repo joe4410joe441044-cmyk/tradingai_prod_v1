@@ -40,26 +40,65 @@ export function projectPropRuntime(payload) {
     return { status: "NOT_APPLIED", observed: true };
 }
 
-export function createPropIntegration({ accountType, paidContract, protection, history, runtime, scenario }) {
+function authorityView(trial, configuration) {
+    if (trial) return {
+        configurationStatus: "UNVERIFIABLE · DRAFT ONLY",
+        validationStatus: "UNVERIFIABLE",
+        savedLocally: false,
+        validated: false,
+    };
+    const validation = configuration?.validation ?? unknown;
+    const saved = Boolean(configuration?.saved);
+    const dirty = Boolean(configuration?.dirty);
+    const rulesChanged = Boolean(configuration?.rulesChanged);
+    let configurationStatus = "NO SAVED CONFIGURATION";
+    if (saved && rulesChanged) configurationStatus = "SAVED LOCALLY · REVIEW REQUIRED";
+    else if (saved && dirty) configurationStatus = "SAVED LOCALLY · UNSAVED CHANGES";
+    else if (saved) configurationStatus = "SAVED LOCALLY";
+    return {
+        configurationStatus,
+        validationStatus: validation,
+        savedLocally: saved && !dirty && !rulesChanged,
+        validated: saved && !dirty && !rulesChanged && (validation === "VALID" || validation === "WARNING"),
+    };
+}
+
+export function createPropIntegration({ accountType, paidContract, protection, history, runtime, scenario, configuration }) {
     const trial = accountType === PROP_ACCOUNT_TYPES.TRIAL;
     const contract = trial ? null : paidContract;
+    const selection = {
+        providerId: "hyrotrader", accountType,
+        challengeId: trial ? null : contract.program.id,
+        contractVersionId: contract?.version?.id ?? null,
+        accountSize: contract?.size?.amount ?? null,
+        accountCurrency: contract?.size?.denomination ?? null,
+        phaseId: contract?.phase.id ?? null,
+        propAccountId: null,
+    };
+    const accountDataStatus = trial ? (history ? history.freshness : unknown) : "UNVERIFIED";
     return {
         schemaVersion: "tradingai-prop-ui-context/v1",
         connectionStatus: "NOT_CONNECTED",
-        selection: {
-            providerId: "hyrotrader", accountType,
-            challengeId: trial ? null : contract.program.id,
-            contractVersionId: contract?.version?.id ?? null,
-            accountSize: contract?.size?.amount ?? null,
-            accountCurrency: contract?.size?.denomination ?? null,
-            phaseId: contract?.phase.id ?? null,
-            propAccountId: null,
-        },
-        verifiedAccountContext: trial && history ? { kind: "HISTORICAL_TRIAL", observedAt: history.observedAt } : null,
+        selection,
+        selectedContractContext: selection,
+        verifiedAccountContext: trial && history ? {
+            kind: "HISTORICAL_TRIAL", observedAt: history.observedAt, freshness: history.freshness, current: false,
+        } : null,
         runtimeEffectiveContext: null,
-        currentAccountData: { balance: null, equity: null, realizedPnl: null, unrealizedPnl: null, fees: null },
+        currentAccountData: {
+            balance: null, equity: null, realizedPnl: null, unrealizedPnl: null, fees: null, currency: null,
+        },
         contractRuleStatus: contract ? "PUBLIC_REFERENCE · UNVERIFIED CONTRACT" : "UNVERIFIED",
-        accountDataStatus: trial && history ? history.freshness : "UNKNOWN",
+        accountDataStatus,
+        dataQuality: accountDataStatus,
+        ...authorityView(trial, configuration),
+        runtimeApplied: false,
+        referenceLimits: !contract || !protection ? null : {
+            authority: "PUBLIC_REFERENCE",
+            appliedToAccount: false,
+            dailyLoss: protection.rows?.dailyLoss?.limit ?? null,
+            maximumLoss: protection.rows?.maximumLoss?.limit ?? null,
+        },
         lastSuccessfulRead: trial ? history?.observedAt ?? null : null,
         runtimeApplicationStatus: runtime.status,
         warningState: unknown, entryBlockState: unknown, positionProtectionState: unknown,

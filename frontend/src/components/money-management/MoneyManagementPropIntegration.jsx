@@ -4,6 +4,10 @@ import { formatProtectionRate } from "../../features/money-management/view/propP
 import { PROP_ACCOUNT_TYPES, PROP_SCENARIOS } from "../../features/money-management/view/propIntegration.js";
 import { formatDecimalDisplay, formatObservedAtJst } from "../../features/prop-accounts/hyroObservationViewModel.js";
 
+function formatReferenceLimit(points) {
+    return points == null ? null : `${formatProtectionRate(points)} · PUBLIC REFERENCE`;
+}
+
 function Facts({ values }) {
     return <dl className="mm-prop-catalog__grid">
         {values.map(([label, value]) => (
@@ -27,14 +31,22 @@ export function PropAccountScope({ context, onChange }) {
                 </div>
             </div>
             <Facts values={[
+                ["Provider", "HyroTrader"],
+                ["Account Type", selection.accountType],
                 ["Selected Challenge", selection.challengeId ?? "Trial · ID UNKNOWN"],
                 ["Contract Version", selection.contractVersionId],
                 ["Account Size", formatAccountSize(selection.accountSize)],
-                ["Account Currency", selection.accountCurrency],
+                ["Account Currency", selection.accountCurrency ?? "UNVERIFIED"],
                 ["Phase", selection.phaseId],
+                ["Account ID", selection.propAccountId],
                 ["Account Connection", context.connectionStatus],
-                ["Data Quality", context.accountDataStatus],
+                ["Data Quality", context.dataQuality],
                 ["Contract Rules", context.contractRuleStatus],
+                ["Configuration Status", context.configurationStatus],
+                ["Validation", context.validationStatus],
+                ["Saved Locally", context.savedLocally ? "SAVED LOCALLY" : "NOT SAVED LOCALLY"],
+                ["Validated", context.validated ? "VALIDATED" : "NOT VALIDATED"],
+                ["Runtime Applied", "NOT RUNTIME APPLIED"],
                 ["Runtime Application", context.runtimeApplicationStatus],
             ]} />
             <p>選択中の参照契約です。Hyro Terminalの読取にはサーバー側のAgent Tokenと対象口座の照合が必要です。</p>
@@ -64,11 +76,14 @@ export function PropMonitoringEvidence({ context }) {
             <h2>ACCOUNT DATA &amp; RUNTIME</h2>
             <Facts values={[
                 ["Current Account Identity", context.selection.propAccountId],
+                ["Connection Status", context.connectionStatus],
                 ["Last Successful Read", context.lastSuccessfulRead ? formatObservedAtJst(context.lastSuccessfulRead) : null],
                 ["Data Freshness", context.accountDataStatus],
                 ["Balance", context.currentAccountData.balance], ["Current Equity", context.currentAccountData.equity],
                 ["Realized PnL", context.currentAccountData.realizedPnl], ["Unrealized PnL", context.currentAccountData.unrealizedPnl],
                 ["Fees", context.currentAccountData.fees],
+                ["Daily Loss Limit", formatReferenceLimit(context.referenceLimits?.dailyLoss)],
+                ["Max Loss Limit", formatReferenceLimit(context.referenceLimits?.maximumLoss)],
                 ["Daily Loss Floor", null], ["Maximum Loss Floor", null],
                 ["Remaining Daily Buffer", null], ["Remaining Maximum Buffer", null],
                 ["Runtime Application", context.runtimeApplicationStatus],
@@ -76,6 +91,7 @@ export function PropMonitoringEvidence({ context }) {
                 ["POSITION PROTECTION STATE", context.positionProtectionState],
                 ["STOP REASON", null], ["RELEASE CONDITION", null], ["RESTART ELIGIBILITY", null],
             ]} />
+            <p>上限率は公開参照です。損失下限と残バッファは未観測のため、現在の保護余力には使いません。</p>
             {context.selection.accountType === PROP_ACCOUNT_TYPES.TRIAL
                 ? <TrialHistory history={context.history} />
                 : <p>有料プログラムの公開式では、日次下限は日初Equity − 初期残高 × 日次上限率、最大損失下限は初期残高 − 初期残高 × 最大損失率です。個別契約への適用は未確認です。</p>}
@@ -104,7 +120,7 @@ export function PropScenarioPreview({ context, protection, onScenarioChange }) {
                 ["Safety Buffer", formatProtectionRate(row?.selected.buffer, "buffer")],
                 ["Warning Threshold", formatProtectionRate(row?.selected.warning)],
                 ["Simulated Loss", scenario.loss],
-                ["Reference Amount", formatUsdAmount(scenario.referenceAmount)],
+                ["Reference Amount", scenario.referenceAmount == null ? null : `${formatUsdAmount(scenario.referenceAmount)} · USD NOMINAL`],
                 ["Warning", scenario.warning], ["Entry Block", scenario.entry], ["Position Protection", scenario.position],
             ]} />
             {scenario.loss && row?.limit > 0 && <div className="mm-prop-scenario-tracks" aria-label="Simulated threshold comparison">
@@ -126,6 +142,7 @@ export function PropAnalysisEvidence({ context, protection }) {
         <section className="mm-prop-tab-status" aria-label="PROP data quality and analysis">
             <h2>DATA QUALITY &amp; PROTECTION ANALYSIS</h2>
             <Facts values={[
+                ["Data Quality", context.dataQuality],
                 ["Account Data", context.accountDataStatus],
                 ["Contract Verification", context.contractRuleStatus],
                 ["Daily Contract Limit", formatProtectionRate(daily?.limit)],
@@ -154,8 +171,13 @@ export function PropOverviewProtection({ context, controller }) {
             <h2>PROTECTION SUMMARY</h2>
             <Facts values={[
                 ["Local Configuration", controller.saved ? `SAVED LOCALLY · REV ${controller.saved.revision}` : "NO SAVED CONFIGURATION"],
+                ["Saved Locally", context.savedLocally ? "SAVED LOCALLY" : "NOT SAVED LOCALLY"],
+                ["Validated", context.validated ? "VALIDATED" : context.validationStatus],
                 ["Verification", controller.rulesChanged ? "REVIEW REQUIRED" : controller.protection.validation],
+                ["Runtime Applied", "NOT RUNTIME APPLIED"],
                 ["Runtime Application", context.runtimeApplicationStatus],
+                ["Release Condition", "日次は00:00 UTCの基準更新後。最大損失は個別再評価。Runtime未適用。"],
+                ["Restart Condition", "RUNTIME NOT APPLIED"],
             ]} />
             {Object.entries(controller.protection.rows).map(([id, row]) => <p key={id}>
                 {id === "dailyLoss" ? "日次損失" : id === "maximumLoss" ? "最大損失" : "1取引損失"}
@@ -175,7 +197,19 @@ export function PropTrialWorkspace({ tab, context, onScenarioChange }) {
     return (
         <div className="mm-prop-tab-workspace" data-prop-screen={tab} data-profile="PROP_CHALLENGE">
             {tab === "OVERVIEW" && <>
-                <p>保護設定 · UNVERIFIABLE ／ OPTIONAL PROTECTION · OFF</p>
+                <section className="mm-prop-tab-status" aria-label="Free Trial protection summary">
+                    <h2>PROTECTION SUMMARY</h2>
+                    <Facts values={[
+                        ["Configuration Status", context.configurationStatus],
+                        ["Saved Locally", "NOT SAVED LOCALLY"],
+                        ["Validated", "UNVERIFIABLE"],
+                        ["Runtime Applied", "NOT RUNTIME APPLIED"],
+                        ["Optional Protection", "OFF"],
+                        ["Release Condition", null],
+                        ["Restart Condition", null],
+                    ]} />
+                    <p>Trialの契約は未確認です。有料Challengeの保護値はここへコピーしません。</p>
+                </section>
                 <TrialHistory history={context.history} />
             </>}
             {tab === "CONFIGURATION" && <section className="mm-prop-tab-status" aria-label="Free Trial protection configuration">
