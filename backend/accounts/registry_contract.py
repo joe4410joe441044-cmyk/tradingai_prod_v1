@@ -19,6 +19,7 @@ from .models import (
     PropProgram,
 )
 from .registry_models import (
+    AccountRegistryRecord,
     CredentialBundleReference,
     ExternalAccountBinding,
     ExternalBindingEnvironment,
@@ -156,6 +157,42 @@ class RegistryLookupStatus(str, Enum):
     FOUND = "FOUND"
     NOT_FOUND = "NOT_FOUND"
     INVALID = "INVALID"
+
+
+class RegistryListStatus(str, Enum):
+    AVAILABLE = "AVAILABLE"
+    NOT_INITIALIZED = "NOT_INITIALIZED"
+    INVALID = "INVALID"
+
+
+@dataclass(frozen=True)
+class AccountListResult:
+    """Read-only projection of every registry record, active and retired.
+
+    The result is a pure read of the durable snapshot.  It never selects a
+    "current" account, never omits retired/disabled records, and never
+    reinterprets lifecycle state.  ``records`` preserves registry order.
+    """
+
+    status: RegistryListStatus
+    registry_revision: int
+    records: tuple[AccountRegistryRecord, ...] = ()
+
+    def __post_init__(self) -> None:
+        try:
+            status = RegistryListStatus(self.status)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("unknown registry list status") from exc
+        object.__setattr__(self, "status", status)
+        _registry_revision(self.registry_revision)
+        if not isinstance(self.records, tuple) or not all(
+            isinstance(item, AccountRegistryRecord) for item in self.records
+        ):
+            raise TypeError("records must be a tuple of AccountRegistryRecord")
+        if status is RegistryListStatus.AVAILABLE and self.registry_revision < 1:
+            raise ValueError("AVAILABLE list requires a positive registry revision")
+        if status is not RegistryListStatus.AVAILABLE and self.records:
+            raise ValueError("non-AVAILABLE list must not contain records")
 
 
 class RegistryRegistrationStatus(str, Enum):

@@ -32,10 +32,12 @@ from .models import (
     ExecutionVenue,
 )
 from .registry_contract import (
+    AccountListResult,
     AccountLookupResult,
     AccountRegistrationDraft,
     AccountRegistrationResult,
     RegistryFailureCode,
+    RegistryListStatus,
     RegistryLookupStatus,
     RegistryOperationLookupStatus,
     RegistryOperationReceipt,
@@ -690,6 +692,29 @@ class DurableAccountRegistry:
             RegistryLookupStatus.FOUND if record else RegistryLookupStatus.NOT_FOUND,
             record.identity if record else None,
             snapshot.registry_revision,
+        )
+
+    def list(
+        self, *, expected_registry_revision: Optional[int] = None
+    ) -> AccountListResult:
+        """Return every record in durable order without side effects.
+
+        A missing store is ``NOT_INITIALIZED``; any other unreadable state is
+        ``INVALID``.  The result never filters by lifecycle, so retired and
+        disabled records remain visible to the caller for archive handling.
+        """
+        loaded = self.store.load()
+        if loaded.status is RegistryLoadStatus.MISSING:
+            return AccountListResult(RegistryListStatus.NOT_INITIALIZED, 0)
+        if loaded.status is not RegistryLoadStatus.VALID:
+            return AccountListResult(RegistryListStatus.INVALID, 0)
+        snapshot = loaded.snapshot
+        if expected_registry_revision is not None and snapshot.registry_revision != expected_registry_revision:
+            return AccountListResult(RegistryListStatus.INVALID, snapshot.registry_revision)
+        return AccountListResult(
+            RegistryListStatus.AVAILABLE,
+            snapshot.registry_revision,
+            snapshot.records,
         )
 
     def register(
