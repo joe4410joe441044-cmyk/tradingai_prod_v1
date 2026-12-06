@@ -21,7 +21,9 @@ from backend.accounts.models import (
     PropProgram,
 )
 from backend.execution.adapter_contracts import (
+    AdapterCapabilities,
     BoundExecutionRequest,
+    CapabilityState,
     ExecutionIntent,
     ExecutionOperation,
     OrderSide,
@@ -314,6 +316,29 @@ from backend.prop_trading.hyro_strategy_order_bridge import (  # noqa: E402
 )
 
 
+def _confirmed_capabilities():
+    """Confirmed capabilities so cycle tests exercise the send mechanics.
+
+    The production default stays fail-closed (stop_order=UNSUPPORTED /
+    fills_read=UNKNOWN), which is covered by dedicated HIGH-1 tests.
+    """
+    return AdapterCapabilities(
+        account_read=CapabilityState.SUPPORTED,
+        positions_read=CapabilityState.SUPPORTED,
+        orders_read=CapabilityState.SUPPORTED,
+        fills_read=CapabilityState.SUPPORTED,
+        order_submit=CapabilityState.SUPPORTED,
+        order_cancel=CapabilityState.SUPPORTED,
+        reduce_only=CapabilityState.SUPPORTED,
+        stop_order=CapabilityState.SUPPORTED,
+        client_order_id_lookup=CapabilityState.SUPPORTED,
+        idempotent_submit=CapabilityState.SUPPORTED,
+        instrument_rules=CapabilityState.SUPPORTED,
+        server_time=CapabilityState.SUPPORTED,
+        rule_snapshot_read=CapabilityState.SUPPORTED,
+    )
+
+
 class FixturePort:
     def __init__(self, transport, observations):
         self.transport = transport
@@ -326,6 +351,7 @@ class FixturePort:
         self.mcp.start()
         self.execution = HyroExecutionAdapter(
             self.mcp, _identity(), trial_public_id=TRIAL, clock=lambda: NOW,
+            capabilities=_confirmed_capabilities(),
         )
 
     def list_symbols(self):

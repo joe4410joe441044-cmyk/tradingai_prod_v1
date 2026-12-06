@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.execution.adapter_contracts import AdapterCapabilities, CapabilityState
 from backend.prop_trading.hyro_market_strategy_cycle import (
     UNIVERSE_PARTIAL,
     UNIVERSE_RESTRICTED,
@@ -38,6 +39,29 @@ NOW = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
 TRIAL = "fixture-trial"
 STAGE = "fixture-stage"
 BINDING = "697e0f4443472051103b2d11a739ed63"
+
+
+def _confirmed_capabilities():
+    """Confirmed capabilities so synthetic-cycle tests exercise the send path.
+
+    The production default stays fail-closed (stop_order=UNSUPPORTED /
+    fills_read=UNKNOWN), which is covered by dedicated HIGH-1 tests.
+    """
+    return AdapterCapabilities(
+        account_read=CapabilityState.SUPPORTED,
+        positions_read=CapabilityState.SUPPORTED,
+        orders_read=CapabilityState.SUPPORTED,
+        fills_read=CapabilityState.SUPPORTED,
+        order_submit=CapabilityState.SUPPORTED,
+        order_cancel=CapabilityState.SUPPORTED,
+        reduce_only=CapabilityState.SUPPORTED,
+        stop_order=CapabilityState.SUPPORTED,
+        client_order_id_lookup=CapabilityState.SUPPORTED,
+        idempotent_submit=CapabilityState.SUPPORTED,
+        instrument_rules=CapabilityState.SUPPORTED,
+        server_time=CapabilityState.SUPPORTED,
+        rule_snapshot_read=CapabilityState.SUPPORTED,
+    )
 
 
 def _features_long():
@@ -130,6 +154,7 @@ def _deps(tmp_path, fixture, *, session_mode, clock=lambda: NOW):
     return build_dependencies_from_fixture(
         fixture, session_mode=session_mode,
         store=SessionStore(tmp_path / "sessions"), clock=clock,
+        capabilities=_confirmed_capabilities(),
     )
 
 

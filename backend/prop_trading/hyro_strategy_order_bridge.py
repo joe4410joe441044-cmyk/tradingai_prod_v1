@@ -46,11 +46,56 @@ from backend.execution.hyro_mcp_trading_adapter import (
     HyroFillState,
     HyroMcpTradingAdapter,
     HyroOrderState,
+    HyroRuntimeState,
     HyroStrategyOrder,
     HyroTradingError,
 )
 
 HYRO_VENUE = "HYRO_MCP"
+
+
+def hyro_default_capabilities() -> AdapterCapabilities:
+    """Fail-closed capability declaration for the HYRO_MCP simulation.
+
+    Order submission and reads are inventoried.  Fill correlation, idempotency
+    and reduce-only automation are deliberately UNKNOWN, and protective
+    stop orders are UNSUPPORTED, so a new entry stays blocked until a caller
+    supplies an independently confirmed capability set.
+    """
+    return AdapterCapabilities(
+        account_read=CapabilityState.SUPPORTED,
+        positions_read=CapabilityState.SUPPORTED,
+        orders_read=CapabilityState.SUPPORTED,
+        fills_read=CapabilityState.UNKNOWN,
+        order_submit=CapabilityState.SUPPORTED,
+        order_cancel=CapabilityState.SUPPORTED,
+        reduce_only=CapabilityState.UNKNOWN,
+        stop_order=CapabilityState.UNSUPPORTED,
+        client_order_id_lookup=CapabilityState.UNKNOWN,
+        idempotent_submit=CapabilityState.UNKNOWN,
+        instrument_rules=CapabilityState.SUPPORTED,
+        server_time=CapabilityState.UNKNOWN,
+        rule_snapshot_read=CapabilityState.UNKNOWN,
+    )
+
+
+def entry_protection_code(capabilities: AdapterCapabilities) -> AdapterErrorCode | None:
+    """Fail-closed gate for a new ENTRY lacking protective / fill evidence.
+
+    Returns the rejection code when a new entry is not protected; returns
+    ``None`` when a protective order and fill confirmation are both supported.
+    Evaluated at every final send boundary so even an explicit automation
+    start cannot authorise an unprotected entry.
+    """
+    if capabilities.stop_order is CapabilityState.UNSUPPORTED:
+        return AdapterErrorCode.UNSUPPORTED_CAPABILITY
+    if capabilities.stop_order is not CapabilityState.SUPPORTED:
+        return AdapterErrorCode.CAPABILITY_UNKNOWN
+    if capabilities.fills_read is CapabilityState.UNSUPPORTED:
+        return AdapterErrorCode.UNSUPPORTED_CAPABILITY
+    if capabilities.fills_read is not CapabilityState.SUPPORTED:
+        return AdapterErrorCode.CAPABILITY_UNKNOWN
+    return None
 
 
 class HyroAccountBindingError(ValueError):
@@ -67,6 +112,7 @@ class HyroExecutionAdapter:
         *,
         trial_public_id: str,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        capabilities: AdapterCapabilities | None = None,
     ) -> None:
         if not isinstance(identity, AccountIdentity):
             raise HyroAccountBindingError("HYRO_ACCOUNT_IDENTITY_REQUIRED")
@@ -82,6 +128,10 @@ class HyroExecutionAdapter:
         self._binding = AdapterBinding(identity, TRADING_TOKEN_ENV)
         self._trial_public_id = trial_public_id
         self._clock = clock
+        # An explicit capability set may only be supplied by a caller that has
+        # independently confirmed the capabilities (never inferred).  Absent
+        # that confirmation the bridge stays fail-closed for new entries.
+        self._capabilities = capabilities
 
     @property
     def binding(self) -> AdapterBinding:
@@ -89,23 +139,9 @@ class HyroExecutionAdapter:
 
     @property
     def capabilities(self) -> AdapterCapabilities:
-        # Order submission and reads are inventoried.  Fill correlation,
-        # idempotency and reduce-only automation are deliberately UNKNOWN.
-        return AdapterCapabilities(
-            account_read=CapabilityState.SUPPORTED,
-            positions_read=CapabilityState.SUPPORTED,
-            orders_read=CapabilityState.SUPPORTED,
-            fills_read=CapabilityState.UNKNOWN,
-            order_submit=CapabilityState.SUPPORTED,
-            order_cancel=CapabilityState.SUPPORTED,
-            reduce_only=CapabilityState.UNKNOWN,
-            stop_order=CapabilityState.UNSUPPORTED,
-            client_order_id_lookup=CapabilityState.UNKNOWN,
-            idempotent_submit=CapabilityState.UNKNOWN,
-            instrument_rules=CapabilityState.SUPPORTED,
-            server_time=CapabilityState.UNKNOWN,
-            rule_snapshot_read=CapabilityState.UNKNOWN,
-        )
+        if self._capabilities is not None:
+            return self._capabilities
+        return hyro_default_capabilities()
 
     def submit_order(self, request: BoundExecutionRequest) -> BoundExecutionResult:
         if not isinstance(request, BoundExecutionRequest):
@@ -130,6 +166,22 @@ class HyroExecutionAdapter:
                 request,
                 AdapterResultStatus.REJECTED,
                 AdapterErrorCode.UNSUPPORTED_CAPABILITY,
+            )
+        # HIGH-1 (unprotected entry): even after an explicit automation start,
+        # a new ENTRY must not cross the send boundary unless a protective
+        # order and fill confirmation are both confirmed supported.
+        protection_code = entry_protection_code(self.capabilities)
+        if protection_code is not None:
+            return self._failure(
+                request, AdapterResultStatus.REJECTED, protection_code,
+            )
+        # HIGH-3 (authority bypass): re-validate current adapter authority at
+        # this internal boundary. STOP / authority revocation leaves the
+        # adapter non-RUNNING and must reject new entries here.
+        if self._adapter.state is not HyroRuntimeState.RUNNING:
+            return self._failure(
+                request, AdapterResultStatus.REJECTED,
+                AdapterErrorCode.PERMISSION_DENIED,
             )
         try:
             hyro_order = HyroStrategyOrder(

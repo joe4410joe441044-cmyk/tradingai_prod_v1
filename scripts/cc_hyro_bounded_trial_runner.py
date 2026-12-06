@@ -23,6 +23,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from backend.bot_manager.bot_manager import BotManager
+from backend.execution.adapter_contracts import AdapterCapabilities
 from backend.execution.hyro_mcp_http_transport import (
     HYRO_OFFICIAL_MCP_ENDPOINT,
     HyroMcpHttpConfig,
@@ -155,6 +156,7 @@ class NormalBotManagerDriver:
     def __init__(
         self, *, preflight: Preflight, transport, trial_id: str,
         entry_guard=None, mm_config_provider=None,
+        capabilities: AdapterCapabilities | None = None,
     ) -> None:
         self.preflight = preflight
         # Defaults preserve the historical one-cycle acceptance behaviour.  A
@@ -163,12 +165,15 @@ class NormalBotManagerDriver:
         self._entry_guard = entry_guard or _allow_entry
         self._mm_config_provider = mm_config_provider or self._mm_config
         self.manager = BotManager()
+        # Absent an independently confirmed capability set the driver stays
+        # fail-closed: the shared-contract adapter rejects unprotected entries.
         self.service = HyroAutomationService(
             adapter=HyroMcpTradingAdapter(
                 config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", trial_id),
                 transport_factory=lambda _config: transport,
             ),
             config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", trial_id),
+            capabilities=capabilities,
         )
         self._stopped = False
 

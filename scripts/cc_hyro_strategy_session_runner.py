@@ -485,6 +485,7 @@ def build_dependencies_from_fixture(
     session_mode: str,
     store: SessionStore | None = None,
     clock=lambda: datetime.now(timezone.utc),
+    capabilities=None,
 ) -> StrategySessionDependencies:
     transport = FixtureTransport(fixture)
     trial = str(fixture.get("trialPublicId") or "fixture-trial")
@@ -566,6 +567,7 @@ def build_dependencies_from_fixture(
     ports = HyroStrategySessionPorts(
         transport=wrapped, trial_public_id=trial, identity=identity,
         producer=producer, clock=clock, allow_mutations=mutable,
+        capabilities=capabilities,
     )
     return StrategySessionDependencies(
         store=store or SessionStore(STRATEGY_SESSION_ROOT),

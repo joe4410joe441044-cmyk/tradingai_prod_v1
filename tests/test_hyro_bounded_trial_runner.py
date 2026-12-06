@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.prop_trading.hyro_bounded_trial_runner import AttemptJournal, BoundedTrialCoordinator, BoundedTrialError, CloseAttemptJournal, OwnerRunLock, cycle_client_order_id, target_binding_key, unresolved_prior_execution, validate_execution_id
+from backend.execution.adapter_contracts import AdapterCapabilities, CapabilityState
 from backend.execution.hyro_mcp_http_transport import HyroMcpErrorClassification, HyroMcpHttpError
 from scripts import cc_hyro_bounded_trial_runner as runner_script
 from scripts.cc_hyro_bounded_trial_runner import NormalBotManagerDriver
@@ -16,6 +17,29 @@ NOW = datetime(2026, 11, 18, tzinfo=timezone.utc)
 EXPIRY = datetime(2026, 11, 19, tzinfo=timezone.utc)
 TRIAL, STAGE = "trial-fixture", "stage-fixture"
 EXEC_TEST_ID = "hyro-exec-test-0001"
+
+
+def confirmed_capabilities():
+    """Confirmed capabilities so the real-driver test exercises the send path.
+
+    The production default stays fail-closed (stop_order=UNSUPPORTED /
+    fills_read=UNKNOWN), which is covered by dedicated HIGH-1 tests.
+    """
+    return AdapterCapabilities(
+        account_read=CapabilityState.SUPPORTED,
+        positions_read=CapabilityState.SUPPORTED,
+        orders_read=CapabilityState.SUPPORTED,
+        fills_read=CapabilityState.SUPPORTED,
+        order_submit=CapabilityState.SUPPORTED,
+        order_cancel=CapabilityState.SUPPORTED,
+        reduce_only=CapabilityState.SUPPORTED,
+        stop_order=CapabilityState.SUPPORTED,
+        client_order_id_lookup=CapabilityState.SUPPORTED,
+        idempotent_submit=CapabilityState.SUPPORTED,
+        instrument_rules=CapabilityState.SUPPORTED,
+        server_time=CapabilityState.SUPPORTED,
+        rule_snapshot_read=CapabilityState.SUPPORTED,
+    )
 
 
 class Transport:
@@ -412,6 +436,7 @@ def test_real_runner_driver_uses_normal_manager_path_once():
         clock=lambda: NOW,
         driver_factory=lambda preflight: NormalBotManagerDriver(
             preflight=preflight, transport=transport, trial_id=TRIAL,
+            capabilities=confirmed_capabilities(),
         ),
     )
     result = coordinator.run()

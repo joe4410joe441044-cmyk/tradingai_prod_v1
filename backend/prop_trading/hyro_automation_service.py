@@ -17,8 +17,11 @@ from backend.accounts.models import (
     PropPhase,
     PropProgram,
 )
+from backend.execution.adapter_contracts import AdapterCapabilities, AdapterErrorCode
 from backend.execution.hyro_mcp_trading_adapter import (
     HyroMcpTradingAdapter,
+    HyroOrderResult,
+    HyroOrderState,
     HyroRuntimeState,
     HyroStrategyOrder,
     HyroTradingConfig,
@@ -37,10 +40,15 @@ class HyroAutomationService:
         *,
         adapter: HyroMcpTradingAdapter | None = None,
         config: HyroTradingConfig | None = None,
+        capabilities: AdapterCapabilities | None = None,
     ) -> None:
         self._config = config or HyroTradingConfig.from_environment()
         self._adapter = adapter or HyroMcpTradingAdapter(config=self._config)
         self._lock = RLock()
+        # Absent an independently confirmed capability set the service stays
+        # fail-closed: the shared-contract adapter it builds rejects new
+        # entries at the final send boundary.
+        self._capabilities = capabilities
         self._bound_manager = None
         self._bound_engine = None
         self._bound_sink = None
@@ -160,9 +168,32 @@ class HyroAutomationService:
             return self.status()
 
     def submit_strategy_order(self, intent: HyroStrategyOrder):
-        """Internal BOT/MANUAL-common ingress; never exposed to the browser."""
+        """Internal BOT/MANUAL-common ingress; never exposed to the browser.
+
+        Enforces the same fail-closed protection gate as the shared-contract
+        adapter so no internal entry can bypass the HIGH-1/HIGH-3 barrier.
+        """
+
+        from backend.prop_trading.hyro_strategy_order_bridge import (
+            entry_protection_code,
+            hyro_default_capabilities,
+        )
 
         with self._lock:
+            protection_code = entry_protection_code(
+                self._capabilities or hyro_default_capabilities()
+            )
+            if protection_code is not None:
+                return HyroOrderResult(
+                    client_order_id=intent.client_order_id,
+                    state=HyroOrderState.REJECTED,
+                    safe_code=(
+                        "HYRO_ENTRY_UNPROTECTED"
+                        if protection_code is AdapterErrorCode.UNSUPPORTED_CAPABILITY
+                        else "HYRO_ENTRY_CAPABILITY_UNCONFIRMED"
+                    ),
+                    observed_at=datetime.now(timezone.utc),
+                )
             return self._adapter.submit_strategy_order(intent)
 
     def build_execution_adapter(self, identity: AccountIdentity):
@@ -176,6 +207,7 @@ class HyroAutomationService:
             self._adapter,
             identity,
             trial_public_id=self._config.trial_public_id or "",
+            capabilities=self._capabilities,
         )
 
     def install_engine_route(

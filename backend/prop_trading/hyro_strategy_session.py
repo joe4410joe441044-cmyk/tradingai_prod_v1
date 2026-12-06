@@ -27,6 +27,7 @@ from decimal import Decimal
 from typing import Any, Callable, Mapping, Sequence
 
 from backend.execution.adapter_contracts import (
+    AdapterCapabilities,
     BoundExecutionRequest,
     ExecutionIntent,
     ExecutionOperation,
@@ -261,6 +262,7 @@ class HyroStrategySessionPorts(CycleExecutionPort):
         producer: MarketDataProducer,
         clock: Callable[[], datetime],
         allow_mutations: bool,
+        capabilities: AdapterCapabilities | None = None,
     ) -> None:
         self.transport = transport
         self.trial_public_id = trial_public_id
@@ -276,6 +278,7 @@ class HyroStrategySessionPorts(CycleExecutionPort):
         )
         self._execution = HyroExecutionAdapter(
             self._mcp, identity, trial_public_id=trial_public_id, clock=clock,
+            capabilities=capabilities,
         )
 
     def start(self) -> None:

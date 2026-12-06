@@ -24,7 +24,9 @@ from backend.accounts.models import (
     PropProgram,
 )
 from backend.execution.adapter_contracts import (
+    AdapterCapabilities,
     BoundExecutionRequest,
+    CapabilityState,
     ExecutionIntent,
     ExecutionOperation,
     OrderSide,
@@ -166,6 +168,29 @@ class PriceManager:
         return self.price
 
 
+def confirmed_capabilities():
+    """Capabilities a caller may only claim after independent confirmation.
+
+    Tests use this to exercise the send/reconcile mechanics; the production
+    default stays fail-closed (stop_order=UNSUPPORTED, fills_read=UNKNOWN).
+    """
+    return AdapterCapabilities(
+        account_read=CapabilityState.SUPPORTED,
+        positions_read=CapabilityState.SUPPORTED,
+        orders_read=CapabilityState.SUPPORTED,
+        fills_read=CapabilityState.SUPPORTED,
+        order_submit=CapabilityState.SUPPORTED,
+        order_cancel=CapabilityState.SUPPORTED,
+        reduce_only=CapabilityState.SUPPORTED,
+        stop_order=CapabilityState.SUPPORTED,
+        client_order_id_lookup=CapabilityState.SUPPORTED,
+        idempotent_submit=CapabilityState.SUPPORTED,
+        instrument_rules=CapabilityState.SUPPORTED,
+        server_time=CapabilityState.SUPPORTED,
+        rule_snapshot_read=CapabilityState.SUPPORTED,
+    )
+
+
 class FixedClock:
     def __call__(self):
         return NOW
@@ -228,7 +253,10 @@ def build_engine(transport, *, install_route=True):
         transport_factory=lambda _config: transport,
         clock=FixedClock(),
     )
-    execution = HyroExecutionAdapter(mcp, hyro_identity(), trial_public_id=TRIAL)
+    execution = HyroExecutionAdapter(
+        mcp, hyro_identity(), trial_public_id=TRIAL,
+        capabilities=confirmed_capabilities(),
+    )
     sink = HyroEngineOrderSink(execution, clock=FixedClock())
     if install_route:
         assert install_hyro_execution_route(engine, sink) is True
@@ -478,6 +506,7 @@ def test_normal_bot_manager_start_strategy_hyro_reconcile_and_stop_path():
     service = HyroAutomationService(
         adapter=adapter,
         config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", TRIAL),
+        capabilities=confirmed_capabilities(),
     )
 
     try:
