@@ -38,3 +38,38 @@ Next tasks:
 - `TASK_4=RULE_CONSISTENCY_AND_SAFETY_EXPLANATION`
 - `TASK_5=PRE_BREACH_PROTECTION`
 - `TASK_6=MONITORING_SIMULATION_ANALYSIS_INTEGRATION`
+
+## HyroTrader public rules and pricing / Task 2 of 6
+
+`TASK_ID=TRADINGAI-DD-PROP-HYRO-RULES-PRICING-2`
+
+`SPEC_ID=TRADINGAI-PROP-CHALLENGE-AUTO-CONFIG-PRE-BREACH-PROTECTION-V1`
+
+Snapshot checked 2026-12-06 18:05 JST. Task 2 started on `11fff22cca71be3ed15db18ae9546d1d72be42dc` with a pre-existing `frontend/dist/index.html` modification.
+
+### Official evidence
+
+- [HyroTrader Terms and Conditions](https://www.hyrotrader.com/terms-and-conditions/) v1.17 states an effective date of 2026-11-04 and was last updated 2026-12-04. Sections 6.1, 6.3, 6.4 and 8 distinguish entry, historical applicability, funded agreements and refund conditions. Zero-Step closed to new entry on November 4 and existing participants keep their applicable rules.
+- The [official trading rules](https://www.hyrotrader.com/trading-rules/), [program selection page](https://www.hyrotrader.com/start-trading/), [Hyro Core FAQ](https://www.hyrotrader.com/faq/getting-started/what-is-hyro-core/) and [Hyro Instant FAQ](https://www.hyrotrader.com/faq/getting-started/what-is-hyro-instant/) support the current program figures below. The [daily drawdown FAQ](https://www.hyrotrader.com/faq/rules/how-is-the-5-daily-drawdown-calculated/) describes the 00:00 UTC equity reset and the treatment of floating PnL and fees. [Funded account rules](https://www.hyrotrader.com/faq/rules/are-there-any-other-rules-for-a-funded-account/) describe funded exposure restrictions. The [Instant per-trade rule](https://www.hyrotrader.com/faq/rules/what-is-the-max-loss-per-trade-on-hyro-instant/) documents the warning and second-breach rule.
+- [Official November 2026 USD list prices](https://www.hyrotrader.com/blog/funded-trader-programs/) provide the public price matrix. The [October price publication](https://www.hyrotrader.com/blog/how-much-does-a-funded-account-cost/) supports historical reference prices. The [official US-facing article](https://www.hyrotrader.com/blog/best-crypto-prop-firm-us/) advertises a 10% code, with actual eligibility and amount unconfirmed in the product. The [purchase UI](https://my.hyrotrader.com/checkout) did not expose a total for an identified selection in the public document. The [older public checkout page](https://www.hyrotrader.com/checkout/) lists the discontinued Zero-Step and earlier One-Step conditions. It is marked OUTDATED for the current catalog.
+- The [official minimum-days FAQ](https://www.hyrotrader.com/faq/evaluation-process/minimum-trading-days/) preserves an overlap in the legacy One-Step wording. Before November 4, the five-day statement overlaps the four-day statement for purchases before November 5. The October reference shows CONFLICT and keeps its numeric minimum unset. The November 4 reference shows the stated 6% maximum and four-day requirement with account applicability unverified. The October Two-Step reference shows five days per phase. The [official October relaunch with November addendum](https://www.hyrotrader.com/blog/hyrotrader-relaunch/) documents historical static limits and the Zero-Step transition.
+
+| Program | Status | Evaluation targets | Daily loss | Maximum loss | Qualifying days |
+| --- | --- | --- | --- | --- | --- |
+| Hyro Core | Current | 10% | 3% | 5% | 4 |
+| One-Step | Current | 10% | 4% | 8% | 3 |
+| Two-Step | Current | 10% / 5% | 5% | 10% | 4 per phase |
+| Hyro Instant | Current | N/A | 3% | 5% | 3 before first payout |
+| Zero-Step | Discontinued, October reference | 10% | 3% | 5% | 1 |
+
+### Integration boundary for Task 3
+
+- `hyroContractCatalog.js` records public snapshots and provenance. `propContractSelection.js` resolves the provider, challenge, rule version, account size and phase. Contract verification remains UNVERIFIED until the particular purchased contract is supported by evidence. Reference amounts use percentage points and decimal half-up rounding to cents. The nominal account-size currency label is separate from the USD entry price and from actual contract settlement.
+- The active reference lives in Money Management page state. It appears in all five PROP tabs. Catalog selections and prices do not write to the existing manual draft, browser-local MM storage, backend MM configuration or Runtime. The prior manual preview remains usable under its original profile scope.
+- Unconfirmed values include selected checkout total, promotion eligibility and amount, actual amount paid, account-specific GTC and Funded Trader Agreement, settlement denomination, and maximum-drawdown fees/floating-PnL details where a scoped source is missing. Runtime thresholds, observed losses and remaining buffer stay UNKNOWN.
+- Task 3 can consume the selected catalog scope and per-rule evidence to layer a recommendation and optional custom override. Keep official rules, recommended protection, custom protection and Runtime-effective protection distinct. Keep the entry price outside all risk budget calculations.
+
+### Verification
+
+- Isolated Vite build and all 1,830 frontend tests passed. Chromium verified the ten profile/tab combinations, official price and phase mapping, unknown-version handling, manual draft continuity, responsive layout, and zero mutation requests.
+- `dd-mm-ui-visual-acceptance.spec.js:185` failed before and after Task 2 at the NORMAL Overview visibility assertion for `.mm-before-after-primary`. The isolated Task 2 baseline was built from the unchanged Task 1 checkpoint.

@@ -1,9 +1,12 @@
 import MoneyManagementPropChallengeWorkspace from "./MoneyManagementPropChallengeWorkspace.jsx";
 
+import { PropContractSummary } from "./MoneyManagementPropContractCatalog.jsx";
+import { formatContractRule, formatUsdAmount } from "../../features/money-management/view/propContractSelection.js";
+
 const PROP_GROUPS = Object.freeze({
     MONITORING: Object.freeze([
         ["Contract Status", Object.freeze([
-            ["Provider / Challenge / Phase", "NOT CONNECTED"],
+            ["Runtime Provider / Challenge / Phase", "NOT CONNECTED"],
             ["Challenge State", "UNKNOWN"],
         ])],
         ["Challenge Progress", Object.freeze([
@@ -12,12 +15,12 @@ const PROP_GROUPS = Object.freeze({
         ])],
         ["Daily Loss Remaining", Object.freeze([
             ["Current Loss", "UNKNOWN"],
-            ["Contract Limit", "NOT VERIFIED"],
+            ["Contract Limit", "NOT VERIFIED", "dailyLoss"],
             ["Remaining Buffer", "UNKNOWN"],
         ])],
         ["Maximum Loss Remaining", Object.freeze([
             ["Current Loss", "UNKNOWN"],
-            ["Contract Limit", "NOT VERIFIED"],
+            ["Contract Limit", "NOT VERIFIED", "maximumLoss"],
             ["Remaining Buffer", "UNKNOWN"],
         ])],
         ["Contract Authority", Object.freeze([
@@ -44,7 +47,7 @@ const PROP_GROUPS = Object.freeze({
         ])],
         ["Contract Loss Simulation", Object.freeze([
             ["Contract Loss Simulation", "NOT IMPLEMENTED"],
-            ["Contract Rule Source", "USER ENTERED / UNVERIFIED"],
+            ["Simulation Contract Input", "NOT IMPLEMENTED"],
         ])],
         ["Profit Target Scenario", Object.freeze([
             ["Profit Target Scenario", "NOT IMPLEMENTED"],
@@ -82,7 +85,7 @@ const PROP_GROUPS = Object.freeze({
     ]),
 });
 
-function PropUnavailableWorkspace({ tab }) {
+function PropUnavailableWorkspace({ contract, tab }) {
     const title = tab === "ANALYSIS" ? "ANALYSIS & PROJECTION" : tab;
     const groups = PROP_GROUPS[tab];
     return (
@@ -92,13 +95,15 @@ function PropUnavailableWorkspace({ tab }) {
             data-prop-screen={tab === "SIMULATION" ? undefined : tab}
             data-runtime-application="NOT_CONNECTED"
         >
+            {tab !== "SIMULATION" && <PropContractSummary contract={contract} />}
+
             <section className="mm-prop-tab-status" aria-label={`${title} availability`}>
                 <header className="mm-section-header">
                     <div>
                         <h2>{title}</h2>
                         {tab === "SIMULATION" && <p>
                             リスク比較はローカル設定から試算します。以下のシナリオは未実装です。
-                            実測の損失・残高・履歴に基づく比較にはPROP Runtimeが必要です。
+                            公開契約条件は上の参照欄に表示します。実測の比較にはPROP Runtimeが必要です。
                         </p>}
                         {tab === "ANALYSIS" && <p>分析の対象はPROP口座の実績です。</p>}
                     </div>
@@ -108,12 +113,18 @@ function PropUnavailableWorkspace({ tab }) {
                         <details className="mm-prop-phase-group" key={group} open={group !== "Risk Models"}>
                             <summary>{group}</summary>
                             <dl className="mm-prop-tab-status__grid">
-                                {rows.map(([label, value]) => (
-                                    <div className="mm-decision-row" key={`${group}-${label}`}>
-                                        <dt>{label}</dt>
-                                        <dd className="mm-value--unavailable">{value}</dd>
-                                    </div>
-                                ))}
+                                {rows.map(([label, value, ruleId]) => {
+                                    const rule = contract.rules[ruleId];
+                                    return (
+                                        <div className="mm-decision-row" key={`${group}-${label}`}>
+                                            <dt>{label}</dt>
+                                            <dd className={rule?.value != null ? undefined : "mm-value--unavailable"}>
+                                                {rule?.value != null ? `${formatContractRule(rule)} · PUBLIC REFERENCE` : value}
+                                                {rule?.referenceAmount != null && ` · ${formatUsdAmount(rule.referenceAmount)}`}
+                                            </dd>
+                                        </div>
+                                    );
+                                })}
                             </dl>
                         </details>
                     ))}
@@ -124,15 +135,21 @@ function PropUnavailableWorkspace({ tab }) {
     );
 }
 
-export default function MoneyManagementPropTabWorkspace({ survival, tab }) {
+export default function MoneyManagementPropTabWorkspace({ contract, onCatalogChange, survival, tab }) {
     const simulation = tab === "SIMULATION";
     if (tab === "CONFIGURATION" || simulation) {
         return (
             <div data-prop-screen={tab} className="mm-prop-tab-workspace">
-                <MoneyManagementPropChallengeWorkspace simulation={simulation} survival={survival} />
-                {simulation && <PropUnavailableWorkspace tab={tab} />}
+                {simulation && <PropContractSummary contract={contract} />}
+                <MoneyManagementPropChallengeWorkspace
+                    contract={contract}
+                    onCatalogChange={onCatalogChange}
+                    simulation={simulation}
+                    survival={survival}
+                />
+                {simulation && <PropUnavailableWorkspace contract={contract} tab={tab} />}
             </div>
         );
     }
-    return <PropUnavailableWorkspace tab={tab} />;
+    return <PropUnavailableWorkspace contract={contract} tab={tab} />;
 }

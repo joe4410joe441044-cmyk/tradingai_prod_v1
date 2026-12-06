@@ -40,9 +40,25 @@ test("NORMAL and PROP expose ten isolated Money Management screens", async ({ pa
     const compactRisk = page.locator(".mm-prop-compact-risk [data-emphasis='difference'] strong");
     const difference = (await compactRisk.innerText()).trim().split(/\s/)[0];
 
+    const catalog = page.getByRole("region", { name: "PROP challenge catalog" });
+    await expect(catalog.getByRole("combobox", { name: "Provider", exact: true })).toHaveValue("hyrotrader");
+    await catalog.getByRole("combobox", { name: "Challenge Type", exact: true }).selectOption("two-step");
+    await catalog.getByRole("combobox", { name: "Account Size", exact: true }).selectOption("50000");
+    await catalog.getByRole("combobox", { name: "Phase", exact: true }).selectOption("verification");
+    await expect(catalog.locator('[aria-label="PROP price"]')).toContainText("$379.00");
+    await expect(catalog.locator('[data-catalog-rule="profitTarget"]')).toContainText("5%");
+    await expect(catalog.locator('[data-catalog-rule="dailyLoss"]')).toContainText("$2,500.00");
+    await catalog.getByRole("combobox", { name: "Contract Version", exact: true }).selectOption("two-october");
+    await expect(catalog.locator('[data-catalog-rule="minimumDays"]')).toContainText("5 days");
+    await catalog.getByRole("combobox", { name: "Contract Version", exact: true }).selectOption("");
+    await expect(catalog.locator('[data-catalog-rule="dailyLoss"]')).toContainText("UNKNOWN");
+    await catalog.getByRole("combobox", { name: "Contract Version", exact: true }).selectOption("public-current");
+    await expect(risk).toHaveValue("0.45");
+
     await page.locator('[data-tab="simulation"]').click();
     const comparison = page.getByRole("region", { name: "Local risk comparison" });
     await expect(comparison).toContainText("LOCAL PREVIEW");
+    await expect(page.getByRole("region", { name: "Selected PROP contract reference" })).toContainText("$50,000");
     await expect(comparison).toContainText(difference);
     await expect(page.locator(".mm-prop-compact-risk")).toHaveCount(0);
     await page.locator('[data-tab="configuration"]').click();
@@ -66,6 +82,13 @@ test("NORMAL and PROP expose ten isolated Money Management screens", async ({ pa
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => groups.evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length)).toBe(1);
     await expect(groups.getByText("Remaining Buffer")).toHaveCount(2);
+    await expect(groups).toContainText("5% · PUBLIC REFERENCE");
+    await page.locator('[data-tab="overview"]').click();
+    await expect(page.getByRole("region", { name: "Selected PROP contract reference" })).toContainText("Phase 2 · Verification");
+    await page.locator('[data-tab="configuration"]').click();
+    await expect(catalog.getByRole("combobox", { name: "Account Size", exact: true })).toHaveValue("50000");
+    await expect.poll(() => catalog.locator(".mm-prop-catalog__grid").first()
+        .evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(" ").length)).toBe(1);
 
     expect(pageErrors).toEqual([]);
     expect(mutationRequests).toEqual([]);

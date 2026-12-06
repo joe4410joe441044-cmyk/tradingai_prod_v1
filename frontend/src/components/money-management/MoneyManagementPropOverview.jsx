@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PropContractSummary } from "./MoneyManagementPropContractCatalog.jsx";
 import MoneyManagementStepAnimation from "./MoneyManagementStepAnimation";
 import "../../styles/money-management-prop-visual.css";
 
@@ -62,7 +63,7 @@ function PropRiskCard({ id, label, labelJa, value, note, meter = false }) {
     );
 }
 
-export default function MoneyManagementPropOverview({ current }) {
+export default function MoneyManagementPropOverview({ contract, current }) {
     const [visualMode, setVisualMode] = useState("ACTUAL");
     const [activeVisualization, setActiveVisualization] = useState(null);
     const [authorityOpen, setAuthorityOpen] = useState(false);
@@ -81,22 +82,17 @@ export default function MoneyManagementPropOverview({ current }) {
 
     return (
         <div className="mm-visual-overview mm-prop-visual-overview" data-profile="PROP_CHALLENGE">
-            <section aria-label="PROP contract summary" className="mm-prop-contract-summary">
-                <h2>PROP契約の概要</h2>
-                <p className="mm-prop-runtime-warning">PROP_CONTRACT_AUTHORITY_NOT_CONNECTED。Runtimeは未接続です。保存済みの契約条件は適用済みではありません。</p>
+            <PropContractSummary contract={contract} />
+            <section aria-label="PROP runtime summary" className="mm-prop-contract-summary">
+                <h2>PROP Runtimeの概要</h2>
                 <p>表示中の停止コード: {current.rootBlocker ?? "UNKNOWN"}</p>
                 <dl>
-                    <div><dt>Provider / Challenge / Phase</dt><dd>未選択 / 未設定 / 未取得</dd></div>
-                    <div><dt>Profit Target（利益目標）</dt><dd>未取得</dd></div>
-                    <div><dt>Daily Loss Limit（日次損失上限）</dt><dd>NOT CONFIGURED</dd></div>
-                    <div><dt>Maximum Loss Limit（最大損失上限）</dt><dd>NOT CONFIGURED</dd></div>
                     <div><dt>Challenge Progress（進捗）</dt><dd>未取得</dd></div>
-                    <div><dt>Contract Verification</dt><dd>UNVERIFIED</dd></div>
                     <div><dt>Runtime Connection</dt><dd>NOT CONNECTED</dd></div>
                 </dl>
                 <div className="mm-prop-separation">
                     <h3>CONTRACT RULES（契約上の制限）</h3>
-                    <p>プロップ会社の契約条件です。未接続のため実績チャートは出しません。</p>
+                    <p>公開契約条件は上の参照欄で確認できます。Runtimeの実績データは未接続です。</p>
                     <h3>PERSONAL MM（自主的な保護ルール）</h3>
                     <p>利用者が自分で置く保護です。契約上の最大損失と内部MMの最大DDは別の値です。</p>
                 </div>
@@ -104,7 +100,7 @@ export default function MoneyManagementPropOverview({ current }) {
             <details className="mm-overview-secondary">
                 <summary>契約カードと説明用の視覚化</summary>
             <section className="mm-visual-zone mm-visual-zone--configuration" aria-labelledby="mm-prop-configuration-title">
-                <header className="mm-visual-zone__header"><div><span aria-hidden="true">⚙</span><h2 id="mm-prop-configuration-title">① PROP CONFIGURATION <small>（PROP設定確認）</small></h2></div><span className="mm-visual-zone__badge">NOT CONNECTED</span></header>
+                <header className="mm-visual-zone__header"><div><span aria-hidden="true">⚙</span><h2 id="mm-prop-configuration-title">① PROP CONFIGURATION <small>（Runtime設定確認）</small></h2></div><span className="mm-visual-zone__badge">NOT CONNECTED</span></header>
                 <div className="mm-prop-config-grid" aria-label="PROP configuration cards">
                     <PropConfigurationCard id="firm" icon="◆" label="PROP FIRM" labelJa="プロップ会社" value="NOT SELECTED" />
                     <PropConfigurationCard id="type" icon="◎" label="CHALLENGE TYPE" labelJa="チャレンジ種別" value="NOT CONFIGURED" />

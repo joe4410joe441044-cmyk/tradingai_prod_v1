@@ -1,7 +1,7 @@
 import MoneyManagementNormalVisualOverview from "./MoneyManagementNormalVisualOverview";
 import MoneyManagementPropOverview from "./MoneyManagementPropOverview";
 
-export default function MoneyManagementOverviewWorkspace({ applicationProjection, current, gauges, isProp, moneyManagement, monitoring, onOpenAnalysis, onOpenConfiguration, reconciliation, viewAuthority }) {
+export default function MoneyManagementOverviewWorkspace({ applicationProjection, current, gauges, isProp, moneyManagement, monitoring, onOpenAnalysis, onOpenConfiguration, propContract, reconciliation, viewAuthority }) {
     return (
         <div className="mm-overview-workspace" data-profile={isProp ? "PROP_CHALLENGE" : "NORMAL_TRADING"}>
             <div className="mm-overview-intro">
@@ -25,7 +25,7 @@ export default function MoneyManagementOverviewWorkspace({ applicationProjection
                 viewAuthority={viewAuthority}
             />}
 
-            {isProp && <MoneyManagementPropOverview current={current} />}
+            {isProp && <MoneyManagementPropOverview contract={propContract} current={current} />}
         </div>
     );
 }

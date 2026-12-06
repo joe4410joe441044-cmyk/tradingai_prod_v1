@@ -25,6 +25,7 @@ import MoneyManagementPropSurvivalEditor, {
     MoneyManagementPropCompactRiskChange,
     MoneyManagementPropRiskPreview,
 } from "./MoneyManagementPropSurvivalEditor.jsx";
+import MoneyManagementPropContractCatalog from "./MoneyManagementPropContractCatalog.jsx";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
 
 function getPropStorage() {
@@ -183,7 +184,7 @@ function PropProfileSelection({
             number="01"
             status="LOCAL PREVIEW"
             title="PROP PROFILE SELECTION"
-            titleJa="チャレンジ選択（プロバイダー・種別・フェーズ）"
+            titleJa="既存の手動プレビュー設定のプロフィール"
             zone="SETTINGS"
         >
             <div className="mm-prop-controls">
@@ -235,14 +236,6 @@ function PropProfileSelection({
                     />
                 </label>
             </div>
-            <details className="mm-prop-detail-disclosure">
-                <summary>CONTRACT METADATA（契約バージョン・口座サイズ・購入価格）</summary>
-                <div className="mm-prop-status-summary">
-                    <StatusRow label="CONTRACT VERSION" labelJa="契約バージョン" value="NOT VERIFIED" />
-                    <StatusRow label="ACCOUNT SIZE" labelJa="口座サイズ" value="NOT VERIFIED" />
-                    <StatusRow label="PURCHASE PRICE" labelJa="購入価格" value="NOT VERIFIED" />
-                </div>
-            </details>
             <div className="mm-prop-profile-summary" role="status">
                 <div>
                     <span>SELECTED PROFILE（選択中）</span>
@@ -282,6 +275,8 @@ function PropConfigurationEditor({
     backend,
     challenge,
     challenges,
+    contract,
+    onCatalogChange,
     onAccountChange,
     onChallengeChange,
     onPhaseChange,
@@ -545,6 +540,8 @@ function PropConfigurationEditor({
                 tone="settings"
                 zone="SETTINGS"
             >
+                <MoneyManagementPropContractCatalog contract={contract} onChange={onCatalogChange} />
+
                 <PropProfileSelection
                     accountId={accountId}
                     backendAvailable={backendAvailable}
@@ -788,6 +785,8 @@ function PropConfigurationEditor({
 }
 
 export default function MoneyManagementPropChallengeWorkspace({
+    contract,
+    onCatalogChange,
     simulation = false,
     survival,
 }) {
@@ -813,6 +812,8 @@ export default function MoneyManagementPropChallengeWorkspace({
                 backend={backend}
                 challenge={challenge}
                 challenges={challenges}
+                contract={contract}
+                onCatalogChange={onCatalogChange}
                 key={`${provider}::${challenge}::${phase}`}
                 onAccountChange={backend.setAccountId}
                 onChallengeChange={backend.setChallenge}
