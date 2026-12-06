@@ -284,3 +284,16 @@ Canonical uncommitted tracked files that `origin/main` also changes: `Bot/engine
 
 `REAL_ORDER_EXECUTED=NO`
 
+
+## Task 7 continuation / clean integration path
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK7-CONTINUATION-1`
+
+Remote `origin/main` is still `1447170e2a3ac0a89922276af111387acdde1feb`. Local canonical `main` remains `3e66363ef43f1926a633e971be24d1d5414e82f5` with its uncommitted Work AA checkout untouched.
+
+A detached verification worktree `/home/joe4410joe/tradingai_prod_v1.worktrees/dd-prop-task7-clean-ff` fast-forwarded from `origin/main` to the DD head. Recommended path is that clean worktree. Do not update the dirty canonical checkout.
+
+Work AA ownership stays on the canonical checkout. No stash, reset, commit, or move was applied there. Some untracked files match `origin/main` blobs. `live_order_intent.py`, `runtime_state_contract.py`, and three `test_work_aa_*` files differ and stay in place. `Bot/engine/execution_engine.py` in that checkout is an older body than `origin/main`; the DD branch only adds the paper-only `close_prop_paper_position` path and does not remove origin's exchange protective-stop confirmation.
+
+`tests/test_prop_paper_protection.py`: 14 passed. No live order and no runtime activation.
+
