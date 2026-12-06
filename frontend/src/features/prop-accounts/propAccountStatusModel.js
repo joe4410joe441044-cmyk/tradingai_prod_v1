@@ -206,6 +206,12 @@ function projectFixturePosition() {
 
 /* =================================================
    Public entry point.
+
+   ALWAYS returns the complete provider-neutral ACCOUNT STATUS
+   shape (financial grid, challenge, position, freshness,
+   provenance, authority, completeness).  Availability is a
+   status indicator, never a gate that removes page structure:
+   a missing observation yields a full UNAVAILABLE projection.
 ================================================= */
 export function buildPropAccountStatus({
     providerId,
@@ -213,11 +219,54 @@ export function buildPropAccountStatus({
     observationReadModel = null,
 } = {}) {
     const provider = resolvePropAccountProvider(providerId);
+
     if (!provider) {
         return Object.freeze({
             availability: PROP_STATUS_AVAILABILITY.UNAVAILABLE,
             reason: "PROP_PROVIDER_UNKNOWN",
             accountView: PROP_ACCOUNT_VIEW,
+            provider: Object.freeze({
+                id: "UNKNOWN",
+                label: "UNKNOWN PROVIDER",
+                jpLabel: "不明なプロバイダー",
+                kind: "UNKNOWN",
+                dataSource: "UNAVAILABLE",
+                notLiveObservation: true,
+                executionAuthority: "NONE",
+                orderAuthority: false,
+                fixture: false,
+            }),
+            financial: Object.freeze(projectHyroFinancial(null)),
+            challenge: Object.freeze(projectHyroChallenge(null, null)),
+            position: Object.freeze(projectHyroPosition(null)),
+            freshness: Object.freeze({
+                status: "UNAVAILABLE",
+                stale: false,
+                ageSeconds: null,
+                notLiveObservation: true,
+            }),
+            provenance: Object.freeze({
+                observedAtUtc: "UNAVAILABLE",
+                snapshotSha256: "UNAVAILABLE",
+                source: "UNAVAILABLE",
+                observationVersion: "UNAVAILABLE",
+            }),
+            authority: Object.freeze({
+                orderAuthority: false,
+                executionAuthority: "NONE",
+                mutationCallCount: 0,
+                orderCallCount: 0,
+                productionImpact: "NONE",
+                propRuleAuthority: "UNAVAILABLE",
+                runtimeAuthority: "READ_ONLY",
+            }),
+            completeness: Object.freeze({
+                account: false,
+                universe: "UNAVAILABLE",
+                universeStatus: "UNAVAILABLE",
+                accountInstrumentAuthority: "UNAVAILABLE",
+                marketDataAuthority: "UNAVAILABLE",
+            }),
         });
     }
 
@@ -241,9 +290,14 @@ export function buildPropAccountStatus({
     const snapshotFreshness = savedSnapshotModel?.freshness ?? {};
     const safety = savedSnapshotModel?.safety ?? {};
 
+    const hasData = isFixture || Boolean(savedSnapshotModel);
+    const availability = hasData
+        ? PROP_STATUS_AVAILABILITY.AVAILABLE
+        : PROP_STATUS_AVAILABILITY.UNAVAILABLE;
+
     return Object.freeze({
-        availability: isFixture || savedSnapshotModel ? PROP_STATUS_AVAILABILITY.AVAILABLE : PROP_STATUS_AVAILABILITY.UNAVAILABLE,
-        reason: null,
+        availability,
+        reason: hasData ? null : "PROP_OBSERVATION_UNAVAILABLE",
         accountView: PROP_ACCOUNT_VIEW,
         provider: Object.freeze({
             id: provider.id,

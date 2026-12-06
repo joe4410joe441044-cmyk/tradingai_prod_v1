@@ -683,7 +683,14 @@ export default function AccountStatusPage() {
 
     if (manualAccountView === "PROP") {
         return (
-            <section className="account-status-page">
+            <section className="account-status-page account-runtime-overview" data-testid="account-status-page">
+                <header className="as-page-header">
+                    <div>
+                        <span className="as-page-kicker">Read-only PROP hierarchy（参照専用）</span>
+                        <h1>Account Status（アカウント状況）</h1>
+                    </div>
+                    <span className="as-page-badge">READ ONLY</span>
+                </header>
                 <AccountViewSwitch accountView="PROP" onAccountViewChange={setManualAccountView} />
                 <PropAccountStatusView />
             </section>

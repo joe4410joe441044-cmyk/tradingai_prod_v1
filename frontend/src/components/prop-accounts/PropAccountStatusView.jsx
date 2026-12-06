@@ -24,6 +24,10 @@ import "./prop-accounts.css";
    PROP account view. This component never mutates runtime
    state, never grants execution authority, and never issues
    order / BOT / authenticated write calls.
+
+   CRITICAL: the full page structure is ALWAYS rendered.
+   Data availability affects field values and status
+   indicators, never the existence of the structure.
 ================================================= */
 
 const FINANCIAL_GLYPHS = {
@@ -102,9 +106,10 @@ function PropFinancialIcon({ icon = "equity", tone = "neutral" }) {
 
 function PropFinancialMetricCard({ metric }) {
     const stateClass = metric.state ? `as-fin-card-state--${metric.state.toLowerCase()}` : "";
+    const presentable = metric.value !== null && metric.value !== undefined && metric.value !== "";
     const value = metric.availability === PROP_STATUS_AVAILABILITY.HISTORICAL
-        ? formatPropMetric({ value: metric.value, unit: metric.unit, currency: metric.currency, presentable: metric.value !== null && metric.value !== undefined && metric.value !== "" })
-        : metric.value ?? "—";
+        ? formatPropMetric({ value: metric.value, unit: metric.unit, currency: metric.currency, presentable })
+        : (presentable ? String(metric.value) : "UNAVAILABLE");
     return (
         <div className={`as-fin-card as-fin-card--${metric.tone ?? "neutral"}`} data-testid={`prop-financial-${metric.key}`}>
             <div className="as-fin-card-head as-fin-card-identity">
@@ -151,7 +156,7 @@ function PropChallengeStatus({ challenge }) {
         ["Maximum Drawdown Limit（最大DD上限）", formatPropChallengeMetric(challenge.maximumDrawdownLimit), "challenge-max-drawdown-limit"],
         ["Current Drawdown（現在DD）", formatPropChallengeMetric(challenge.currentDrawdown), "challenge-current-drawdown"],
         ["Remaining Drawdown（残存DD許容）", formatPropChallengeMetric(challenge.remainingDrawdownAllowance), "challenge-remaining-drawdown"],
-        ["Rule Violations（ルール違反）", Number.isInteger(challenge.ruleViolations) ? String(challenge.ruleViolations) : "—", "challenge-rule-violations"],
+        ["Rule Violations（ルール違反）", Number.isInteger(challenge.ruleViolations) ? String(challenge.ruleViolations) : "UNAVAILABLE", "challenge-rule-violations"],
         ["Trading Day Requirements（取引日要件）", formatPropChallengeMetric(challenge.tradingDayRequirements), "challenge-trading-days"],
     ];
     return (
@@ -159,6 +164,62 @@ function PropChallengeStatus({ challenge }) {
             {rows.map(([label, value, testId]) => (
                 <StatusMetric key={testId} label={label} value={value} testId={testId} tone="connection" />
             ))}
+        </div>
+    );
+}
+
+/* Single-entry challenge selector. The saved snapshot only ever
+   exposes one "current trial" challenge, so selection is shown as
+   a disabled/unavailable single entry rather than a fabricated list. */
+function PropChallengeSelector({ challenge }) {
+    const known = challenge.challengeStatus !== "UNAVAILABLE" || challenge.challengeStage !== "UNAVAILABLE";
+    const label = known
+        ? `${challenge.challengeStage} / ${challenge.challengeStatus}`
+        : "CHALLENGE UNAVAILABLE";
+    return (
+        <div className="as-account-view" data-testid="prop-challenge-selector">
+            <span className="as-account-view-label">CHALLENGE（チャレンジ）</span>
+            <div className="as-account-view-options">
+                <button
+                    type="button"
+                    className="as-account-view-option as-account-view-option--selected"
+                    aria-pressed={known}
+                    disabled={!known}
+                    data-testid="prop-challenge-option"
+                >
+                    {label}
+                </button>
+            </div>
+        </div>
+    );
+}
+
+function PropObservationBanner({ status, loading }) {
+    if (loading) {
+        return (
+            <div className="hyro-trial-warning" role="status" data-testid="prop-observation-banner-loading">
+                PROP口座の保存済み観測を読み込み中…（ページ構造は表示したままです）
+            </div>
+        );
+    }
+    if (status.availability === PROP_STATUS_AVAILABILITY.UNAVAILABLE) {
+        return (
+            <div className="hyro-trial-warning" role="status" data-testid="prop-observation-banner-unavailable">
+                PROP ACCOUNT STATUS UNAVAILABLE — {status.reason || "PROP_OBSERVATION_UNAVAILABLE"}
+                {" "}（保存済みの読み取り専用プロジェクションが必要です。ライブ照会・注文・実行権限はありません。）
+            </div>
+        );
+    }
+    if (status.freshness.stale) {
+        return (
+            <div className="hyro-trial-warning" role="status" data-testid="prop-observation-banner-stale">
+                STALE OBSERVATION（古い観測） — 現在の実行可能資金として扱いません。
+            </div>
+        );
+    }
+    return (
+        <div className="hyro-trial-warning" role="status" data-testid="prop-observation-banner-historical">
+            SAVED SNAPSHOT · NOT LIVE（履歴スナップショット） — 現在の実行可能資金の権威ではありません。
         </div>
     );
 }
@@ -171,7 +232,6 @@ export default function PropAccountStatusView({
 }) {
     const [selectedProviderId, setSelectedProviderId] = useState(providerId);
     const [fetchedStatus, setFetchedStatus] = useState(initialStatus);
-    const [loading, setLoading] = useState(!initialStatus);
 
     const selectedIsFixture = isTestOnlyProvider(selectedProviderId);
     const fixtureStatus = useMemo(
@@ -191,56 +251,27 @@ export default function PropAccountStatusView({
             })
             .catch(() => {
                 if (active) setFetchedStatus(buildPropAccountStatus({ providerId: selectedProviderId }));
-            })
-            .finally(() => {
-                if (active) setLoading(false);
             });
         return () => { active = false; };
     }, [selectedProviderId, initialStatus, selectedIsFixture]);
 
-    const status = initialStatus ?? fixtureStatus ?? fetchedStatus;
+    // The page structure is ALWAYS complete. When no observation has
+    // arrived yet, we fall back to a full UNAVAILABLE projection.
+    const status = initialStatus ?? fixtureStatus ?? fetchedStatus
+        ?? buildPropAccountStatus({ providerId: selectedProviderId });
+    // Loading is derived: true only while a real fetch is outstanding.
+    const loading = !initialStatus && !selectedIsFixture && !fetchedStatus;
 
     const providers = [
         ...Object.values(PROP_ACCOUNT_PROVIDERS),
         ...(includeTestProvider ? Object.values(TEST_ONLY_PROP_ACCOUNT_PROVIDERS) : []),
     ];
 
-    if (loading && !status) {
-        return (
-            <section className="account-status-page" data-testid="prop-account-status-loading">
-                <p className="hyro-trial-warning">PROP口座の保存済み観測を読み込み中…</p>
-            </section>
-        );
-    }
-
-    if (!status || status.availability !== PROP_STATUS_AVAILABILITY.AVAILABLE) {
-        return (
-            <section className="account-status-page" data-testid="prop-account-status-unavailable">
-                <header className="as-page-header">
-                    <div><span className="as-page-kicker">Read-only PROP hierarchy（参照専用）</span><h1>Account Status（PROP）</h1></div>
-                    <span className="as-page-badge">READ ONLY</span>
-                </header>
-                <p className="hyro-trial-warning" role="status" data-testid="prop-account-status-reason">
-                    PROP ACCOUNT STATUS UNAVAILABLE — {status?.reason || "PROP_OBSERVATION_UNAVAILABLE"}
-                </p>
-                <small>保存済みの読み取り専用プロジェクションが必要です。ライブ照会や注文・実行権限はありません。</small>
-            </section>
-        );
-    }
-
     const { provider, financial, challenge, position, freshness, provenance, authority, completeness } = status;
 
     return (
         <section className="account-status-page account-runtime-overview" data-testid="prop-account-status">
-            <header className="as-page-header">
-                <div>
-                    <span className="as-page-kicker">Read-only PROP hierarchy（参照専用）</span>
-                    <h1>Account Status（PROP口座）</h1>
-                </div>
-                <span className="as-page-badge">READ ONLY</span>
-            </header>
-
-            {/* PROP PROVIDER selector — display only */}
+            {/* PROP PROVIDER selector — display only, always visible */}
             <div className="as-account-view" data-testid="prop-provider-selector">
                 <span className="as-account-view-label">PROP PROVIDER（PROPプロバイダー）</span>
                 <div className="as-account-view-options">
@@ -259,6 +290,12 @@ export default function PropAccountStatusView({
                 </div>
             </div>
 
+            {/* CHALLENGE selector — single current-trial entry, disabled when unknown */}
+            <PropChallengeSelector challenge={challenge} />
+
+            {/* Observation state banner — never replaces the page structure */}
+            <PropObservationBanner status={status} loading={loading} />
+
             <article className="semantic-card as-primary-card clear" data-testid="prop-account-section">
                 <header className="as-account-summary" data-testid="prop-account-header" data-view="PROP">
                     <div className="as-account-summary-identity">
@@ -275,7 +312,7 @@ export default function PropAccountStatusView({
                     <span className="as-account-summary-authority" data-testid="prop-account-authority">READ ONLY</span>
                 </header>
 
-                {/* ACCOUNT FINANCIAL STATUS — nine-card grid */}
+                {/* ACCOUNT FINANCIAL STATUS — nine-card grid, always rendered */}
                 <section className="as-financial-frame" data-testid="prop-financial-status" data-view="PROP">
                     <header className="as-financial-frame-header">
                         <div className="as-financial-frame-title">
@@ -290,7 +327,7 @@ export default function PropAccountStatusView({
                     </small>
                 </section>
 
-                {/* PROP CHALLENGE STATUS */}
+                {/* PROP CHALLENGE STATUS — always rendered */}
                 <section className="semantic-card as-card clear" data-testid="prop-challenge-section">
                     <header className="semantic-card-header">
                         <div>
@@ -303,7 +340,7 @@ export default function PropAccountStatusView({
                 </section>
             </article>
 
-            {/* CURRENT POSITION / LAST POSITION EVENT */}
+            {/* CURRENT POSITION / LAST POSITION EVENT — always rendered */}
             <div className="as-secondary-grid">
                 <article className="semantic-card as-card clear" data-testid="prop-position-section">
                     <header className="semantic-card-header">
@@ -311,7 +348,7 @@ export default function PropAccountStatusView({
                         <span className="semantic-badge">HISTORICAL</span>
                     </header>
                     <div className="semantic-metric-grid three-columns" data-testid="prop-position-grid">
-                        <StatusMetric label="Positions（ポジション件数）" value={Number.isInteger(position.positionsCount) ? String(position.positionsCount) : "—"} testId="prop-position-count" tone="connection" />
+                        <StatusMetric label="Positions（ポジション件数）" value={Number.isInteger(position.positionsCount) ? String(position.positionsCount) : "UNAVAILABLE"} testId="prop-position-count" tone="connection" />
                         <StatusMetric label="Positions Completeness（完全性）" value={position.positionsCompleteness} testId="prop-position-completeness" tone="connection" />
                         <StatusMetric label="Open Orders Completeness（通常注文完全性）" value={position.openOrdersCompleteness} testId="prop-open-orders-completeness" tone="connection" />
                         <StatusMetric label="Conditional Orders（条件注文）" value={position.conditionalOrdersCompleteness} testId="prop-conditional-orders" tone="connection" />
@@ -333,7 +370,7 @@ export default function PropAccountStatusView({
                 </article>
             </div>
 
-            {/* ACCOUNT RUNTIME + PROP CONTEXT */}
+            {/* ACCOUNT RUNTIME + PROP CONTEXT — always rendered */}
             <div className="as-secondary-grid">
                 <article className="semantic-card as-card clear" data-testid="prop-runtime-section">
                     <header className="semantic-card-header">
