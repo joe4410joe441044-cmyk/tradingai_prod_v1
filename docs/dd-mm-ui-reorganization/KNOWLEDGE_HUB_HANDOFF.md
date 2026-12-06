@@ -297,3 +297,26 @@ Work AA ownership stays on the canonical checkout. No stash, reset, commit, or m
 
 `tests/test_prop_paper_protection.py`: 14 passed. No live order and no runtime activation.
 
+
+## Task 8 canonical main integration
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK8-CANONICAL-INTEGRATION`
+
+`TASK8_INTEGRATION_RESULT=PASS`
+
+`INTEGRATION_SOURCE=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+`REMOTE_MAIN_BEFORE=1447170e2a3ac0a89922276af111387acdde1feb`
+
+`REMOTE_MAIN_AFTER=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+Fast-forward push to `git@github.com:joe4410joe441044-cmyk/tradingai_prod_v1.git` `refs/heads/main`. No force. The dirty canonical checkout stayed at `3e66363ef43f1926a633e971be24d1d5414e82f5`. Work AA uncommitted files were not staged, stashed, reset, or deleted.
+
+Tests reused because the integrated code is unchanged from the prior acceptance: 27 PROP view unit tests, 4 Playwright PROP tests, and 14 paper-protection backend tests. `dd-mm-ui-visual-acceptance.spec.js:185` remains the pre-existing hidden `.mm-before-after-primary` failure.
+
+`PRODUCTION_STATUS=NOT_CHANGED`
+
+`PROP_RUNTIME_APPLICATION=NOT_APPLIED`
+
+`NEXT_ACTION=Do not reset or checkout the dirty canonical working tree. This handoff note is on the feature branch and was not pushed.`
+
