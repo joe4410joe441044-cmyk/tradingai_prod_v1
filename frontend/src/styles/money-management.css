@@ -5293,3 +5293,28 @@
   color: inherit;
   text-decoration: underline;
 }
+
+.market-intelligence .mm-prop-protection__rows {
+  display: grid;
+  gap: var(--mi-space-3);
+  margin-block: var(--mi-space-3);
+}
+
+.market-intelligence .mm-prop-protection-field {
+  display: grid;
+  gap: var(--mi-space-2);
+  align-content: start;
+  min-width: 0;
+  padding: var(--mi-space-2);
+  border: 1px solid var(--mi-border);
+  border-radius: var(--mi-radius-lg);
+}
+
+.market-intelligence .mm-prop-protection-field input {
+  max-width: 100%;
+}
+
+.market-intelligence .mm-prop-protection-field button[aria-pressed="true"] {
+  border-color: currentColor;
+  font-weight: 700;
+}

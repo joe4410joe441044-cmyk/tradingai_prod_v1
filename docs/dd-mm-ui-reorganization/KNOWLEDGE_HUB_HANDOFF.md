@@ -73,3 +73,23 @@ Snapshot checked 2026-12-06 18:05 JST. Task 2 started on `11fff22cca71be3ed15db1
 
 - Isolated Vite build and all 1,830 frontend tests passed. Chromium verified the ten profile/tab combinations, official price and phase mapping, unknown-version handling, manual draft continuity, responsive layout, and zero mutation requests.
 - `dd-mm-ui-visual-acceptance.spec.js:185` failed before and after Task 2 at the NORMAL Overview visibility assertion for `.mm-before-after-primary`. The isolated Task 2 baseline was built from the unchanged Task 1 checkpoint.
+
+## PROP protection preview, override and persistence / Task 3 of 6
+
+`TASK_ID=TRADINGAI-DD-PROP-AUTO-PROTECTION-CUSTOM-SAVE-3`
+
+`SPEC_ID=TRADINGAI-PROP-CHALLENGE-AUTO-CONFIG-PRE-BREACH-PROTECTION-V1`
+
+Task 3 began at `429957e360d1bf5e11fece080e522f6040ae7b70`. The existing unstaged change to `frontend/dist/index.html` was preserved.
+
+- `protection-preview-v1` uses integer hundredths of a percentage point. The initial buffer is 10% of the published limit, rounded up to 0.01 percentage points. The policy uses a proportional margin to scale across contract limits and rounds toward more room. AUTO STOP subtracts the selected buffer from the limit. AUTO warning subtracts 10% of the selected STOP, rounded up at the same precision. The published calculation basis is preserved for supported daily, maximum and applicable per-closed-trade rules. These are TradingAI reference candidates. Optional protection and warning default to OFF.
+- CONFIGURATION edits STOP, warning and buffer independently via AUTO/CUSTOM, decimal input and synchronized sliders. The editor enforces a positive buffer, a STOP below the contract limit with at least the chosen buffer, and a positive warning below STOP. SIMULATION reads the same draft. A buffer below the policy reference shows the limit, selected STOP and remaining configured gap.
+- Missing limits, unsupported calculation methods, purchase-date scope mismatches and conflicting published rules withhold recommendations for the affected calculation. Public rule evidence and the purchased contract's status stay separate. Runtime authority stays disconnected.
+- `tradingai.moneyManagement.propProtection.v1` stores the active saved selection and profiles scoped by provider, program, contract version, nominal currency/size and phase. Each profile stores user preferences, revision, timestamp, policy version and a deterministic rule fingerprint. The existing backend PROP key is provider/challenge/phase/account ID and cannot isolate the new version/size scopes. This feature therefore uses browser local storage and leaves existing backend configuration and Personal MM authorities intact.
+- Saving writes the record and active selection together, uses Web Locks when available, and compares the stored profile revision before writing. Scope changes with a dirty draft offer save, discard or cancel. RESET TO SAVED rereads local storage. DISCARD UNSAVED CHANGES returns to the loaded saved or default draft. RESET TO AUTO resets a row's modes and inputs and retains its ON/OFF switches.
+- On a rule or policy fingerprint change the editor keeps custom values, recomputes current reference candidates and requires explicit review and resave. Task 4 can extend the per-rule explanations and validation states. Runtime application and trade controls remain outside this task.
+
+### Verification
+
+- Vite built to a temporary output directory and all 1,834 frontend tests passed. Both isolated Chromium PROP regressions passed with zero mutating API requests, including decimal/slider synchronization, invalid STOP rejection, five-tab isolation, scope switching, draft decisions, reload, simulation and changed-rule review.
+- The pre-existing NORMAL Overview check at `dd-mm-ui-visual-acceptance.spec.js:185` failed on the same hidden element before and after Task 3. The Task 2 commit was the independent baseline.

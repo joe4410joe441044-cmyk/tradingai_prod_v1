@@ -13,7 +13,7 @@ import { initialViewAuthority, requireViewAuthority } from "../features/money-ma
 import { createMoneyManagementDesignReconciliationViewModel } from "../features/money-management/view/moneyManagementDesignReconciliationViewModel.js";
 import { createMoneyManagementApplicationProjectionViewModel } from "../features/money-management/view/moneyManagementApplicationProjectionViewModel.js";
 import { useMoneyManagementMonitoring } from "../features/money-management/hooks/useMoneyManagementMonitoring.js";
-import { buildPropContractView, INITIAL_PROP_CONTRACT_SELECTION, updatePropContractSelection } from "../features/money-management/view/propContractSelection.js";
+import { usePropProtection } from "../features/money-management/hooks/usePropProtection.js";
 import { createAccountSurvivalViewModel, createCurrentConfigurationViewModel, createRiskGaugeViewModel, MM_PROFILE, parseTradeSettingsRevision } from "../features/money-management/view/moneyManagementAuthorityViewModel.js";
 import { createMoneyManagementInteractionViewModel, useMoneyManagement } from "../features/money-management";
 import { createMoneyManagementViewModel } from "../features/money-management/view/moneyManagementViewModel";
@@ -43,7 +43,7 @@ export default function MoneyManagementPage() {
     const [selection, setSelection] = useState(null);
     const [profile, setProfile] = useState(MM_PROFILE.NORMAL_TRADING);
     const [tab, setTab] = useState("OVERVIEW");
-    const [catalogSelection, setCatalogSelection] = useState(() => updatePropContractSelection(INITIAL_PROP_CONTRACT_SELECTION, {}));
+    const propProtection = usePropProtection();
     const tabRefs = useRef([]);
     const [tradeSettingsRevision] = useState(readTradeSettingsRevision);
     const viewAuthority = selection ?? initialViewAuthority(moneyManagement.rawStatus?.mode);
@@ -52,8 +52,7 @@ export default function MoneyManagementPage() {
     const viewModel = createMoneyManagementViewModel(moneyManagement);
     const interaction = createMoneyManagementInteractionViewModel(moneyManagement);
     const isProp = profile === MM_PROFILE.PROP_CHALLENGE;
-    const contract = isProp ? buildPropContractView(catalogSelection) : null;
-    const onCatalogChange = (changes) => setCatalogSelection((selection) => updatePropContractSelection(selection, changes));
+    const contract = isProp ? propProtection.contract : null;
     const refresh = async () => {
         const [runtimeResult] = await Promise.all([moneyManagement.refresh(), monitoring.refresh()]);
         return runtimeResult;
@@ -94,7 +93,7 @@ export default function MoneyManagementPage() {
             </nav>
             <section aria-label={`${tab} panel`} aria-labelledby={`mm-tab-${tab.toLowerCase()}`} className="mm-tab-panel" id={`mm-panel-${tab.toLowerCase()}`} role="tabpanel">
                 {tab === "OVERVIEW" && <MoneyManagementOverviewWorkspace propContract={contract} applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} monitoring={monitoring} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} viewAuthority={viewAuthority} />}
-                {isProp && tab !== "OVERVIEW" && <MoneyManagementPropTabWorkspace contract={contract} onCatalogChange={onCatalogChange} survival={survival} tab={tab} />}
+                {isProp && tab !== "OVERVIEW" && <MoneyManagementPropTabWorkspace contract={contract} propProtection={propProtection} survival={survival} tab={tab} />}
                 {!isProp && tab === "CONFIGURATION" && <MoneyManagementConfigurationWorkspace configuration={moneyManagement.configuration} draft={moneyManagement.configurationDraft} interaction={interaction} moneyManagement={moneyManagement} status={moneyManagement.status} survival={survival} />}
                 {!isProp && tab === "MONITORING" && <MoneyManagementMonitoringWorkspace current={current} gauges={gauges} monitoring={monitoring} onSelect={(authority) => setSelection(requireViewAuthority(authority))} profile={profile} runtime={moneyManagement.status} viewAuthority={viewAuthority} viewModel={viewModel} />}
                 {!isProp && tab === "SIMULATION" && <MoneyManagementSimulationWorkspace configuration={moneyManagement.configuration} viewModel={viewModel} />}

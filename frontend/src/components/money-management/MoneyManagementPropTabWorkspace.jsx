@@ -1,5 +1,6 @@
 import MoneyManagementPropChallengeWorkspace from "./MoneyManagementPropChallengeWorkspace.jsx";
 
+import MoneyManagementPropProtection from "./MoneyManagementPropProtection.jsx";
 import { PropContractSummary } from "./MoneyManagementPropContractCatalog.jsx";
 import { formatContractRule, formatUsdAmount } from "../../features/money-management/view/propContractSelection.js";
 
@@ -135,15 +136,16 @@ function PropUnavailableWorkspace({ contract, tab }) {
     );
 }
 
-export default function MoneyManagementPropTabWorkspace({ contract, onCatalogChange, survival, tab }) {
+export default function MoneyManagementPropTabWorkspace({ contract, propProtection, survival, tab }) {
     const simulation = tab === "SIMULATION";
     if (tab === "CONFIGURATION" || simulation) {
         return (
             <div data-prop-screen={tab} className="mm-prop-tab-workspace">
                 {simulation && <PropContractSummary contract={contract} />}
+                {simulation && <MoneyManagementPropProtection controller={propProtection} readOnly />}
                 <MoneyManagementPropChallengeWorkspace
                     contract={contract}
-                    onCatalogChange={onCatalogChange}
+                    propProtection={propProtection}
                     simulation={simulation}
                     survival={survival}
                 />

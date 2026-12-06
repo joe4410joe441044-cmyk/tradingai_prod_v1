@@ -26,6 +26,7 @@ import MoneyManagementPropSurvivalEditor, {
     MoneyManagementPropRiskPreview,
 } from "./MoneyManagementPropSurvivalEditor.jsx";
 import MoneyManagementPropContractCatalog from "./MoneyManagementPropContractCatalog.jsx";
+import MoneyManagementPropProtection, { PendingSelection } from "./MoneyManagementPropProtection.jsx";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
 
 function getPropStorage() {
@@ -276,7 +277,7 @@ function PropConfigurationEditor({
     challenge,
     challenges,
     contract,
-    onCatalogChange,
+    propProtection,
     onAccountChange,
     onChallengeChange,
     onPhaseChange,
@@ -540,7 +541,9 @@ function PropConfigurationEditor({
                 tone="settings"
                 zone="SETTINGS"
             >
-                <MoneyManagementPropContractCatalog contract={contract} onChange={onCatalogChange} />
+                <PendingSelection controller={propProtection} />
+                <MoneyManagementPropContractCatalog contract={contract} onChange={propProtection.select} />
+                <MoneyManagementPropProtection controller={propProtection} />
 
                 <PropProfileSelection
                     accountId={accountId}
@@ -786,7 +789,7 @@ function PropConfigurationEditor({
 
 export default function MoneyManagementPropChallengeWorkspace({
     contract,
-    onCatalogChange,
+    propProtection,
     simulation = false,
     survival,
 }) {
@@ -813,7 +816,7 @@ export default function MoneyManagementPropChallengeWorkspace({
                 challenge={challenge}
                 challenges={challenges}
                 contract={contract}
-                onCatalogChange={onCatalogChange}
+                propProtection={propProtection}
                 key={`${provider}::${challenge}::${phase}`}
                 onAccountChange={backend.setAccountId}
                 onChallengeChange={backend.setChallenge}
