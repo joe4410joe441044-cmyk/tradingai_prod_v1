@@ -160,6 +160,37 @@ test("unverified identity rejects the observation even for FREE TRIAL", () => {
     assert.equal(view.identityBinding.observationAccepted, false);
 });
 
+test("a NEW active trial must not inherit the expired trial's historical observation", () => {
+    // Old (historical/expired) and NEW (active) free trials are distinct
+    // registered identities. The historical CURRENT_TRIAL_ONLY observation
+    // belongs to the expired trial and must never surface as the new trial's data.
+    const oldTrial = {
+        ...FREE_TRIAL_ACCOUNT,
+        historical: true,
+        accountSummary: { ...FREE_TRIAL_ACCOUNT.accountSummary, accountId: "acc_20000000000040008000000000000002", label: "Old Expired Trial" },
+    };
+    const newTrial = {
+        ...FREE_TRIAL_ACCOUNT,
+        historical: false,
+        accountSummary: { ...FREE_TRIAL_ACCOUNT.accountSummary, accountId: "acc_20000000000040008000000000000011", label: "New Active Trial" },
+    };
+
+    // Selecting the OLD trial still shows the historical observation.
+    const oldView = buildChallengeSelectionView(
+        { accountType: PROP_ACCOUNT_TYPE.FREE_TRIAL, accountId: oldTrial.accountSummary.accountId },
+        { accounts: [oldTrial, newTrial], verifiedIdentity: VERIFIED_FREE_TRIAL_IDENTITY },
+    );
+    assert.equal(oldView.identityBinding.observationAccepted, true);
+
+    // Selecting the NEW trial fails closed: no data for the new identity.
+    const newView = buildChallengeSelectionView(
+        { accountType: PROP_ACCOUNT_TYPE.FREE_TRIAL, accountId: newTrial.accountSummary.accountId },
+        { accounts: [oldTrial, newTrial], verifiedIdentity: VERIFIED_FREE_TRIAL_IDENTITY },
+    );
+    assert.equal(newView.identityBinding.observationAccepted, false);
+    assert.equal(newView.identityBinding.selectedAccountId, newTrial.accountSummary.accountId);
+});
+
 test("account type is separate from phase: FREE_TRIAL vs CHALLENGE/FUNDED do not collapse", () => {
     const free = normalizeRegisteredAccount(FREE_TRIAL_ACCOUNT);
     const funded = normalizeRegisteredAccount(PAID_CHALLENGE_ACCOUNT_FUNDED);

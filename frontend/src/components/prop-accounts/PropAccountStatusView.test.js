@@ -23,6 +23,9 @@ const loadView = async () => {
     const metricStub = join(temporary, "metricStub.mjs");
     const apiStub = join(temporary, "apiStub.mjs");
     const cssStub = join(temporary, "cssStub.mjs");
+    const managementStub = join(temporary, "managementStub.mjs");
+    const clientStub = join(temporary, "clientStub.mjs");
+    const modelStub = join(temporary, "modelStub.mjs");
     const output = join(temporary, "PropAccountStatusView.mjs");
     await writeFile(metricStub, [
         'import { createElement } from "react";',
@@ -38,12 +41,23 @@ const loadView = async () => {
         + "export async function readHyroObservationReadModel() { throw new Error('unexpected live fetch'); }\n",
         "utf8");
     await writeFile(cssStub, "export default {};\n", "utf8");
+    await writeFile(managementStub, [
+        'import { createElement } from "react";',
+        "export default function PropAccountManagementPanel() { return createElement('div', { 'data-testid': 'am-panel' }, null); }",
+    ].join("\n"), "utf8");
+    await writeFile(clientStub, "export function resolveAccountManagementClient() { return {}; }\n", "utf8");
+    await writeFile(modelStub,
+        "export function deriveAccountLifecycle() { return { state: 'UNKNOWN', executable: false, authority: 'UNKNOWN', label: 'UNKNOWN', observedAt: null }; }\n",
+        "utf8");
     const code = transformed.code
         .replace('from "../runtime/StatusMetric.jsx";', `from "${pathToFileURL(metricStub).href}";`)
         .replace('from "../../features/prop-accounts/hyroSavedSnapshotApi.js";', `from "${pathToFileURL(apiStub).href}";`)
         .replace('from "../../features/prop-accounts/hyroObservationReadApi.js";', `from "${pathToFileURL(apiStub).href}";`)
         .replace('from "../../features/prop-accounts/propAccountStatusModel.js";', `from "${modelUrl}";`)
         .replace('from "../../features/prop-accounts/propAccountProviders.js";', `from "${providersUrl}";`)
+        .replace('from "../../features/prop-accounts/accountManagementClient.js";', `from "${pathToFileURL(clientStub).href}";`)
+        .replace('from "../../features/prop-accounts/accountManagementModel.js";', `from "${pathToFileURL(modelStub).href}";`)
+        .replace('from "./PropAccountManagementPanel.jsx";', `from "${pathToFileURL(managementStub).href}";`)
         .replace('import "./prop-accounts.css";', `import "${pathToFileURL(cssStub).href}";`);
     try {
         await writeFile(output, code);

@@ -760,3 +760,269 @@
         grid-template-columns: 1fr;
     }
 }
+
+/* =================================================
+   ACCOUNT MANAGEMENT (WORK FF02) — compact drawer
+   inside the PROP ACCOUNT SELECTION panel.
+================================================= */
+.account-status-page .prop-account-selection-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.account-status-page .am-toggle {
+    margin-left: auto;
+    background: rgba(45, 120, 255, 0.14);
+    border: 1px solid rgba(96, 165, 250, 0.4);
+    color: #cfe3ff;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+}
+.account-status-page .am-toggle:hover {
+    background: rgba(45, 120, 255, 0.24);
+}
+.account-status-page #prop-account-management-body {
+    margin-top: 12px;
+}
+.am-panel {
+    border: 1px solid var(--semantic-card-separator);
+    border-radius: 8px;
+    background: rgba(10, 14, 22, 0.6);
+    padding: 12px;
+}
+.am-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+.am-filters {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.am-filter,
+.am-refresh {
+    background: rgba(30, 40, 58, 0.7);
+    border: 1px solid var(--semantic-card-separator);
+    color: #93a2b8;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 11px;
+    cursor: pointer;
+}
+.am-filter--selected {
+    background: rgba(45, 120, 255, 0.18);
+    border-color: rgba(96, 165, 250, 0.5);
+    color: #dbeafe;
+}
+.am-refresh:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.am-body {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr 1.2fr;
+    gap: 12px;
+}
+@media (max-width: 900px) {
+    .am-body {
+        grid-template-columns: 1fr;
+    }
+}
+.am-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 280px;
+    overflow-y: auto;
+}
+.am-account-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 8px;
+    text-align: left;
+    background: rgba(20, 26, 38, 0.7);
+    border: 1px solid var(--semantic-card-separator);
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: #cbd5e1;
+    cursor: pointer;
+}
+.am-account-row--selected {
+    border-color: rgba(96, 165, 250, 0.7);
+    background: rgba(45, 120, 255, 0.12);
+}
+.am-account-row-id {
+    grid-column: 1 / -1;
+    font-family: var(--mono, monospace);
+    font-size: 9px;
+    color: #7c8aa0;
+    word-break: break-all;
+}
+.am-account-row-label {
+    font-size: 12px;
+    font-weight: 600;
+}
+.am-account-row-verified {
+    font-size: 9px;
+    color: #7c8aa0;
+    align-self: center;
+}
+.am-lifecycle-badge {
+    justify-self: start;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+}
+.am-lifecycle-badge--active { color: #34d399; }
+.am-lifecycle-badge--expired,
+.am-lifecycle-badge--archived,
+.am-lifecycle-badge--stale { color: #d4a653; }
+.am-lifecycle-badge--passed { color: #34d399; }
+.am-lifecycle-badge--failed,
+.am-lifecycle-badge--disconnected { color: #f87171; }
+.am-lifecycle-badge--unknown { color: #93a2b8; }
+.am-account-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11px;
+}
+.am-detail-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 2px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    padding-bottom: 6px;
+    color: #93a2b8;
+}
+.am-detail-row span:last-child {
+    color: #cbd5e1;
+    word-break: break-all;
+}
+.am-detail-row code {
+    font-family: var(--mono, monospace);
+    font-size: 9px;
+    color: #9db2cd;
+    word-break: break-all;
+}
+.am-registration-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.am-form-mode {
+    display: flex;
+    gap: 6px;
+}
+.am-mode-option {
+    flex: 1;
+    background: rgba(20, 26, 38, 0.7);
+    border: 1px solid var(--semantic-card-separator);
+    color: #93a2b8;
+    border-radius: 6px;
+    padding: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.am-mode-option--selected {
+    background: rgba(45, 120, 255, 0.18);
+    border-color: rgba(96, 165, 250, 0.5);
+    color: #dbeafe;
+}
+.am-form-catalog {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+.am-form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 10px;
+    color: #93a2b8;
+}
+.am-form-field span {
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+}
+.am-form-field select,
+.am-form-field input {
+    background: rgba(10, 14, 22, 0.8);
+    border: 1px solid var(--semantic-card-separator);
+    color: #cbd5e1;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+    width: 100%;
+}
+.am-form-note {
+    font-size: 10px;
+    color: #d4a653;
+    line-height: 1.4;
+}
+.am-submit {
+    background: rgba(45, 120, 255, 0.16);
+    border: 1px solid rgba(96, 165, 250, 0.5);
+    color: #dbeafe;
+    border-radius: 6px;
+    padding: 7px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.am-submit:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    background: rgba(30, 40, 58, 0.7);
+    border-color: var(--semantic-card-separator);
+    color: #7c8aa0;
+}
+.am-result {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.am-result-status {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+}
+.am-result-status--verified { color: #34d399; }
+.am-result-status--unverified { color: #d4a653; }
+.am-result-status--registration_failed,
+.am-result-status--identity_mismatch,
+.am-result-status--duplicate_account,
+.am-result-status--connection_unavailable { color: #f87171; }
+.am-result-clear {
+    background: transparent;
+    border: none;
+    color: #7c8aa0;
+    cursor: pointer;
+    font-size: 14px;
+}
+.am-busy {
+    font-size: 11px;
+    color: #93a2b8;
+}
+.am-discovery-note,
+.am-empty {
+    font-size: 10px;
+    color: #7c8aa0;
+    margin: 8px 0 0;
+}

@@ -17,6 +17,9 @@ import {
     TEST_ONLY_PROP_ACCOUNT_PROVIDERS,
     isTestOnlyProvider,
 } from "../../features/prop-accounts/propAccountProviders.js";
+import { deriveAccountLifecycle } from "../../features/prop-accounts/accountManagementModel.js";
+import { resolveAccountManagementClient } from "../../features/prop-accounts/accountManagementClient.js";
+import PropAccountManagementPanel from "./PropAccountManagementPanel.jsx";
 import "./prop-accounts.css";
 
 /* =================================================
@@ -524,12 +527,19 @@ export default function PropAccountStatusView({
     includeTestProvider = false,
     registeredAccounts = [],
     protectionReadModel = null,
+    accountManagement = null,
 }) {
     const [selectedProviderId, setSelectedProviderId] = useState(providerId);
     const [challengeSelection, setChallengeSelection] = useState(
         () => normalizeChallengeSelection({ providerId: providerId ?? "HYROTRADER", accountType: PROP_ACCOUNT_TYPE.FREE_TRIAL }),
     );
     const [fetchData, setFetchData] = useState(null); // { forProviderId, models }
+    const [managedAccounts, setManagedAccounts] = useState(
+        () => (registeredAccounts.length > 0
+            ? registeredAccounts
+            : (accountManagement?.initialAccounts ?? [])),
+    );
+    const [managementOpen, setManagementOpen] = useState(false);
 
     const selectedIsFixture = isTestOnlyProvider(selectedProviderId);
 
@@ -568,10 +578,10 @@ export default function PropAccountStatusView({
             savedSnapshotModel: models.savedSnapshotModel,
             observationReadModel: models.observationReadModel,
             challengeSelection,
-            registeredAccounts,
+            registeredAccounts: managedAccounts,
             protectionReadModel,
         });
-    }, [initialStatus, selectedProviderId, models, challengeSelection, registeredAccounts, protectionReadModel]);
+    }, [initialStatus, selectedProviderId, models, challengeSelection, managedAccounts, protectionReadModel]);
 
     const loading = !initialStatus && !selectedIsFixture && !fetched;
 
@@ -602,10 +612,22 @@ export default function PropAccountStatusView({
         value: phase.id,
         label: phase.label,
     }));
-    const accountOptions = (view.registeredAccounts ?? []).map((account) => ({
-        value: account.accountId,
-        label: `${account.label} (${account.phase}${account.verified ? " · VERIFIED" : ""}${account.historical ? " · HISTORICAL" : ""})`,
-    }));
+    const lifecycleByAccountId = useMemo(() => {
+        const map = {};
+        for (const raw of managedAccounts) {
+            const summary = raw?.accountSummary ?? raw;
+            if (summary?.accountId) map[summary.accountId] = deriveAccountLifecycle(raw);
+        }
+        return map;
+    }, [managedAccounts]);
+
+    const accountOptions = (view.registeredAccounts ?? []).map((account) => {
+        const lifecycle = lifecycleByAccountId[account.accountId];
+        return {
+            value: account.accountId,
+            label: `${account.label} (${account.phase}${lifecycle ? ` · ${lifecycle.state}` : ""}${account.verified ? " · VERIFIED" : ""}${account.historical ? " · HISTORICAL" : ""})`,
+        };
+    });
     const hasRegisteredAccounts = accountOptions.length > 0;
 
     const updateSelection = (field, value) => {
@@ -625,7 +647,31 @@ export default function PropAccountStatusView({
                 <header className="prop-account-selection-header">
                     <span className="semantic-card-kicker">PROP ACCOUNT SELECTION（PROP口座選択）</span>
                     <span className="semantic-badge">DISPLAY ONLY</span>
+                    {accountManagement ? (
+                        <button
+                            type="button"
+                            className="am-toggle"
+                            aria-expanded={managementOpen}
+                            aria-controls="prop-account-management-body"
+                            onClick={() => setManagementOpen((value) => !value)}
+                            data-testid="am-toggle"
+                        >
+                            ACCOUNT MANAGEMENT {managementOpen ? "▲" : "▼"}
+                        </button>
+                    ) : null}
                 </header>
+
+                {accountManagement && managementOpen ? (
+                    <div id="prop-account-management-body" data-testid="prop-account-management-body">
+                        <PropAccountManagementPanel
+                            accounts={managedAccounts}
+                            onAccountsChange={setManagedAccounts}
+                            onSelectAccount={(accountId) => updateSelection("accountId", accountId)}
+                            client={resolveAccountManagementClient({ isolatedPreview: Boolean(accountManagement.isolatedPreview) })}
+                            isolatedPreview={Boolean(accountManagement.isolatedPreview)}
+                        />
+                    </div>
+                ) : null}
 
                 <div className="prop-selection-row prop-selection-row--primary" data-testid="prop-challenge-selector">
                     <div className="prop-selection-field" data-testid="prop-provider-selector">

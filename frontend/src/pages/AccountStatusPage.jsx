@@ -692,7 +692,9 @@ export default function AccountStatusPage() {
                     <span className="as-page-badge">READ ONLY</span>
                 </header>
                 <AccountViewSwitch accountView="PROP" onAccountViewChange={setManualAccountView} />
-                <PropAccountStatusView />
+                <PropAccountStatusView
+                    accountManagement={{ isolatedPreview: HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW }}
+                />
             </section>
         );
     }

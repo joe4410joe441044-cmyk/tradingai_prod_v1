@@ -364,7 +364,11 @@ function buildIdentityBinding({ normalized, selectedAccount, verifiedIdentity })
     //   1. identity not verified -> reject.
     //   2. verified acc_ id present -> accept only on exact account match.
     //   3. no acc_ id but identityVerified and single-trial FREE TRIAL scope
-    //      -> accept (the trial observation IS the single free-trial account).
+    //      -> accept, but ONLY when no explicit NEW (non-historical) trial
+    //      account is selected. The historical CURRENT_TRIAL_ONLY observation
+    //      belongs to the trial that was current at observation time; a NEW,
+    //      active trial (created after the observation) must never inherit the
+    //      expired trial's historical equity / PNL / rules / progress.
     //   4. otherwise (e.g. paid challenge with no account binding) -> reject.
     let observationAccepted = false;
     if (identityVerified) {
@@ -374,10 +378,11 @@ function buildIdentityBinding({ normalized, selectedAccount, verifiedIdentity })
             verifiedAccountId === null
             && accountType === PROP_ACCOUNT_TYPE.FREE_TRIAL
             && accountScope === "CURRENT_TRIAL_ONLY"
+            && (!selectedAccount || selectedAccount.historical === true)
         ) {
-            // The verified current-trial observation IS the single free-trial
-            // account. Any other scope (expired / missing / mismatched) fails
-            // closed to a rejected observation.
+            // The verified current-trial observation IS the historical free
+            // trial. A NEW active trial is a distinct identity and must be
+            // rejected (its own observation is not yet available).
             observationAccepted = true;
         }
     }
