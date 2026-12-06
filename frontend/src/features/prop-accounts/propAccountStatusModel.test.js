@@ -124,10 +124,17 @@ test("Hyro challenge projection carries identity, stage, status and violations",
     assert.equal(challenge.provider, "HYROTRADER");
     assert.equal(challenge.challengeStatus, "active");
     assert.equal(challenge.challengeStage, "evaluation");
+    assert.equal(challenge.statusIsHistorical, true);
     assert.equal(challenge.challengeIdentity, "abcdef1234567890abcdef1234567890");
+    // D5: account identity is never observation scope.
+    assert.equal(challenge.accountIdentity, "UNAVAILABLE");
+    assert.equal(challenge.observationScope, "CURRENT_TRIAL_ONLY");
     assert.equal(challenge.ruleViolations, 0);
-    assert.equal(challenge.currentDailyLoss.availability, PROP_STATUS_AVAILABILITY.HISTORICAL);
-    assert.equal(challenge.currentDailyLoss.value, "0.165474426365");
+    // D4: a generic currentLoss is NOT mapped to CURRENT DAILY LOSS.
+    assert.equal(challenge.currentLoss.availability, PROP_STATUS_AVAILABILITY.HISTORICAL);
+    assert.equal(challenge.currentLoss.value, "0.165474426365");
+    assert.equal(challenge.currentDailyLoss.availability, PROP_STATUS_AVAILABILITY.UNAVAILABLE);
+    assert.equal(challenge.currentDailyLoss.value, null);
     // Unknown challenge metrics are never fabricated.
     assert.equal(challenge.initialChallengeCapital.availability, PROP_STATUS_AVAILABILITY.UNAVAILABLE);
     assert.equal(challenge.profitTarget.availability, PROP_STATUS_AVAILABILITY.UNAVAILABLE);
@@ -175,9 +182,43 @@ test("unknown provider fails closed", () => {
 
 test("formatPropMetric never renders missing values as zero", () => {
     assert.equal(formatPropMetric({ value: null, presentable: false }), "—");
-    assert.equal(formatPropMetric({ value: "24999.83", currency: "USDT", presentable: true }), "24999.83 USDT");
+    // D3: currency is appended only when the provider contract verifies it.
     assert.equal(
-        formatPropMetric({ value: "24999.83", currency: "USDT", presentable: true, availability: PROP_STATUS_AVAILABILITY.HISTORICAL }, { historicalSuffix: true }),
-        "24999.83 USDT (履歴)",
+        formatPropMetric({ value: "24999.834525573635", currency: "USDT", currencyAuthority: "HYROTRADER_PROP_PROGRAM", presentable: true }),
+        "24,999.83 USDT",
     );
+    // No currencyAuthority -> currency-unverified, never invented.
+    assert.equal(
+        formatPropMetric({ value: "24999.83", currency: "USDT", presentable: true }),
+        "24,999.83 (CURRENCY UNVERIFIED)",
+    );
+    assert.equal(
+        formatPropMetric({ value: "24999.834525573635", currency: "USDT", currencyAuthority: "HYROTRADER_PROP_PROGRAM", presentable: true, availability: PROP_STATUS_AVAILABILITY.HISTORICAL }, { historicalSuffix: true }),
+        "24,999.83 USDT (履歴)",
+    );
+    // Negative values keep their sign; zero stays a valid observed value.
+    assert.equal(formatPropMetric({ value: "-12.50", currency: "USDT", currencyAuthority: "HYROTRADER_PROP_PROGRAM", presentable: true }), "-12.50 USDT");
+    assert.equal(formatPropMetric({ value: "0.00", currency: "USDT", currencyAuthority: "HYROTRADER_PROP_PROGRAM", presentable: true }), "0.00 USDT");
+});
+
+test("saved observations are always marked not-live and historical (D1/D2)", () => {
+    const status = buildPropAccountStatus({ providerId: "HYROTRADER", savedSnapshotModel: SAVED_SNAPSHOT });
+    assert.equal(status.provenance.notLiveObservation, true);
+    assert.equal(status.freshness.notLiveObservation, true);
+    assert.equal(status.freshness.className, "HISTORICAL_SNAPSHOT");
+    // The acquisition-time freshness label is preserved separately from the
+    // historical snapshot class, never presented as "currently fresh".
+    assert.equal(status.freshness.status, "HISTORICAL_FRESH");
+});
+
+test("financial cell preserves full underlying precision and verified currency provenance (D3)", () => {
+    const status = buildPropAccountStatus({
+        providerId: "HYROTRADER",
+        savedSnapshotModel: SAVED_SNAPSHOT,
+        observationReadModel: OBSERVATION_READ_MODEL,
+    });
+    const equity = status.financial.find((cell) => cell.key === "equity");
+    assert.equal(equity.value, "24999.834525573635");
+    assert.equal(equity.currency, "USDT");
+    assert.equal(equity.currencyAuthority, "HYROTRADER_PROP_PROGRAM");
 });

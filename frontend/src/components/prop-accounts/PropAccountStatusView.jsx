@@ -104,14 +104,23 @@ function PropFinancialIcon({ icon = "equity", tone = "neutral" }) {
     );
 }
 
+/* Phase A: financial card. The primary value is an em dash when the metric is
+   unavailable (never an oversized "UNAVAILABLE" number); availability is
+   expressed as a compact state badge. Presentable values are localized with
+   thousands separators and two decimals without mutating the raw model. */
 function PropFinancialMetricCard({ metric }) {
-    const stateClass = metric.state ? `as-fin-card-state--${metric.state.toLowerCase()}` : "";
     const presentable = metric.value !== null && metric.value !== undefined && metric.value !== "";
-    const value = metric.availability === PROP_STATUS_AVAILABILITY.HISTORICAL
-        ? formatPropMetric({ value: metric.value, unit: metric.unit, currency: metric.currency, presentable })
-        : (presentable ? String(metric.value) : "UNAVAILABLE");
+    const historical = metric.availability === PROP_STATUS_AVAILABILITY.HISTORICAL;
+    const value = presentable ? formatPropMetric(metric) : "—";
+    const state = presentable
+        ? (historical ? "HISTORICAL" : null)
+        : "UNAVAILABLE";
+    const stateClass = state ? `as-fin-card-state--${state.toLowerCase()}` : "";
     return (
-        <div className={`as-fin-card as-fin-card--${metric.tone ?? "neutral"}`} data-testid={`prop-financial-${metric.key}`}>
+        <div
+            className={`as-fin-card as-fin-card--${metric.tone ?? "neutral"}${presentable ? "" : " as-fin-card--unavailable"}`}
+            data-testid={`prop-financial-${metric.key}`}
+        >
             <div className="as-fin-card-head as-fin-card-identity">
                 <PropFinancialIcon icon={metric.icon} tone={metric.tone ?? "neutral"} />
                 <div className="as-fin-card-title">
@@ -124,15 +133,10 @@ function PropFinancialMetricCard({ metric }) {
                     <span className="as-fin-card-number" data-testid={`prop-financial-${metric.key}-value`}>
                         {value}
                     </span>
-                    {metric.unit && (
-                        <span className="as-fin-card-unit" data-testid={`prop-financial-${metric.key}-unit`}>
-                            {metric.unit}
-                        </span>
-                    )}
                 </div>
-                {metric.state && (
+                {state && (
                     <span className={`as-fin-card-state ${stateClass}`} data-testid={`prop-financial-${metric.key}-state`}>
-                        {metric.state}
+                        {state}
                     </span>
                 )}
             </div>
@@ -140,45 +144,124 @@ function PropFinancialMetricCard({ metric }) {
     );
 }
 
+/* Phase C: challenge status as a compact responsive grid. Primary metrics are
+   grouped by domain; rule violations are emphasized; identity/provenance live
+   in the expandable details below (never in the primary metric grid). */
 function PropChallengeStatus({ challenge }) {
-    const rows = [
-        ["Provider（プロバイダー）", challenge.provider, "challenge-provider"],
-        ["Account Identity（口座識別）", challenge.accountIdentity, "challenge-account-identity"],
-        ["Challenge Identity（チャレンジ識別）", challenge.challengeIdentity, "challenge-identity"],
-        ["Challenge Stage（段階）", challenge.challengeStage, "challenge-stage"],
-        ["Challenge Status（状態）", challenge.challengeStatus, "challenge-status"],
-        ["Initial Challenge Capital（初期資金）", formatPropChallengeMetric(challenge.initialChallengeCapital), "challenge-initial-capital"],
-        ["Profit Target（利益目標）", formatPropChallengeMetric(challenge.profitTarget), "challenge-profit-target"],
-        ["Profit Progress（利益進捗）", formatPropChallengeMetric(challenge.profitProgress), "challenge-profit-progress"],
-        ["Daily Loss Limit（日次損失上限）", formatPropChallengeMetric(challenge.dailyLossLimit), "challenge-daily-loss-limit"],
-        ["Current Daily Loss（現在の日次損失）", formatPropChallengeMetric(challenge.currentDailyLoss), "challenge-current-daily-loss"],
-        ["Remaining Daily Loss（残存日次損失許容）", formatPropChallengeMetric(challenge.remainingDailyLossAllowance), "challenge-remaining-daily-loss"],
-        ["Maximum Drawdown Limit（最大DD上限）", formatPropChallengeMetric(challenge.maximumDrawdownLimit), "challenge-max-drawdown-limit"],
-        ["Current Drawdown（現在DD）", formatPropChallengeMetric(challenge.currentDrawdown), "challenge-current-drawdown"],
-        ["Remaining Drawdown（残存DD許容）", formatPropChallengeMetric(challenge.remainingDrawdownAllowance), "challenge-remaining-drawdown"],
-        ["Rule Violations（ルール違反）", Number.isInteger(challenge.ruleViolations) ? String(challenge.ruleViolations) : "UNAVAILABLE", "challenge-rule-violations"],
-        ["Trading Day Requirements（取引日要件）", formatPropChallengeMetric(challenge.tradingDayRequirements), "challenge-trading-days"],
+    const violations = Number.isInteger(challenge.ruleViolations)
+        ? String(challenge.ruleViolations)
+        : "UNAVAILABLE";
+    const groups = [
+        {
+            title: "Challenge Overview（チャレンジ概要）",
+            rows: [
+                ["Challenge Stage（段階）", `${challenge.challengeStage}（観測時点）`, "challenge-stage"],
+                ["Challenge Status（状態）", `${challenge.challengeStatus}（観測時点）`, "challenge-status"],
+                ["Initial Challenge Capital（初期チャレンジ資金）", formatPropChallengeMetric(challenge.initialChallengeCapital), "challenge-initial-capital"],
+            ],
+        },
+        {
+            title: "Profit & Trading Progress（利益・取引進捗）",
+            rows: [
+                ["Profit Target（利益目標）", formatPropChallengeMetric(challenge.profitTarget), "challenge-profit-target"],
+                ["Profit Progress（利益進捗）", formatPropChallengeMetric(challenge.profitProgress), "challenge-profit-progress"],
+                ["Trading Day Requirements（取引日要件）", formatPropChallengeMetric(challenge.tradingDayRequirements), "challenge-trading-days"],
+            ],
+        },
+        {
+            title: "Daily Loss（日次損失）",
+            rows: [
+                ["Daily Loss Limit（日次損失上限）", formatPropChallengeMetric(challenge.dailyLossLimit), "challenge-daily-loss-limit"],
+                ["Current Daily Loss（現在の日次損失）", formatPropChallengeMetric(challenge.currentDailyLoss), "challenge-current-daily-loss"],
+                ["Remaining Daily Loss（残存日次損失許容）", formatPropChallengeMetric(challenge.remainingDailyLossAllowance), "challenge-remaining-daily-loss"],
+            ],
+        },
+        {
+            title: "Maximum Drawdown（最大ドローダウン）",
+            rows: [
+                ["Maximum Drawdown Limit（最大DD上限）", formatPropChallengeMetric(challenge.maximumDrawdownLimit), "challenge-max-drawdown-limit"],
+                ["Current Drawdown（現在DD）", formatPropChallengeMetric(challenge.currentDrawdown), "challenge-current-drawdown"],
+                ["Remaining Drawdown（残存DD許容）", formatPropChallengeMetric(challenge.remainingDrawdownAllowance), "challenge-remaining-drawdown"],
+            ],
+        },
     ];
     return (
-        <div className="as-financial-details as-financial-details--open" data-testid="prop-challenge-status">
-            {rows.map(([label, value, testId]) => (
-                <StatusMetric key={testId} label={label} value={value} testId={testId} tone="connection" />
+        <div className="prop-challenge-status" data-testid="prop-challenge-status">
+            <div className="prop-rule-violations" data-testid="prop-rule-violations">
+                <span className="prop-rule-violations-label">RULE VIOLATIONS（ルール違反）</span>
+                <strong data-testid="challenge-rule-violations">{violations}</strong>
+                <small>観測時点の履歴値 — 現在の遵守状態を示しません</small>
+            </div>
+            {groups.map((group) => (
+                <div className="prop-challenge-group" key={group.title}>
+                    <span className="prop-challenge-group-title">{group.title}</span>
+                    <div className="semantic-metric-grid three-columns">
+                        {group.rows.map(([label, value, testId]) => (
+                            <StatusMetric key={testId} label={label} value={value} testId={testId} tone="connection" />
+                        ))}
+                    </div>
+                </div>
             ))}
+            <div className="prop-challenge-group">
+                <span className="prop-challenge-group-title">Provider-Reported Loss（プロバイダー報告損失）</span>
+                <div className="semantic-metric-grid three-columns">
+                    <StatusMetric label="Current Loss（現在損失・観測時点）" value={formatPropChallengeMetric(challenge.currentLoss)} testId="challenge-current-loss" tone="connection" />
+                    <StatusMetric label="Daily Loss Provenance（日次損失の出所）" value="NOT VERIFIED（日次損失として未検証）" testId="challenge-current-loss-provenance" tone="connection" />
+                </div>
+            </div>
         </div>
     );
 }
 
-/* Single-entry challenge selector. The saved snapshot only ever
-   exposes one "current trial" challenge, so selection is shown as
-   a disabled/unavailable single entry rather than a fabricated list. */
+/* Secondary identity + provenance, collapsed behind ACCOUNT / CHALLENGE
+   DETAILS. Required information is never removed, only demoted. */
+function PropChallengeDetails({ challenge, provenance, freshness, completeness }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <div className="prop-challenge-details" data-testid="prop-challenge-details">
+            <button
+                type="button"
+                className="as-details-toggle"
+                aria-expanded={open}
+                aria-controls="prop-challenge-details-body"
+                onClick={() => setOpen((value) => !value)}
+                data-testid="prop-challenge-details-toggle"
+            >
+                ACCOUNT / CHALLENGE DETAILS {open ? "▲" : "▼"}
+            </button>
+            {open && (
+                <div className="as-financial-details as-financial-details--open" data-testid="prop-challenge-details-body">
+                    <div className="as-primary-details">
+                        <StatusMetric label="Provider Identity（プロバイダー識別）" value={challenge.provider} testId="challenge-provider" tone="connection" />
+                        <StatusMetric label="Account Reference（口座参照）" value={challenge.accountIdentity} testId="challenge-account-identity" tone="connection" />
+                        <StatusMetric label="Challenge Reference（チャレンジ参照）" value={challenge.challengeIdentity} testId="challenge-identity" tone="connection" />
+                        <StatusMetric label="Observation Scope（観測スコープ）" value={challenge.observationScope} testId="challenge-observation-scope" tone="connection" />
+                        <StatusMetric label="Observed At (UTC)（観測時刻）" value={provenance.observedAtUtc} testId="challenge-observed-at" tone="connection" />
+                        <StatusMetric label="Data Source（データソース）" value={provenance.source} testId="challenge-data-source" tone="connection" />
+                        <StatusMetric label="Acquisition Freshness（取得時鮮度）" value={freshness.status} testId="challenge-acquisition-freshness" tone="connection" />
+                        <StatusMetric label="Universe Status（ユニバース状態）" value={completeness.universeStatus} testId="challenge-universe-status" tone="connection" />
+                    </div>
+                    <p className="semantic-card-note">
+                        Provider capability is read-only and historical; no execution authority is derived.
+                        {" "}（プロバイダー能力は参照専用・履歴です。実行権限は発生しません。）
+                    </p>
+                </div>
+            )}
+        </div>
+    );
+}
+
+/* Single-entry challenge selector. The saved snapshot only ever exposes one
+   "current trial" challenge, so selection is shown as a single identity-bound
+   entry rather than a fabricated multi-option dropdown. */
 function PropChallengeSelector({ challenge }) {
     const known = challenge.challengeStatus !== "UNAVAILABLE" || challenge.challengeStage !== "UNAVAILABLE";
     const label = known
-        ? `${challenge.challengeStage} / ${challenge.challengeStatus}`
+        ? `${challenge.challengeStage} / ${challenge.challengeStatus}（観測時点）`
         : "CHALLENGE UNAVAILABLE";
     return (
         <div className="as-account-view" data-testid="prop-challenge-selector">
-            <span className="as-account-view-label">CHALLENGE（チャレンジ）</span>
+            <span className="as-account-view-label">CHALLENGE / ACCOUNT（チャレンジ）</span>
             <div className="as-account-view-options">
                 <button
                     type="button"
@@ -271,27 +354,27 @@ export default function PropAccountStatusView({
 
     return (
         <section className="account-status-page account-runtime-overview" data-testid="prop-account-status">
-            {/* PROP PROVIDER selector — display only, always visible */}
-            <div className="as-account-view" data-testid="prop-provider-selector">
-                <span className="as-account-view-label">PROP PROVIDER（PROPプロバイダー）</span>
-                <div className="as-account-view-options">
-                    {providers.map((entry) => (
-                        <button
-                            key={entry.id}
-                            type="button"
-                            className={`as-account-view-option${provider.id === entry.id ? " as-account-view-option--selected" : ""}`}
-                            aria-pressed={provider.id === entry.id}
-                            data-testid={`prop-provider-option-${entry.id.toLowerCase()}`}
-                            onClick={() => { setSelectedProviderId(entry.id); onProviderChange?.(entry.id); }}
-                        >
-                            {entry.label}
-                        </button>
-                    ))}
+            {/* Phase B: compact account selection panel (provider + challenge). */}
+            <div className="prop-account-controls" data-testid="prop-account-controls">
+                <div className="as-account-view" data-testid="prop-provider-selector">
+                    <span className="as-account-view-label">PROP PROVIDER（PROPプロバイダー）</span>
+                    <div className="as-account-view-options">
+                        {providers.map((entry) => (
+                            <button
+                                key={entry.id}
+                                type="button"
+                                className={`as-account-view-option${provider.id === entry.id ? " as-account-view-option--selected" : ""}`}
+                                aria-pressed={provider.id === entry.id}
+                                data-testid={`prop-provider-option-${entry.id.toLowerCase()}`}
+                                onClick={() => { setSelectedProviderId(entry.id); onProviderChange?.(entry.id); }}
+                            >
+                                {entry.label}
+                            </button>
+                        ))}
+                    </div>
                 </div>
+                <PropChallengeSelector challenge={challenge} />
             </div>
-
-            {/* CHALLENGE selector — single current-trial entry, disabled when unknown */}
-            <PropChallengeSelector challenge={challenge} />
 
             {/* Observation state banner — never replaces the page structure */}
             <PropObservationBanner status={status} loading={loading} />
@@ -300,7 +383,7 @@ export default function PropAccountStatusView({
                 <header className="as-account-summary" data-testid="prop-account-header" data-view="PROP">
                     <div className="as-account-summary-identity">
                         <span className="semantic-card-kicker">PROP Account（PROP口座）</span>
-                        <h2>{provider.label} / {challenge.challengeStatus}</h2>
+                        <h2>{provider.label} / {challenge.challengeStatus}（観測時点）</h2>
                     </div>
                     <p className="as-account-summary-context" data-testid="prop-account-context">
                         {provider.dataSource} · NOT LIVE / 履歴スナップショット
@@ -337,6 +420,12 @@ export default function PropAccountStatusView({
                         <span className="semantic-badge">CHALLENGE</span>
                     </header>
                     <PropChallengeStatus challenge={challenge} />
+                    <PropChallengeDetails
+                        challenge={challenge}
+                        provenance={provenance}
+                        freshness={freshness}
+                        completeness={completeness}
+                    />
                 </section>
             </article>
 
@@ -394,8 +483,8 @@ export default function PropAccountStatusView({
                     <div className="semantic-metric-grid three-columns" data-testid="prop-context-grid">
                         <StatusMetric label="Data Source（データソース）" value={provenance.source} testId="prop-context-source" tone="connection" />
                         <StatusMetric label="Observed At (UTC)（観測時刻）" value={provenance.observedAtUtc} testId="prop-context-observed-at" tone="connection" />
-                        <StatusMetric label="Freshness（鮮度）" value={`${freshness.status}${freshness.stale ? " / STALE" : ""}`} testId="prop-context-freshness" tone="connection" />
-                        <StatusMetric label="Not Live Observation（非ライブ観測）" value={provenance.notLiveObservation ? "true" : "false"} testId="prop-context-not-live" tone="connection" />
+                        <StatusMetric label="Observation Class（観測種別）" value={freshness.className} testId="prop-context-freshness" tone="connection" />
+                        <StatusMetric label="Not Live Observation（非ライブ観測）" value={provenance.notLiveObservation === true ? "NOT LIVE" : "LIVE"} testId="prop-context-not-live" tone="connection" />
                         <StatusMetric label="Universe Status（ユニバース状態）" value={completeness.universeStatus} testId="prop-context-universe" tone="connection" />
                         <StatusMetric label="Account Instrument Authority" value={completeness.accountInstrumentAuthority} testId="prop-context-instrument-authority" tone="connection" />
                     </div>

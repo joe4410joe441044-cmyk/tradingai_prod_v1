@@ -186,14 +186,17 @@ test("PROP view shows explicit UNAVAILABLE and historical states, never operatio
     assert.match(html, /UNAVAILABLE/);
 });
 
-test("PROP populated historical observation renders verified equity with currency, never a zero", async () => {
+test("PROP populated historical observation renders formatted equity with currency, never a zero", async () => {
     const { default: View } = await loadView();
     const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
-    assert.match(html, /24999\.834525573635 USDT/);
-    assert.match(html, /0\.165474426365 USDT/);
+    // Phase A: display-only number formatting (thousands separator + 2 decimals).
+    assert.match(html, /24,999\.83 USDT/);
+    assert.match(html, /data-testid="prop-financial-equity-value">24,999\.83 USDT<\/span>/);
     assert.match(html, /data-testid="prop-observation-banner-historical"/);
     assert.doesNotMatch(html, /data-testid="prop-financial-equity-value">0<\/span>/);
     assert.match(html, /NOT LIVE/);
+    // The raw full-precision value must not leak into the rendered number.
+    assert.doesNotMatch(html, /24999\.834525573635/);
 });
 
 test("PROP stale observation renders an explicit stale banner", async () => {
@@ -207,9 +210,74 @@ test("PROP stale observation renders an explicit stale banner", async () => {
     assert.match(html, /STALE OBSERVATION/);
 });
 
-test("PROP missing financial metrics render UNAVAILABLE, never fabricated zero", async () => {
+test("PROP missing financial metrics render an em dash + compact UNAVAILABLE badge, never fabricated zero", async () => {
     const { default: View } = await loadView();
     const html = renderToStaticMarkup(createElement(View, { initialStatus: unavailableStatus() }));
-    assert.match(html, /data-testid="prop-financial-equity-value">UNAVAILABLE<\/span>/);
+    // Phase A: primary value is an em dash, not an oversized UNAVAILABLE number.
+    assert.match(html, /data-testid="prop-financial-equity-value">—<\/span>/);
+    assert.match(html, /data-testid="prop-financial-equity-state">UNAVAILABLE<\/span>/);
     assert.doesNotMatch(html, /data-testid="prop-financial-equity-value">0<\/span>/);
+    assert.doesNotMatch(html, /data-testid="prop-financial-equity-value">UNAVAILABLE<\/span>/);
+});
+
+test("Phase B: provider and challenge controls share one compact panel", async () => {
+    const { default: View } = await loadView();
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
+    assert.match(html, /data-testid="prop-account-controls"/);
+    // The compact panel wraps both the provider selector and challenge selector.
+    assert.match(html, /data-testid="prop-account-controls"[\s\S]*data-testid="prop-provider-selector"/);
+    assert.match(html, /data-testid="prop-account-controls"[\s\S]*data-testid="prop-challenge-selector"/);
+    assert.match(html, /data-testid="prop-challenge-option"/);
+});
+
+test("Phase C: challenge status renders a grouped grid with rule violations prominent", async () => {
+    const { default: View } = await loadView();
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
+    assert.match(html, /data-testid="prop-rule-violations"/);
+    assert.match(html, /data-testid="challenge-rule-violations">0<\/strong>/);
+    assert.match(html, /data-testid="challenge-stage"/);
+    assert.match(html, /data-testid="challenge-status"/);
+    assert.match(html, /data-testid="challenge-current-loss"/);
+    // Unknown metrics remain explicitly unavailable, never fabricated.
+    assert.match(html, /data-testid="challenge-daily-loss-limit">—<\/span>/);
+});
+
+test("Phase C/D5: identity/provenance are demoted to ACCOUNT / CHALLENGE DETAILS", async () => {
+    const { default: View } = await loadView();
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
+    assert.match(html, /data-testid="prop-challenge-details-toggle"/);
+    assert.match(html, /ACCOUNT \/ CHALLENGE DETAILS/);
+    // Identity metrics are no longer in the primary challenge grid. (The model
+    // test already asserts accountIdentity="UNAVAILABLE" and observationScope
+    // separated; here we confirm the primary grid no longer carries them.)
+    const primaryGrid = html.split('data-testid="prop-challenge-details"')[0];
+    assert.doesNotMatch(primaryGrid, /challenge-account-identity/);
+    assert.doesNotMatch(primaryGrid, /challenge-observation-scope/);
+});
+
+test("Phase C/D6: challenge status is labelled as observation-time, not current", async () => {
+    const { default: View } = await loadView();
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
+    assert.match(html, /active（観測時点）/);
+    assert.match(html, /data-testid="prop-account-header"[\s\S]*観測時点/);
+});
+
+test("Phase C: expandable ACCOUNT / CHALLENGE DETAILS holds provenance", async () => {
+    const { default: View } = await loadView();
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
+    assert.match(html, /data-testid="prop-challenge-details-toggle"/);
+    assert.match(html, /ACCOUNT \/ CHALLENGE DETAILS/);
+});
+
+test("Phase D1: not-live observation renders NOT LIVE, never LIVE", async () => {
+    const { default: View } = await loadView();
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
+    assert.match(html, /data-testid="prop-context-not-live">NOT LIVE<\/span>/);
+    assert.doesNotMatch(html, /data-testid="prop-context-not-live">LIVE<\/span>/);
+});
+
+test("Phase D2: observation class is HISTORICAL_SNAPSHOT, never presented as fresh", async () => {
+    const { default: View } = await loadView();
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
+    assert.match(html, /data-testid="prop-context-freshness">HISTORICAL_SNAPSHOT<\/span>/);
 });

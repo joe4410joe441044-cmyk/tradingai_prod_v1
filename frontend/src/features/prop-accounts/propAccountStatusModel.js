@@ -48,11 +48,21 @@ const text = (value, fallback = null) => (
 
 const integerOrNull = (value) => (Number.isInteger(value) ? value : null);
 
-const metric = (value, unit = null, currency = null, availability = PROP_STATUS_AVAILABILITY.UNAVAILABLE) => Object.freeze({
+const metric = (
+    value,
+    unit = null,
+    currency = null,
+    availability = PROP_STATUS_AVAILABILITY.UNAVAILABLE,
+    currencyAuthority = null,
+) => Object.freeze({
     availability,
     value,
     unit,
     currency,
+    // D3: currency provenance. A currency is appended to a value only when a
+    // provider contract explicitly establishes it (currencyAuthority present
+    // and not UNKNOWN). Never infer currency from venue or symbol.
+    currencyAuthority,
     // A value is "presentable" only when the source explicitly supplied it.
     presentable: value !== null && value !== undefined && value !== "",
 });
@@ -65,6 +75,7 @@ const financialCell = (def, raw) => Object.freeze({
     value: raw.value,
     unit: raw.unit,
     currency: raw.currency,
+    currencyAuthority: raw.currencyAuthority ?? null,
     availability: raw.availability,
     state: raw.availability === PROP_STATUS_AVAILABILITY.AVAILABLE
         || raw.availability === PROP_STATUS_AVAILABILITY.HISTORICAL
@@ -86,7 +97,13 @@ const financialCell = (def, raw) => Object.freeze({
 function projectHyroFinancial(snapshotModel) {
     const stage = snapshotModel?.stageMetrics ?? {};
     const equity = stage.equity && typeof stage.equity === "object" && stage.equity.value
-        ? metric(stage.equity.value, null, stage.equity.currency, PROP_STATUS_AVAILABILITY.HISTORICAL)
+        ? metric(
+            stage.equity.value,
+            null,
+            stage.equity.currency,
+            PROP_STATUS_AVAILABILITY.HISTORICAL,
+            text(stage.equity.currencyAuthority, null),
+        )
         : unavailableMetric();
 
     const rawByKey = {
@@ -112,25 +129,44 @@ function projectHyroChallenge(snapshotModel, observationView) {
     const stage = snapshotModel?.stageMetrics ?? {};
     const target = observationView?.target ?? {};
 
-    const currentLoss = stage.currentLoss && typeof stage.currentLoss === "object"
-        ? metric(stage.currentLoss.value, null, stage.currentLoss.currency, PROP_STATUS_AVAILABILITY.HISTORICAL)
+    // D4: the provider contract reports a generic "current loss" (challenge
+    // equity deviation), NOT a "daily loss". It is mapped to the
+    // provider-reported CURRENT LOSS metric; CURRENT DAILY LOSS stays
+    // unavailable because no verified daily-loss semantics exist.
+    const currentLoss = stage.currentLoss && typeof stage.currentLoss === "object" && stage.currentLoss.value
+        ? metric(
+            stage.currentLoss.value,
+            null,
+            stage.currentLoss.currency,
+            PROP_STATUS_AVAILABILITY.HISTORICAL,
+            text(stage.currentLoss.currencyAuthority, null),
+        )
         : unavailableMetric();
 
     return Object.freeze({
         provider: text(accountContext.propProgram, "HYROTRADER"),
-        accountIdentity: text(accountContext.accountScope, "UNAVAILABLE"),
+        // D5: the saved snapshot carries observation SCOPE, not an immutable
+        // sanitized account reference. Account identity is UNAVAILABLE unless
+        // a future verified contract supplies a sanitized account reference.
+        accountIdentity: "UNAVAILABLE",
+        observationScope: text(accountContext.accountScope, "UNAVAILABLE"),
         challengeIdentity: text(target.opaqueKey, "UNAVAILABLE"),
         challengeStage: text(target.stageType, text(accountContext.stageType, "UNAVAILABLE")),
         challengeStatus: text(accountContext.challengeStatus, text(target.challengeStatus, "UNAVAILABLE")),
+        // D6: these are status values captured at observation time, never a
+        // claim about the trial's current live status.
+        statusIsHistorical: true,
+        statusObservedAt: text(snapshotModel?.observedAtUtc, "UNAVAILABLE"),
         initialChallengeCapital: unavailableMetric(),
         profitTarget: unavailableMetric(),
         profitProgress: unavailableMetric(),
         dailyLossLimit: unavailableMetric(),
-        currentDailyLoss: currentLoss,
+        currentDailyLoss: unavailableMetric(),
         remainingDailyLossAllowance: unavailableMetric(),
         maximumDrawdownLimit: unavailableMetric(),
         currentDrawdown: unavailableMetric(),
         remainingDrawdownAllowance: unavailableMetric(),
+        currentLoss,
         ruleViolations: integerOrNull(stage.violations),
         tradingDayRequirements: unavailableMetric(),
     });
@@ -155,15 +191,15 @@ function projectHyroPosition(snapshotModel) {
    Test-only fixture projection.
 ================================================= */
 const FIXTURE_FINANCIAL = Object.freeze({
-    equity: metric("25,000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-    availableBalance: metric("25,000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-    walletBalance: metric("25,000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-    unrealizedPnl: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-    realizedPnlToday: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-    totalPnlToday: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-    marginUsed: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-    marginAvailable: metric("25,000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-    marginRatio: metric("0.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL),
+    equity: metric("25000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+    availableBalance: metric("25000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+    walletBalance: metric("25000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+    unrealizedPnl: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+    realizedPnlToday: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+    totalPnlToday: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+    marginUsed: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+    marginAvailable: metric("25000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+    marginRatio: metric("0.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
 });
 
 function projectFixtureFinancial() {
@@ -174,20 +210,24 @@ function projectFixtureChallenge() {
     return Object.freeze({
         provider: "DEMO_PROP_FIXTURE",
         accountIdentity: "FIXTURE_CHALLENGE_ONLY",
+        observationScope: "FIXTURE_SCOPE_ONLY",
         challengeIdentity: "fixture-challenge-0001",
         challengeStage: "evaluation",
         challengeStatus: "active",
-        initialChallengeCapital: metric("25,000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-        profitTarget: metric("8.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL),
-        profitProgress: metric("0.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL),
-        dailyLossLimit: metric("5.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL),
-        currentDailyLoss: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-        remainingDailyLossAllowance: metric("1,250.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
-        maximumDrawdownLimit: metric("10.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL),
-        currentDrawdown: metric("0.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL),
-        remainingDrawdownAllowance: metric("2,500.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL),
+        statusIsHistorical: true,
+        statusObservedAt: "UNAVAILABLE",
+        initialChallengeCapital: metric("25000.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        profitTarget: metric("8.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        profitProgress: metric("0.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        dailyLossLimit: metric("5.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        currentDailyLoss: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        remainingDailyLossAllowance: metric("1250.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        maximumDrawdownLimit: metric("10.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        currentDrawdown: metric("0.00", "%", null, PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        remainingDrawdownAllowance: metric("2500.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
+        currentLoss: metric("0.00", null, "USDT", PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
         ruleViolations: 0,
-        tradingDayRequirements: metric("0 / 3", null, null, PROP_STATUS_AVAILABILITY.HISTORICAL),
+        tradingDayRequirements: metric("0 / 3", null, null, PROP_STATUS_AVAILABILITY.HISTORICAL, "FIXTURE"),
     });
 }
 
@@ -240,9 +280,11 @@ export function buildPropAccountStatus({
             challenge: Object.freeze(projectHyroChallenge(null, null)),
             position: Object.freeze(projectHyroPosition(null)),
             freshness: Object.freeze({
+                className: "HISTORICAL_SNAPSHOT",
                 status: "UNAVAILABLE",
                 stale: false,
                 ageSeconds: null,
+                maximumAgeSeconds: null,
                 notLiveObservation: true,
             }),
             provenance: Object.freeze({
@@ -250,6 +292,7 @@ export function buildPropAccountStatus({
                 snapshotSha256: "UNAVAILABLE",
                 source: "UNAVAILABLE",
                 observationVersion: "UNAVAILABLE",
+                notLiveObservation: true,
             }),
             authority: Object.freeze({
                 orderAuthority: false,
@@ -314,9 +357,14 @@ export function buildPropAccountStatus({
         challenge: Object.freeze(challenge),
         position: Object.freeze(position),
         freshness: Object.freeze({
+            // D2: distinguish the snapshot class (always historical) from the
+            // acquisition-time freshness. "HISTORICAL_FRESH" only means the
+            // observation was fresh when it was captured, not that it is fresh now.
+            className: text(snapshotFreshness.className, "HISTORICAL_SNAPSHOT"),
             status: text(snapshotFreshness.status, "UNAVAILABLE"),
             stale: snapshotFreshness.stale === true,
             ageSeconds: integerOrNull(snapshotFreshness.ageSeconds),
+            maximumAgeSeconds: integerOrNull(snapshotFreshness.maximumAgeSeconds),
             notLiveObservation: true,
         }),
         provenance: Object.freeze({
@@ -324,6 +372,8 @@ export function buildPropAccountStatus({
             snapshotSha256: text(savedSnapshotModel?.snapshotSha256, "UNAVAILABLE"),
             source: isFixture ? "IN_MEMORY_FIXTURE" : "SAVED_SNAPSHOT",
             observationVersion: text(observationReadModel?.source?.observationVersion, "UNAVAILABLE"),
+            // D1: a saved snapshot is by definition not a live observation.
+            notLiveObservation: true,
         }),
         authority: Object.freeze({
             orderAuthority: false,
@@ -344,15 +394,46 @@ export function buildPropAccountStatus({
     });
 }
 
+/* Display-only number formatting. The underlying model keeps the raw string
+   (full precision) unchanged; only the rendered text is localized with
+   thousands separators and two decimal places. Negative values keep their
+   sign, zero stays zero, and non-numeric strings (e.g. "0 / 3") are returned
+   verbatim. */
+const formatNumericDisplay = (raw) => {
+    const trimmed = String(raw).trim();
+    const candidate = trimmed.replace(/,/g, "");
+    const numeric = Number(candidate);
+    if (candidate !== "" && Number.isFinite(numeric)) {
+        return numeric.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
+    }
+    return trimmed;
+};
+
 export function formatPropMetric(value, { historicalSuffix = false } = {}) {
     if (!value || value.presentable === false) return "—";
+    const number = formatNumericDisplay(value.value);
     const unit = value.unit && value.unit !== "UNKNOWN" ? value.unit : null;
     const currency = value.currency && value.currency !== "UNKNOWN" ? value.currency : null;
-    const suffix = unit ?? currency ?? null;
-    if (historicalSuffix && value.availability === PROP_STATUS_AVAILABILITY.HISTORICAL) {
-        return suffix ? `${value.value} ${suffix} (履歴)` : `${value.value} (履歴)`;
+    // D3: currency is appended only when the provider contract establishes it.
+    const currencyVerified = typeof value.currencyAuthority === "string"
+        && value.currencyAuthority !== "UNKNOWN"
+        && value.currencyAuthority !== "";
+
+    let text = number;
+    if (currency && currencyVerified) {
+        text = `${number} ${currency}`;
+    } else if (unit) {
+        text = `${number} ${unit}`;
+    } else if (currency && !currencyVerified) {
+        text = `${number} (CURRENCY UNVERIFIED)`;
     }
-    return suffix ? `${value.value} ${suffix}` : String(value.value);
+    if (historicalSuffix && value.availability === PROP_STATUS_AVAILABILITY.HISTORICAL) {
+        text = `${text} (履歴)`;
+    }
+    return text;
 }
 
 export function formatPropChallengeMetric(entry) {

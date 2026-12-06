@@ -363,3 +363,119 @@
 @media (max-width: 760px) {
     .hyro-saved-snapshot .hyro-snapshot-badge { margin-left: 0; }
 }
+
+/* =================================================
+   PROP ACCOUNT STATUS (Work FF02) — compact controls,
+   financial-unavailable treatment, and challenge grid.
+   These styles only augment the canonical ACCOUNT STATUS
+   (`.account-status-page .as-*`) tokens in dashboard.css.
+================================================= */
+
+/* Phase B: one compact account-selection panel holding the
+   provider selector and the identity-bound challenge entry. */
+.account-status-page .prop-account-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--as-gap, 10px);
+}
+.account-status-page .prop-account-controls .as-account-view {
+    margin: 0;
+}
+@media (max-width: 760px) {
+    .account-status-page .prop-account-controls {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Phase A: dim an unavailable financial card and keep its
+   em-dash value visually subordinate to the compact state badge. */
+.account-status-page .as-fin-card--unavailable {
+    opacity: .72;
+}
+.account-status-page .as-fin-card--unavailable .as-fin-card-number {
+    color: #8ea0b8;
+    font-size: 22px;
+}
+.account-status-page .as-fin-card--unavailable .as-fin-icon {
+    opacity: .55;
+}
+
+/* Phase C: challenge status as a responsive metric grid. */
+.account-status-page .prop-challenge-status {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 10px 12px 12px;
+}
+.account-status-page .prop-rule-violations {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    padding: 8px 12px;
+    border: 1px solid rgba(255, 115, 122, 0.32);
+    border-radius: 6px;
+    background: rgba(255, 115, 122, 0.08);
+}
+.account-status-page .prop-rule-violations-label {
+    color: #ff737a;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+}
+.account-status-page .prop-rule-violations strong {
+    color: #ff9ba0;
+    font: 700 18px/1 "Consolas", monospace;
+    font-variant-numeric: tabular-nums;
+}
+.account-status-page .prop-rule-violations small {
+    margin-left: auto;
+    color: #b08a8d;
+    font-size: 8px;
+    line-height: 1.25;
+}
+.account-status-page .prop-challenge-group {
+    min-width: 0;
+}
+.account-status-page .prop-challenge-group-title {
+    display: block;
+    margin: 0 0 4px;
+    color: #93a2b8;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+}
+/* Three columns on desktop (explicit override of the shared .three-columns
+   helper so this grid alone is allowed to collapse independently). */
+.account-status-page .prop-challenge-status .semantic-metric-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border: 1px solid var(--semantic-grid-line);
+    border-radius: 6px;
+    overflow: hidden;
+}
+.account-status-page .prop-challenge-details {
+    border-top: 1px solid var(--semantic-card-separator);
+    padding: 8px 12px 10px;
+}
+.account-status-page .prop-challenge-details .as-financial-details {
+    margin-top: 8px;
+}
+@media (max-width: 900px) {
+    .account-status-page .prop-challenge-status .semantic-metric-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 560px) {
+    .account-status-page .prop-rule-violations {
+        flex-wrap: wrap;
+    }
+    .account-status-page .prop-rule-violations small {
+        flex: 1 1 100%;
+        margin-left: 0;
+    }
+    .account-status-page .prop-challenge-status .semantic-metric-grid {
+        grid-template-columns: 1fr;
+    }
+}
