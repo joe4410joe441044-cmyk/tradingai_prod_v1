@@ -245,3 +245,42 @@ Baseline `746159d01c0701278cb126ab0ef5ec5e9c55eb82`. The pre-existing `frontend/
 - `PROP_RUNTIME_APPLICATION=NOT_APPLIED`.
 - Production and canonical main were not changed. No order was sent.
 
+
+## Task 7 canonical integration readiness
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK7-CANONICAL-INTEGRATION-READINESS`
+
+`TASK7_RECONCILIATION_RESULT=PARTIAL`
+
+`CANONICAL_HEAD=3e66363ef43f1926a633e971be24d1d5414e82f5` on local `main`. That checkout is 77 commits behind `origin/main` `1447170e2a3ac0a89922276af111387acdde1feb` and has uncommitted Work AA / live-trading edits. Those edits were not staged, reset, or copied.
+
+`SOURCE_HEAD=9934ff6ec9c340eec4a8cc5645f66d21b6ad4ce5`. `origin/main` is an ancestor. The branch is a fast-forward of 10 commits from `origin/main`, and those 10 commits contain the Money Management / PROP work through Task 6 R2. Local canonical `3e66363` is an ancestor of the source, so the source also contains the 77 commits that are not checked out on the dirty main tree.
+
+### Integration candidate
+
+- `INTEGRATION_BASE=1447170e2a3ac0a89922276af111387acdde1feb`
+- `INTEGRATION_SOURCE_HEAD=9934ff6ec9c340eec4a8cc5645f66d21b6ad4ce5`
+- Do not fast-forward the dirty canonical checkout. Preserve its uncommitted files first.
+- Approved integration, in a clean worktree only: fast-forward `origin/main` to `9934ff6`. No merge or rebase is required.
+- Exclude the unstaged `frontend/dist/index.html` asset-pointer diff in the DD worktree.
+- `SHARED_PATH_REVIEW_REQUIRED=Bot/engine/execution_engine.py`. Task 5 adds a paper-only `paper_prop_protection` gate on top of `origin/main`. The canonical checkout has a separate uncommitted +104 line edit on the older base. Those two edits were not combined.
+
+### Conflicts
+
+Canonical uncommitted tracked files that `origin/main` also changes: `Bot/engine/execution_engine.py`, `backend/api/bot_api.py`, `backend/auto_market_selection/live_status_consistency.py`, `backend/bot_manager/bot_manager.py`, `backend/execution/kucoin_trade.py`, `backend/money_management/loss_runtime_hook.py`, `frontend/dist/index.html`, `tests/conftest.py`, `tests/test_money_management_loss_runtime_hook.py`. Ownership of those uncommitted edits is Work AA / the canonical checkout, not this DD branch. Account Status screens are not in the 10-commit file list. `createPropIntegration` remains the `tradingai-prop-ui-context/v1` handoff.
+
+### Tests at 9934ff6
+
+- Temporary Vite build: `/tmp/tradingai-dd-prop-task7-build`.
+- PROP view unit tests passed.
+- Playwright `dd-mm-ui-reorganization.spec.js`: 4 passed.
+- `dd-mm-ui-visual-acceptance.spec.js` is absent at canonical `3e66363` and present at `origin/main`. On the DD branch the line 185 failure remains `.mm-before-after-primary` hidden. It was recorded before Task 7 and Task 7 did not change that NORMAL block. The CSS rule sets `display: grid`; the element is present and not `display: none`.
+
+`PROP_RUNTIME_APPLICATION=NOT_APPLIED`
+
+`CANONICAL_MAIN_CHANGED=NO`
+
+`PRODUCTION_CHANGED=NO`
+
+`REAL_ORDER_EXECUTED=NO`
+
