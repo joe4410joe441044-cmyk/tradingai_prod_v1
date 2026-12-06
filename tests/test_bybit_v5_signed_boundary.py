@@ -689,6 +689,32 @@ def test_transport_requires_explicit_sender_provider_and_clock():
         )
 
 
+def test_native_hyro_mcp_binding_cannot_reach_bybit_execution_transport():
+    # A native Hyro trial (HYRO_MCP venue) cannot use the Bybit V5 endpoint
+    # profile: the config layer rejects the venue/profile mismatch up front.
+    with pytest.raises(ValueError, match="endpoint profile"):
+        _binding(execution_venue=ExecutionVenue.HYRO_MCP)
+
+    # Defense in depth: even a fully valid HYRO_MCP binding is rejected by the
+    # Bybit signed transport, which only ever accepts BYBIT_DEMO, so a native
+    # Hyro account can never route an order or a read through the Bybit
+    # adapter and never falls back to a KuCoin execution venue.
+    hyro_binding = _binding(
+        execution_venue=ExecutionVenue.HYRO_MCP,
+        endpoint_profile=EndpointProfile.HYRO_MCP_TEST_V1,
+    )
+    with pytest.raises(ValueError, match="BYBIT_DEMO"):
+        BybitV5SignedReadTransport(
+            hyro_binding,
+            FakeSender(lambda request: _json_response(_ok_body())),
+            FakeProvider(),
+            FixedClock(),
+            policy=ReadOnlySafetyPolicy(),
+            server_time_source=lambda: _server_time(),
+            general_read_gate=_general_read_gate(hyro_binding),
+        )
+
+
 # ---------------------------------------------------------------------------
 # Clock policy
 # ---------------------------------------------------------------------------

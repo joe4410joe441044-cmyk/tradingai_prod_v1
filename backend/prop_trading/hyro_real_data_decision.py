@@ -42,6 +42,9 @@ from backend.auto_market_selection.hyro_official_data import (
 )
 from backend.auto_market_selection.kucoin_market_data import (
     KUCOIN_MARKET_DATA_VENUE,
+    KucoinMarketDataProducer,
+    KucoinMarketSnapshot,
+    kucoin_snapshot_from_ticker,
 )
 from backend.auto_market_selection.provider_universe import QuantityUnit
 from backend.execution.adapter_contracts import (
@@ -54,10 +57,12 @@ from backend.execution.bybit_public_market import (
     BybitPublicInstrumentSpec,
     PublicMarketBook,
 )
+from backend.market.kucoin_futures_public import FuturesTicker
 from backend.prop_trading.hyro_market_strategy_cycle import (
     UNIVERSE_SCOPE_REGISTERED,
     AccountView,
     HyroUniverseProvider,
+    InstrumentContract,
     MarketObservation,
     plan_entry_decision,
     evaluate_position_exit,
@@ -1516,6 +1521,55 @@ class _SnapshotSource:
             for symbol in symbols
             if symbol in self._snapshots
         }
+
+
+class _KucoinSnapshotSource:
+    """In-memory KuCoin source backed by already-normalized snapshots."""
+
+    data_venue = KUCOIN_MARKET_DATA_VENUE
+
+    def __init__(self, snapshots: Mapping[str, KucoinMarketSnapshot]) -> None:
+        self._snapshots = dict(snapshots)
+
+    def snapshot(self, symbols: Sequence[str], *, now: datetime):
+        return {
+            symbol: self._snapshots[symbol]
+            for symbol in symbols
+            if symbol in self._snapshots
+        }
+
+
+def kucoin_observations(
+    tickers: Sequence[FuturesTicker],
+    *,
+    execution_venue: str,
+    now: datetime,
+    contracts: Optional[Mapping[str, InstrumentContract]] = None,
+) -> dict[str, MarketObservation]:
+    """Reuse the existing KuCoin public tickers for the common analysis path.
+
+    This is the runtime reuse point that mirrors ``public_observations`` for the
+    Bybit feed: the existing KuCoin public pipeline's ``FuturesTicker`` (already
+    produced by ``KucoinFuturesPublicClient`` / ``MarketScanner``) is converted
+    into CC ``MarketObservation`` objects with
+    ``data_venue=KUCOIN_FUTURES_PUBLIC`` and ``venue=execution_venue`` (HYRO_MCP).
+    Only the official Hyro execution ``InstrumentContract`` is attached; a
+    missing contract leaves ``contract=None`` so the selection gate fails closed
+    (``EXECUTION_CONTRACT_MISSING``) instead of inventing KuCoin contract terms.
+    """
+
+    snapshots: dict[str, KucoinMarketSnapshot] = {}
+    for ticker in tickers:
+        if not isinstance(ticker, FuturesTicker):
+            continue
+        snapshot = kucoin_snapshot_from_ticker(ticker, observed_at=now)
+        snapshots[snapshot.symbol] = snapshot
+    source = _KucoinSnapshotSource(snapshots)
+    return dict(KucoinMarketDataProducer(
+        source,
+        execution_venue=execution_venue,
+        contracts=contracts,
+    ).produce(tuple(snapshots), now=now))
 
 
 def observations_for_universe(

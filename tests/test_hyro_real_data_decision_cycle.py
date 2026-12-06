@@ -1079,16 +1079,52 @@ def test_response_key_report_keeps_depth_and_reports_truncation():
     assert "field59" not in long_report["names"]
 
 
+def _legacy_twenty_four_name_response_keys() -> dict:
+    """Deterministic stand-in for a gitignored runtime artifact.
+
+    The real saved ``responseKeys`` slice (48-name cap, 24 names captured for
+    ``get_instruments``) lives under ``tmp/chatgpt_reviews/`` and is absent on a
+    fresh checkout.  This fixture reproduces only the structure the classifier
+    needs, so the "a missing name is not an official absence" behavior is
+    testable without the runtime artifact.
+    """
+
+    return {
+        "maxNames": 48,
+        "depth": 3,
+        "tools": {
+            "get_instruments": [
+                "symbol", "contractType", "pricePrecision", "qtyPrecision",
+                "minQty", "maxQty", "qtyStep", "minNotional",
+                "baseCoin", "quoteCoin", "settleCoin", "status",
+                "launchTime", "deliveryTime", "deliveryFeeRate", "fundingInterval",
+                "takerFee", "makerFee", "lotSize", "contractSize",
+                "riskLimit", "listingTime", "isActive", "tradeable",
+            ],
+        },
+    }
+
+
 def test_saved_twenty_four_name_slice_is_not_an_official_absence():
-    artifact = Path("tmp/chatgpt_reviews/cc_hyro_real_data_decision_20261205_224907Z.json")
-    stored = json.loads(artifact.read_text())["responseKeys"]
+    stored = _legacy_twenty_four_name_response_keys()
     assert stored["maxNames"] == 48
     assert stored["depth"] == 3
     assert len(stored["tools"]["get_instruments"]) == 24
     assert "tickSize" not in stored["tools"]["get_instruments"]
-    findings = capture_field_findings(stored.get("discoveryProjection") or {}, stored)
+    findings = capture_field_findings({}, stored)
     by_item = {item["item"]: item for item in findings["items"]}
     margin = by_item["availableMargin"]
     assert margin["state"] == "NOT_NAMED_IN_CAPTURED_KEYS_TRUNCATED"
     assert margin["absenceClaim"] == "NOT_MADE"
     assert "get_instruments" in margin["truncatedTools"]
+
+
+def test_saved_real_data_artifact_presence_is_an_acceptance_check():
+    """The gitignored original's presence is an acceptance check, not a unit test."""
+
+    artifact = Path("tmp/chatgpt_reviews/cc_hyro_real_data_decision_20261205_224907Z.json")
+    if not artifact.exists():
+        pytest.skip("real saved artifact is gitignored and absent in a fresh checkout")
+    stored = json.loads(artifact.read_text())["responseKeys"]
+    assert stored["maxNames"] == 48
+    assert len(stored["tools"]["get_instruments"]) == 24
