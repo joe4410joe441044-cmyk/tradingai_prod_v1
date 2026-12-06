@@ -79,6 +79,38 @@ from tests.test_hyro_official_runtime_wiring import (
 TRIAL = "trial-public-id-must-not-leak"
 
 
+def _kucoin_ticker(symbol="BTCUSDT", *, bid="39999.95", ask="40000.05",
+                   last="40000", activity="1000"):
+    from backend.market.kucoin_futures_public import FuturesTicker
+    return FuturesTicker(
+        exchange_symbol=symbol,
+        last_price=Decimal(last),
+        best_bid=Decimal(bid),
+        best_ask=Decimal(ask),
+        bid_size=Decimal("2"),
+        ask_size=Decimal("2"),
+        volume_activity=Decimal(activity),
+        timestamp=None,
+    )
+
+
+def _kucoin_market(*tickers, error=None):
+    """Fake KuCoin public client for the native decision-cycle entry point."""
+
+    class _Market:
+        def __init__(self):
+            self.request_count = 0
+            self.websocket_count = 0
+
+        def get_all_tickers(self):
+            self.request_count += 1
+            if error is not None:
+                raise error
+            return tuple(tickers)
+
+    return _Market()
+
+
 def _ticker(symbol="BTCUSDT", last="40000"):
     return {
         "retCode": 0,
@@ -333,6 +365,10 @@ def test_selected_market_reaches_long_short_no_trade_and_quantity_block():
         session_id="hyro-session-20261128t120000z-abcd1234",
         prop_evaluation_provider=_passing_prop(ident),
         detail=detail(),
+        # Bybit-depth observations carry BYBIT_DEMO_PUBLIC provenance, so the
+        # configured market-data venue must match rather than wearing a KuCoin
+        # label (CC07-R3-02 provenance fail-closed).
+        market_data_venue=BYBIT_DEMO_DATA_VENUE,
     )
 
     class _Strategy:
@@ -419,6 +455,9 @@ def test_ranked_fallback_is_preserved_when_revalidation_passes():
         session_id="hyro-session-20261128t120000z-abcd1234",
         prop_evaluation_provider=_passing_prop(ident),
         detail=detail(),
+        # Bybit-depth observations carry BYBIT_DEMO_PUBLIC provenance; the
+        # configured market-data venue must match (CC07-R3-02 fail-closed).
+        market_data_venue=BYBIT_DEMO_DATA_VENUE,
     )
     assert result["providerSelection"]["fallbackApplied"] is True
     assert result["providerSelection"]["selectedSymbol"] == "ETHUSDT"
@@ -499,15 +538,10 @@ def test_inactive_challenge_stops_before_positions_and_market():
     trial_id = "current-trial-must-stay-out-of-artifact"
     calls = []
 
-    def _market(*_args, **_kwargs):
-        raise AssertionError("public market was reached")
-
-    public = BybitPublicMarketClient(
-        allow_network=False, getter=_market, clock=lambda: NOW,
-    )
+    market = _kucoin_market(error=AssertionError("public market was reached"))
     payload = _build(
         _runner({"publicId": trial_id, "status": "halted"}, calls),
-        trial_id, public, clock=lambda: NOW,
+        trial_id, market, clock=lambda: NOW,
     )
     assert calls == ["get_challenge"]
     assert payload["failedStep"] == "get_challenge"
@@ -518,7 +552,7 @@ def test_inactive_challenge_stops_before_positions_and_market():
     assert payload["target"]["targetActive"] is False
     assert payload["target"]["stagePresent"] is False
     assert payload["marketData"]["reason"] == "NOT_REACHED_TARGET_NOT_ACTIVE"
-    assert public.request_count == 0
+    assert market.request_count == 0
     encoded = json.dumps(payload)
     assert trial_id not in encoded
     assert "expired" not in encoded
@@ -528,21 +562,19 @@ def test_inactive_challenge_stops_before_positions_and_market():
 def test_active_without_stage_stops_before_positions():
     trial_id = "current-trial-must-stay-out-of-artifact"
     calls = []
-    public = BybitPublicMarketClient(
-        allow_network=False, getter=lambda *_a, **_k: {}, clock=lambda: NOW,
-    )
+    market = _kucoin_market(error=AssertionError("public market was reached"))
     payload = _build(
         _runner({
             "publicId": trial_id,
             "status": "active",
         }, calls),
-        trial_id, public, clock=lambda: NOW,
+        trial_id, market, clock=lambda: NOW,
     )
     assert calls == ["get_challenge"]
     assert payload["stopReasons"] == ["STAGE_ID_ABSENT"]
     assert payload["target"]["challengeStatus"] == "active"
     assert payload["target"]["stagePresent"] is False
-    assert public.request_count == 0
+    assert market.request_count == 0
 
 
 def test_tool_error_payload_keeps_allowlisted_hint_without_message():
@@ -714,29 +746,10 @@ def test_discovery_projection_does_not_infer_output_fields_or_store_text():
     assert replay["orderAuthority"] is False
 
 
-def test_evaluation_clock_keeps_a_book_read_after_cycle_start():
+def test_kucoin_market_flows_through_native_cycle_without_bybit():
     trial_id = "current-trial-must-stay-out-of-artifact"
-    started = NOW
-    evaluated = NOW + timedelta(seconds=6)
-    exchange = NOW + timedelta(seconds=4)
-    ticks = {"count": 0}
-
-    def clock():
-        ticks["count"] += 1
-        return started if ticks["count"] == 1 else evaluated
-
-    def getter(path, query):
-        assert query["symbol"] == "BTCUSDT"
-        if path.endswith("tickers"):
-            return _ticker()
-        if path.endswith("orderbook"):
-            return _book(ts=int(exchange.timestamp() * 1000))
-        return _instrument()
-
     calls = []
-    public = BybitPublicMarketClient(
-        allow_network=False, max_requests=30, getter=getter, clock=clock,
-    )
+    market = _kucoin_market(_kucoin_ticker())
     payload = _build(
         _runner({
             "publicId": trial_id,
@@ -757,28 +770,22 @@ def test_evaluation_clock_keeps_a_book_read_after_cycle_start():
             "nextPageCursor": "",
         }),
         trial_id,
-        public,
-        clock=clock,
+        market,
+        clock=lambda: NOW,
     )
-    assert public.request_count == 23
-    assert payload["marketData"]["featureWindow"]["ready"] is False
-    assert payload["marketData"]["featureWindow"]["reason"] == "ORDERBOOK_DEPTH_SHORT"
-    assert "buyPressure" not in json.dumps(payload["marketData"]["featureWindow"])
+    # One KuCoin public fetch, zero Bybit, zero WebSocket.
+    assert market.request_count == 1
+    assert market.websocket_count == 0
+    assert payload["marketData"]["dataVenue"] == "KUCOIN_FUTURES_PUBLIC"
+    assert payload["marketData"]["host"] == "api-futures.kucoin.com"
+    assert payload["marketData"]["depthAvailable"] is False
+    assert payload["marketData"]["featureWindow"] is None
+    assert payload["marketData"]["constraintMatch"] is None
     assert payload["marketData"]["observationCount"] == 1
-    assert payload["marketData"]["replay"]["evaluationTime"] == (
-        evaluated.isoformat().replace("+00:00", "Z")
-    )
-    assert payload["marketData"]["replay"]["bestBid"]
-    assert payload["marketData"]["replay"]["evaluationTime"] != (
-        started.isoformat().replace("+00:00", "Z")
-    )
     listed = payload["discoveryProjection"]["tools"]
     assert listed
     assert all(item["outputPropertyNames"] is None for item in listed)
-    assert payload["marketData"]["constraintMatch"]["matched"] is True
-    assert "UNIVERSE_STALE" not in payload["providerSelection"]["reasonCodes"]
     assert payload["microEdge"]["signal"] is None
-    assert payload["moneyManagement"]["status"] == "NOT_SIZED"
     assert payload["providerSelection"]["selectedSymbol"] is None
     assert payload["analysisMicroEdge"]["intentBuilt"] is False
     assert payload["analysisMicroEdge"]["orderAuthority"] is False
@@ -793,16 +800,14 @@ def test_non_hyro_exception_keeps_class_name_without_message():
     stage_id = "stage-id-must-stay-out-of-artifact"
     calls = []
     leaked = "raw-body-and-credential-must-not-be-stored"
-    public = BybitPublicMarketClient(
-        allow_network=False, getter=lambda *_a, **_k: {}, clock=lambda: NOW,
-    )
+    market = _kucoin_market(error=AssertionError("public market was reached"))
     payload = _build(
         _runner({
             "publicId": trial_id,
             "status": "active",
             "currentStage": {"publicId": stage_id, "type": "evaluation"},
         }, calls, positions_error=ValueError(leaked)),
-        trial_id, public, clock=lambda: NOW,
+        trial_id, market, clock=lambda: NOW,
     )
     assert calls == ["get_challenge", "get_stage_metrics", "list_positions"]
     assert payload["failedStep"] == "list_positions"
@@ -813,7 +818,7 @@ def test_non_hyro_exception_keeps_class_name_without_message():
     assert leaked not in encoded
     assert trial_id not in encoded
     assert stage_id not in encoded
-    assert public.request_count == 0
+    assert market.request_count == 0
 
 
 def test_restart_and_parallel_session_and_secret_display(tmp_path: Path):

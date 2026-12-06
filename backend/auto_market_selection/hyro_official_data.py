@@ -906,6 +906,23 @@ def market_data_compatibility_from_bybit_observation(
     """Build explicit compatibility; every unproven field stays UNKNOWN."""
 
     venue = str(market_data_venue).strip().upper()
+    # The observation's actual data source venue must match the configured
+    # market-data venue.  A Bybit observation handed a KuCoin label is
+    # provenance spoofing and must fail closed rather than masquerade as a
+    # KuCoin feed.
+    actual_source_venue = str(
+        getattr(observation, "data_venue", "") or "UNKNOWN"
+    ).strip().upper() or "UNKNOWN"
+    if actual_source_venue == "UNKNOWN":
+        source_venue_compatible: Optional[bool] = None
+        source_reason = "SOURCE_VENUE_UNKNOWN"
+    elif actual_source_venue != venue:
+        source_venue_compatible = False
+        source_reason = "SOURCE_VENUE_MISMATCH"
+    else:
+        source_venue_compatible = True
+        source_reason = None
+
     symbol_compatible = (
         observation.symbol.upper() == instrument.symbol
         and observation.contract is not None
@@ -932,10 +949,11 @@ def market_data_compatibility_from_bybit_observation(
         observation,
         max_price_divergence_percent=max_price_divergence_percent,
     )
-    # The market-data venue is accepted here regardless of provider: KuCoin is
-    # the common market-analysis feed for Work CC, and the execution venue is
-    # enforced separately (``MarketObservation.venue`` / ``InstrumentContract.venue``
-    # stay ``HYRO_MCP``).  A KuCoin *execution* fallback remains impossible.
+    # The market-data venue label must match the observation's actual source.
+    # KuCoin is the common market-analysis feed for Work CC; the execution
+    # venue is enforced separately (``MarketObservation.venue`` /
+    # ``InstrumentContract.venue`` stay ``HYRO_MCP``).  A KuCoin *execution*
+    # fallback remains impossible.
     return build_market_data_compatibility(
         symbol=instrument.symbol,
         market_data_venue=venue,
@@ -952,6 +970,8 @@ def market_data_compatibility_from_bybit_observation(
         quantity_unit_compatible=quantity_unit_compatible,
         price_unit_compatible=price_unit_compatible,
         price_deviation_validated=deviation,
+        source_venue_compatible=source_venue_compatible,
+        reason_codes=(source_reason,) if source_reason else (),
     )
 
 

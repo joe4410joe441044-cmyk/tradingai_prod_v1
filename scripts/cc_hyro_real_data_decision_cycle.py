@@ -24,14 +24,19 @@ if str(REPO_ROOT) not in sys.path:
 
 from backend.auto_market_selection.hyro_official_data import (
     HyroOfficialUniverseProducer,
-    OfficialInstrumentAuthority,
 )
-from backend.execution.bybit_public_market import BybitPublicMarketClient
+from backend.auto_market_selection.kucoin_market_data import (
+    KUCOIN_MARKET_DATA_VENUE,
+)
 from backend.execution.hyro_mcp_http_transport import (
     HYRO_OFFICIAL_MCP_ENDPOINT,
     HyroMcpHttpConfig,
     HyroMcpHttpError,
     HyroMcpHttpTransport,
+)
+from backend.market.kucoin_futures_public import (
+    KucoinFuturesPublicClient,
+    canonicalize_futures_symbol,
 )
 from backend.prop_trading.hyro_real_data_decision import (
     _MAX_RESPONSE_KEYS,
@@ -50,15 +55,11 @@ from backend.prop_trading.hyro_real_data_decision import (
     conditional_order_completeness,
     capture_field_findings,
     project_discovery,
-    public_book_replay,
-    constraint_match,
-    evidence_for_match,
     identity_for_stage,
+    kucoin_observations,
     load_private_json,
     new_cycle_session_id,
     observations_for_universe,
-    observe_public_feature_window,
-    public_observations,
     read_registered_universe,
     release_cycle_lock,
     restart_disposition,
@@ -77,7 +78,6 @@ from scripts.cc_hyro_universe_observation_runner import (
 
 
 MAX_HTTP = 35
-MAX_PUBLIC_HTTP = 30
 MAX_TOOL_CALLS = 32
 TIMEOUT_SECONDS = 5
 RUN_SECONDS = 180
@@ -134,6 +134,24 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+class _CountingKucoinClient:
+    """Reuse the existing KuCoin public client and count its HTTP fetches.
+
+    The native Hyro decision cycle opens no WebSocket and constructs no Bybit
+    client.  This thin counter wraps the shared ``KucoinFuturesPublicClient``
+    (no second poller or fetcher is introduced).
+    """
+
+    def __init__(self, client: KucoinFuturesPublicClient) -> None:
+        self._client = client
+        self.request_count = 0
+        self.websocket_count = 0
+
+    def get_all_tickers(self):
+        self.request_count += 1
+        return self._client.get_all_tickers()
 
 
 def _time_limit(_signum, _frame):
@@ -239,7 +257,7 @@ def _stopped_payload(
         "stopReasons": list(stop_reasons),
         "target": target,
         "marketData": {
-            "dataVenue": "BYBIT_DEMO_PUBLIC",
+            "dataVenue": KUCOIN_MARKET_DATA_VENUE,
             "reached": False,
             "reason": market_reason,
         },
@@ -251,7 +269,7 @@ def _stopped_payload(
 def _build(
     transport: PreSendBoundary,
     trial_id: str,
-    public: BybitPublicMarketClient,
+    market: KucoinFuturesPublicClient,
     *,
     clock,
     sleeper=lambda _seconds: None,
@@ -380,15 +398,14 @@ def _build(
             target_active=True,
             trial_id=trial_id,
         )
-    books = []
-    feature_window = None
+    tickers = ()
     market_reason = None
     if legacy.instruments:
         try:
-            book, feature_window = observe_public_feature_window(
-                public, REGISTERED_SYMBOLS[0], sleeper=sleeper,
-            )
-            books.append(book)
+            # Reuse the existing KuCoin public pipeline (allTickers) for the
+            # common market-analysis feed.  A Bybit public client is never
+            # constructed for a native Hyro MCP account (CC07-R3-01).
+            tickers = tuple(market.get_all_tickers())
         except Exception as error:
             return _stopped_payload(
                 now=now, failed_step="public_market", error=error,
@@ -397,7 +414,7 @@ def _build(
                 stage_type=observed_stage_type,
                 target_active=True,
                 trial_id=trial_id,
-                market_reason="PUBLIC_MARKET_DATA_UNAVAILABLE",
+                market_reason="KUCOIN_PUBLIC_MARKET_DATA_UNAVAILABLE",
             )
     # Freshness is judged after the reads.  The timestamp taken before
     # discovery is earlier than both the universe observation and the
@@ -406,39 +423,36 @@ def _build(
     discovery_projection = project_discovery(
         tools, observed_at=evaluated_at, source="HYRO_MCP_TOOLS_LIST",
     )
-    spec = books[0].instrument if books else None
-    match = (
-        constraint_match(legacy.instruments[0], spec)
-        if spec is not None and legacy.instruments else None
-    )
-    evidence = (
-        evidence_for_match(spec=spec, match=match, observed_at=evaluated_at)
-        if spec is not None and match is not None else None
-    )
-    authority = None
-    if evidence is not None:
-        authority = OfficialInstrumentAuthority(
-            account_id=identity.account_id,
-            observed_at=evaluated_at,
-            instruments={evidence.symbol: evidence},
-            provenance=evidence.provenance,
-            revision=f"restricted-{trial_fingerprint(trial_id)}",
-            reason_codes=("ACCOUNT_ELIGIBILITY_NOT_IN_HYRO_INSTRUMENT_READ",),
-        )
+    # KuCoin contract terms are market-data only and must never be used to
+    # authorize or size a Hyro execution.  No Bybit/KuCoin instrument spec is
+    # matched against the Hyro official contract; official account eligibility
+    # stays UNKNOWN and fails closed (analysis-only).
+    contracts = {
+        canonicalize_futures_symbol(item.symbol): item
+        for item in legacy.instruments
+    } if legacy.instruments else {}
     producer = HyroOfficialUniverseProducer(
         account_identity=identity,
         universe_reader=_FixedReader(legacy),
         clock=clock,
         universe_revision=f"hyro-restricted-{trial_fingerprint(trial_id)}",
         rule_revision=None,
-        instrument_authority=authority,
+        instrument_authority=None,
     )
-    produced = public_observations(
-        books, execution_venue=identity.execution_venue.value, now=evaluated_at,
+    registered = {canonicalize_futures_symbol(symbol) for symbol in REGISTERED_SYMBOLS}
+    scoped_tickers = tuple(
+        item for item in tickers
+        if canonicalize_futures_symbol(item.exchange_symbol) in registered
+    )
+    produced = kucoin_observations(
+        scoped_tickers,
+        execution_venue=identity.execution_venue.value,
+        now=evaluated_at,
+        contracts=contracts,
     )
     kept = observations_for_universe(produced, legacy.symbols)
-    if books and not kept:
-        market_reason = "PUBLIC_MARKET_OBSERVATION_NOT_FRESH"
+    if scoped_tickers and not kept:
+        market_reason = "KUCOIN_PUBLIC_MARKET_OBSERVATION_NOT_FRESH"
     session_id = new_cycle_session_id(evaluated_at)
     decision = run_decision(
         identity=identity,
@@ -451,7 +465,7 @@ def _build(
         target_active=active and account.target_active,
     )
     return _encode({
-        "source": "HYRO_OFFICIAL_MCP_READ_ONLY+BYBIT_DEMO_PUBLIC_REST",
+        "source": "HYRO_OFFICIAL_MCP_READ_ONLY+KUCOIN_FUTURES_PUBLIC_REST",
         "generatedAtUtc": evaluated_at,
         "target": {
             "identityVerified": True,
@@ -474,23 +488,22 @@ def _build(
         "authorityGaps": list(authority_gap_report()),
         "discoveryProjection": discovery_projection,
         "marketData": {
-            "dataVenue": "BYBIT_DEMO_PUBLIC",
+            "dataVenue": KUCOIN_MARKET_DATA_VENUE,
             "executionVenue": "HYRO_MCP",
-            "host": "api-demo.bybit.com",
+            "host": "api-futures.kucoin.com",
             "publicWebsocket": "NOT_OPENED",
             "observationCount": len(kept),
             "reason": market_reason,
-            "constraintMatch": match,
-            "sequence": books[0].sequence if books else None,
-            "exchangeTime": books[0].exchange_time if books else None,
+            "constraintMatch": None,
+            "sequence": None,
+            "exchangeTime": None,
             "hyroReferencePrice": "UNAVAILABLE",
             "hyroReferencePriceSource": "PREVIEW_ORDER_NOT_CALLED",
             "priceDeviation": "UNKNOWN_NO_HYRO_REFERENCE_PRICE",
-            "replay": public_book_replay(
-                books[0] if books else None, evaluation_time=evaluated_at,
-            ),
-            "savedBookRequiredForReplay": bool(books),
-            "featureWindow": feature_window if books else None,
+            "replay": None,
+            "savedBookRequiredForReplay": False,
+            "featureWindow": None,
+            "depthAvailable": False,
         },
         "mmAuthority": ISOLATED_MM_POLICY,
         "registeredScope": REGISTERED_SCOPE,
@@ -570,8 +583,10 @@ def main(argv: list[str] | None = None) -> int:
         print("FAILED_SAFE_CODE=HYRO_DECISION_INPUT_REQUIRED", file=sys.stderr)
         return 2
     session = _CountingSession(MAX_HTTP)
-    public = BybitPublicMarketClient(
-        allow_network=True, max_requests=MAX_PUBLIC_HTTP, timeout_seconds=TIMEOUT_SECONDS,
+    # Native Hyro MCP market analysis reuses the existing KuCoin public
+    # pipeline; no Bybit public client is constructed (CC07-R3-01).
+    market = _CountingKucoinClient(
+        KucoinFuturesPublicClient(timeout=TIMEOUT_SECONDS),
     )
     key_recorder = _ResponseKeyRecorder(ObservationOnlyTransport(
         HyroMcpHttpTransport(
@@ -594,7 +609,7 @@ def main(argv: list[str] | None = None) -> int:
         if len(boundary.calls) > MAX_TOOL_CALLS:
             raise DecisionCycleError("HYRO_TOOL_BUDGET")
         payload = _build(
-            boundary, trial_id, public,
+            boundary, trial_id, market,
             clock=lambda: datetime.now(timezone.utc),
             sleeper=time.sleep,
         )
@@ -621,8 +636,8 @@ def main(argv: list[str] | None = None) -> int:
     payload = _encode(payload)
     payload["authenticatedExternalCallCount"] = len(boundary.calls)
     payload["hyroHttpRequestCount"] = session.http_requests
-    payload["publicMarketHttpCount"] = public.request_count
-    payload["publicWebsocketCount"] = public.websocket_count
+    payload["publicMarketHttpCount"] = market.request_count
+    payload["publicWebsocketCount"] = market.websocket_count
     payload["previewCallCount"] = boundary.preview_calls
     payload["tradingMutationCallCount"] = boundary.mutation_calls
     payload["toolCalls"] = list(boundary.calls)
@@ -671,7 +686,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"DISPLAY={display_path}")
     print(f"AUTHENTICATED_EXTERNAL_CALL_COUNT={len(boundary.calls)}")
     print(f"HYRO_HTTP_REQUEST_COUNT={session.http_requests}")
-    print(f"PUBLIC_MARKET_HTTP_COUNT={public.request_count}")
+    print(f"PUBLIC_MARKET_HTTP_COUNT={market.request_count}")
+    print(f"PUBLIC_WEBSOCKET_COUNT={market.websocket_count}")
     print(f"PREVIEW_CALL_COUNT={boundary.preview_calls}")
     print(f"TRADING_MUTATION_CALL_COUNT={boundary.mutation_calls}")
     return result_code

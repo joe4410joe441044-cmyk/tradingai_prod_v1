@@ -125,6 +125,7 @@ class MarketDataCompatibility:
     quantity_unit_compatible: Optional[bool] = None
     price_unit_compatible: Optional[bool] = None
     price_deviation_validated: Optional[bool] = None
+    source_venue_compatible: Optional[bool] = None
     quantity_unit: Optional[str] = None
     price_unit: Optional[str] = None
     reason_codes: Tuple[str, ...] = ()
@@ -138,6 +139,7 @@ class MarketDataCompatibility:
         for name in (
             "symbol_compatible", "contract_compatible", "quantity_unit_compatible",
             "price_unit_compatible", "price_deviation_validated",
+            "source_venue_compatible",
         ):
             value = getattr(self, name)
             if value is not None and type(value) is not bool:
@@ -153,6 +155,7 @@ class MarketDataCompatibility:
             self.quantity_unit_compatible,
             self.price_unit_compatible,
             self.price_deviation_validated,
+            self.source_venue_compatible,
         )
         age = (now - self.observed_at).total_seconds()
         fresh = 0 <= age <= max_age_seconds
@@ -175,6 +178,7 @@ class MarketDataCompatibility:
             "quantityUnitCompatible": self.quantity_unit_compatible,
             "priceUnitCompatible": self.price_unit_compatible,
             "priceDeviationValidated": self.price_deviation_validated,
+            "sourceVenueCompatible": self.source_venue_compatible,
             "quantityUnit": self.quantity_unit,
             "priceUnit": self.price_unit,
             "reasonCodes": list(self.reason_codes),
@@ -196,6 +200,8 @@ def build_market_data_compatibility(
     quantity_unit_compatible: Optional[bool] = True,
     price_unit_compatible: Optional[bool] = True,
     price_deviation_validated: Optional[bool] = True,
+    source_venue_compatible: Optional[bool] = True,
+    reason_codes: Tuple[str, ...] = (),
 ) -> MarketDataCompatibility:
     """Factory for fixtures and provider adapters (no I/O, no inference)."""
 
@@ -209,8 +215,10 @@ def build_market_data_compatibility(
         quantity_unit_compatible=quantity_unit_compatible,
         price_unit_compatible=price_unit_compatible,
         price_deviation_validated=price_deviation_validated,
+        source_venue_compatible=source_venue_compatible,
         quantity_unit=quantity_unit,
         price_unit=price_unit,
+        reason_codes=reason_codes,
     )
     status, _ = compatibility.evaluate(now=_utc("now", now), max_age_seconds=max_age_seconds)
     if status is not MarketDataCompatibilityStatus.COMPATIBLE:
@@ -523,6 +531,13 @@ def _validate_binding(request: ProviderSelectionInput) -> Tuple[str, ...]:
             universe.execution_venue not in HYRO_EXECUTION_VENUES
             or account_venue not in HYRO_EXECUTION_VENUES
         ):
+            reasons.append("EXECUTION_VENUE_MISMATCH")
+        # HYRO_MCP and BYBIT_DEMO are both members of the allowed set, but for
+        # different account types (native Hyro MCP trial vs the old
+        # Bybit-linked challenge).  A mixed account/universe binding must be
+        # rejected here rather than passing a bare allowed-set membership, so
+        # the two venues can never cross over.
+        if universe.execution_venue != account_venue:
             reasons.append("EXECUTION_VENUE_MISMATCH")
         # KuCoin is a permitted market-data venue for the common analysis
         # pipeline.  A KuCoin *execution* fallback is impossible by

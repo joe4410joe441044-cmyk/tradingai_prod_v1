@@ -588,25 +588,76 @@ def test_bybit_base_asset_quantity_semantics_are_explicit():
     )
 
 
-def test_kucoin_market_data_venue_is_accepted_for_common_analysis():
+def test_bybit_observation_cannot_wear_a_kucoin_venue_label():
+    """A Bybit book must never be relabelled as KuCoin market data.
+
+    CC07-R3-02: the observation's actual ``data_venue`` must match the
+    configured market-data venue.  A Bybit observation handed a
+    ``KUCOIN_FUTURES_PUBLIC`` label is provenance spoofing and fails closed.
+    """
     ident = identity()
     universe = official_producer(ident).fetch(now=NOW)
     obs = observations({"BTCUSDT": market_row()})["BTCUSDT"]
-    # The compatibility builder is venue-agnostic: a declared KuCoin
-    # market-data venue is no longer forced INCOMPATIBLE.
+    assert obs.data_venue == BYBIT_DEMO_DATA_VENUE
+
     compatibility = market_data_compatibility_from_bybit_observation(
         universe.provider_snapshot.instruments[0], obs,
         market_data_venue="KUCOIN_FUTURES_PUBLIC", now=NOW,
     )
-    assert compatibility.contract_compatible is True
-    assert compatibility.quantity_unit_compatible is True
+    assert compatibility.source_venue_compatible is False
+    assert "SOURCE_VENUE_MISMATCH" in compatibility.reason_codes
+    assert compatibility.evaluate(now=NOW, max_age_seconds=60)[0] is (
+        MarketDataCompatibilityStatus.INCOMPATIBLE
+    )
 
     rt = runtime(ident, official_producer(ident), market_venue="KUCOIN_FUTURES_PUBLIC")
     selection = rt.evaluate(
         account=account(), universe=universe,
         observations=(obs,), now=NOW,
     )
-    assert "HYRO_KUCOIN_FALLBACK_FORBIDDEN" not in {
+    assert selection.status is not ProviderSelectionStatus.SELECTED
+
+
+def test_kucoin_observation_is_compatible_with_kucoin_venue_label():
+    """A genuine KuCoin observation is the only thing that may carry the label."""
+    from backend.prop_trading.hyro_real_data_decision import kucoin_observations
+    from backend.market.kucoin_futures_public import FuturesTicker
+
+    ident = identity()
+    universe = official_producer(ident).fetch(now=NOW)
+    kucoin_ticker = FuturesTicker(
+        exchange_symbol="BTCUSDT",
+        last_price=D("40000"),
+        best_bid=D("39999.95"),
+        best_ask=D("40000.05"),
+        bid_size=D("100"),
+        ask_size=D("100"),
+        volume_activity=D("1000"),
+        timestamp=None,
+    )
+    obs = kucoin_observations(
+        [kucoin_ticker],
+        execution_venue="HYRO_MCP",
+        now=NOW,
+        contracts={"BTCUSDT": universe.legacy.instruments[0]},
+    )["BTCUSDT"]
+    assert obs.data_venue == "KUCOIN_FUTURES_PUBLIC"
+
+    compatibility = market_data_compatibility_from_bybit_observation(
+        universe.provider_snapshot.instruments[0], obs,
+        market_data_venue="KUCOIN_FUTURES_PUBLIC", now=NOW,
+    )
+    assert compatibility.source_venue_compatible is True
+    assert compatibility.evaluate(now=NOW, max_age_seconds=60)[0] is (
+        MarketDataCompatibilityStatus.COMPATIBLE
+    )
+
+    rt = runtime(ident, official_producer(ident), market_venue="KUCOIN_FUTURES_PUBLIC")
+    selection = rt.evaluate(
+        account=account(), universe=universe,
+        observations=(obs,), now=NOW,
+    )
+    assert "SOURCE_VENUE_MISMATCH" not in {
         str(code) for code in selection.reason_codes
     }
 
