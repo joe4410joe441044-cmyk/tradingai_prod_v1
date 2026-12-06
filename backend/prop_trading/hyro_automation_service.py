@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from threading import RLock
 from typing import Any
 
@@ -30,6 +31,10 @@ from backend.execution.hyro_mcp_trading_adapter import (
 
 
 HYRO_AUTOMATION_ACCOUNT_ID = "acc_20000000000040008000000000000002"
+# Durable pre-send journal directory shared with the bounded trial runner and
+# the coordinator.  The API /start ingress must fail closed on an unresolved
+# prior execution just like the coordinator does.
+_HYRO_JOURNAL_DIR = Path(__file__).resolve().parents[2] / "tmp" / "chatgpt_reviews"
 
 
 class HyroAutomationService:
@@ -108,6 +113,21 @@ class HyroAutomationService:
         with self._lock:
             if self._bound_manager is not None:
                 return self.status()
+            # M1: the API /start ingress must not reopen a run while a prior
+            # execution is still unresolved.  The coordinator already enforces
+            # this; adding it here closes the direct-adapter/service ingress.
+            trial_id = self._config.trial_public_id
+            if isinstance(trial_id, str) and trial_id.strip():
+                from backend.prop_trading.hyro_bounded_trial_runner import (
+                    target_binding_key,
+                    unresolved_prior_execution,
+                )
+                blocker = unresolved_prior_execution(
+                    _HYRO_JOURNAL_DIR,
+                    binding=target_binding_key(trial_id),
+                )
+                if blocker is not None:
+                    raise HyroTradingError("HYRO_PRIOR_EXECUTION_UNRESOLVED")
             manager = manager or self._default_manager()
             engine = getattr(manager, "engine", None)
             if (

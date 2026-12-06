@@ -511,6 +511,20 @@ class HyroMcpTradingAdapter:
                         order, HyroOrderState.REJECTED,
                         "HYRO_NEW_ORDER_BLOCKED_STOPPED",
                     )
+                # M1 / H2 residual: a new client_order_id is not a way to bypass
+                # an unresolved prior execution.  Any order still SUBMITTED /
+                # RECONCILED_OPEN / UNKNOWN blocks a fresh entry (matches the
+                # ``entryAllowed`` flag in ``status()``) until it is reconciled.
+                unresolved_others = [
+                    result.client_order_id
+                    for result in self._orders.values()
+                    if result.unresolved
+                ]
+                if unresolved_others:
+                    return self._remember(
+                        order, HyroOrderState.REJECTED,
+                        "HYRO_UNRESOLVED_ORDER_RECONCILE_REQUIRED",
+                    )
                 transport = self._transport
                 generation = self._stop_epoch
 
