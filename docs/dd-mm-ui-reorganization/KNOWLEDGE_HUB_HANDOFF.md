@@ -320,3 +320,18 @@ Tests reused because the integrated code is unchanged from the prior acceptance:
 
 `NEXT_ACTION=Do not reset or checkout the dirty canonical working tree. This handoff note is on the feature branch and was not pushed.`
 
+
+## Task 9 production readiness
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK9-PRODUCTION-READINESS`
+
+`TASK9_PRE_DEPLOY_VERDICT=PASS`
+
+`REMOTE_MAIN_HEAD=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+Production backend is the release symlink `/home/joe4410joe/tradingai_prod_v1.backend-current`, currently the 2026-11-29 tree `dd-dda-ff02-full-ui-802790a-20261129`. It is not `origin/main`. nginx serves `/home/joe4410joe/tradingai_prod_v1/frontend/dist` from the dirty canonical checkout. `tradingbot.service` was active and was not restarted.
+
+The isolated frontend build of the origin/main source passed at `/tmp/tradingai-dd-prop-task9-build`. `f1f4539` changes only this handoff. This readiness note is also docs-only and is not pushed. The production Knowledge Store was not written.
+
+Deploy must use a new release directory and switch the backend symlink and nginx root. Do not reset the canonical checkout and do not copy its uncommitted Work AA files into the release. Rollback is the previous symlink target plus the previous nginx root. Runtime activation remains not applied.
+
