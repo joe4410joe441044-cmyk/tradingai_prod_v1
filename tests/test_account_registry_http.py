@@ -105,10 +105,11 @@ class DictObservationIndex:
 
 
 def observation_for(account_id) -> AccountObservationRecord:
+    # Wall-clock independent: a "just observed" record is FRESH relative to now.
     return AccountObservationRecord(
         OBSERVATION_SCHEMA_VERSION,
         account_id,
-        datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc),
+        datetime.now(timezone.utc),
         "HYRO_OFFICIAL_WALLET_READ_OBSERVATION",
         Decimal("25000"),
         Decimal("25000"),
@@ -307,6 +308,51 @@ def test_lifecycle_retire_is_final_and_no_revival(tmp_path):
     assert exc.value.safe_code == "INVALID_TRANSITION"
 
 
+def test_lifecycle_archive_aliases_retire_and_is_final(tmp_path):
+    service = make_service(tmp_path)
+    account_id = service.register(FREE_TRIAL)["account_id"]
+    archived = service.lifecycle(account_id, "ARCHIVE")
+    assert archived["lifecycle_state"] == "RETIRED"
+    with pytest.raises(AccountManagementError) as exc:
+        service.lifecycle(account_id, "ENABLE")
+    assert exc.value.safe_code == "INVALID_TRANSITION"
+
+
+def test_detail_returns_single_account_projection(tmp_path):
+    service = make_service(tmp_path)
+    account_id = service.register(paid_challenge())["account_id"]
+    detail = service.detail(account_id)
+    assert detail["ok"] is True
+    assert detail["accountId"] == account_id
+    assert detail["phase"] == "CHALLENGE"
+    assert detail["verified"] is False
+
+
+def test_detail_unknown_account_returns_not_found(tmp_path):
+    from backend.accounts.models import AccountId
+
+    service = make_service(tmp_path)
+    with pytest.raises(AccountManagementError) as exc:
+        service.detail(AccountId.new().value)
+    assert exc.value.safe_code == "ACCOUNT_NOT_FOUND"
+
+
+def test_observation_projection_surfaces_margin_fields_without_zero_fill(tmp_path):
+    from backend.accounts.models import AccountId
+
+    service = make_service(tmp_path)
+    account_id = AccountId(service.register(FREE_TRIAL)["account_id"])
+    index = DictObservationIndex([observation_for(account_id)])
+    service = make_service(tmp_path, observation_index=index)
+    detail = service.detail(account_id.value)
+    observation = detail["observation"]
+    assert observation["availableMargin"] is None  # never estimated
+    assert observation["marginBalance"] == "25000"
+    assert observation["usedMargin"] == "0"
+    assert observation["realizedPnl"] is None
+    assert observation["unrealizedPnl"] == "0"
+
+
 def test_universe_fail_closed_by_default(tmp_path):
     service = make_service(tmp_path)
     account_id = service.register(FREE_TRIAL)["account_id"]
@@ -430,5 +476,32 @@ def test_verify_unknown_account_returns_404(tmp_path):
         json={"account_id": AccountId.new().value},
         headers=csrf_headers(),
         cookies={CSRF_TOKEN_COOKIE: "fixture-csrf-token"},
+    )
+    assert response.status_code == 404
+
+
+def test_detail_over_http_returns_account(tmp_path):
+    from backend.accounts.models import AccountId
+
+    client = TestClient(build_app(tmp_path))
+    registered = client.post(
+        "/api/accounts/registry/register",
+        json=FREE_TRIAL,
+        headers=csrf_headers(),
+        cookies={CSRF_TOKEN_COOKIE: "fixture-csrf-token"},
+    ).json()
+    account_id = registered["identity"]["account_id"]
+    response = client.get(f"/api/accounts/registry/detail?account_id={account_id}")
+    assert response.status_code == 200
+    assert response.json()["accountId"] == account_id
+    assert response.json()["phase"] == "FREE_TRIAL"
+
+
+def test_detail_over_http_unknown_returns_404(tmp_path):
+    from backend.accounts.models import AccountId
+
+    client = TestClient(build_app(tmp_path))
+    response = client.get(
+        f"/api/accounts/registry/detail?account_id={AccountId.new().value}"
     )
     assert response.status_code == 404

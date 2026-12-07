@@ -280,6 +280,11 @@ _LIFECYCLE_ACTIONS = {
     "DISABLE": (AccountLifecycleState.DISABLED, "disable"),
     "ENABLE": (AccountLifecycleState.REGISTERED, "enable"),
     "RETIRE": (AccountLifecycleState.RETIRED, "retire"),
+    # ``ARCHIVE`` is an accepted verb for the same terminal transition as
+    # ``RETIRE``: it reuses the existing authority and state (no second
+    # terminal state is created).  Revival from the terminal state is
+    # rejected identically.
+    "ARCHIVE": (AccountLifecycleState.RETIRED, "retire"),
 }
 
 
@@ -324,6 +329,13 @@ class AccountManagementService:
             "registry_revision": result.registry_revision,
             "status": "AVAILABLE",
         }
+
+    # ---------------------------------------------------------------- detail
+    def detail(self, account_id_text: str) -> dict[str, Any]:
+        """Single-account projection; identical shape to a list item, unfiltered."""
+        account_id = self._account_id(account_id_text)
+        view = self._find_record(account_id)
+        return {"ok": True, **self._project(view.record)}
 
     # ------------------------------------------------------------ registration
     def register(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -582,5 +594,9 @@ class AccountManagementService:
             "equity": str(record.equity) if record.equity is not None else None,
             "availableBalance": str(record.available_balance) if record.available_balance is not None else None,
             "availableMargin": str(record.available_margin) if record.available_margin is not None else None,
+            "marginBalance": str(record.margin_balance) if record.margin_balance is not None else None,
+            "usedMargin": str(record.used_margin) if record.used_margin is not None else None,
+            "realizedPnl": str(record.realized_pnl) if record.realized_pnl is not None else None,
+            "unrealizedPnl": str(record.unrealized_pnl) if record.unrealized_pnl is not None else None,
             "currency": record.currency,
         }

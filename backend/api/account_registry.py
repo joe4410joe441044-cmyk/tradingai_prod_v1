@@ -3,6 +3,7 @@
 Exposes the canonical registry over ``/api/accounts/registry/*``:
 
 * ``GET  /list``     — account listing (active + retired, no filtering).
+* ``GET  /detail``   — single-account projection (unfiltered).
 * ``POST /register`` — manual Free Trial / Paid Challenge registration.
 * ``POST /verify``   — external-binding verification (fail-closed without provider).
 * ``POST /refresh``  — account-scoped observation freshness (no external call).
@@ -75,6 +76,17 @@ def create_account_registry_router(
         except AccountManagementError as error:
             return _error(error)
         return _no_store(JSONResponse(status_code=200, content={"ok": True, **payload}))
+
+    @router.get("/detail")
+    def detail(
+        account_id: str,
+        _identity: str = Depends(require_operator_session),
+    ) -> JSONResponse:
+        try:
+            result = service.detail(account_id)
+        except AccountManagementError as error:
+            return _error(error)
+        return _no_store(JSONResponse(status_code=200, content=result))
 
     @router.post("/register")
     def register(
