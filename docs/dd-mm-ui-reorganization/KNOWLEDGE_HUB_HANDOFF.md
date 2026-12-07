@@ -335,3 +335,16 @@ The isolated frontend build of the origin/main source passed at `/tmp/tradingai-
 
 Deploy must use a new release directory and switch the backend symlink and nginx root. Do not reset the canonical checkout and do not copy its uncommitted Work AA files into the release. Rollback is the previous symlink target plus the previous nginx root. Runtime activation remains not applied.
 
+
+## Task 10 production deployment
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK10-PRODUCTION-DEPLOYMENT`
+
+`SOURCE_COMMIT=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+Isolated release `/home/joe4410joe/tradingai_prod_v1.releases/dd-prop-205f2ec-20261207` is now the backend and frontend symlink target. The previous backend release `dd-dda-ff02-full-ui-802790a-20261129` and previous frontend release `73b35fb-ff02-final-production` remain on disk for rollback. The canonical checkout and Work AA uncommitted files were not modified. This note was not pushed. The production Knowledge Store was not written.
+
+`PROP_RUNTIME_APPLICATION=NOT_APPLIED`
+
+`REAL_ORDER_EXECUTED=NO`
+
