@@ -177,4 +177,15 @@ def create_account_registry_router(
             return _error(error)
         return _no_store(JSONResponse(status_code=200, content=result))
 
+    @router.get("/context")
+    def context(
+        account_id: str,
+        _identity: str = Depends(require_operator_session),
+    ) -> JSONResponse:
+        try:
+            result = service.context(account_id)
+        except AccountManagementError as error:
+            return _error(error)
+        return _no_store(JSONResponse(status_code=200, content=result))
+
     return router

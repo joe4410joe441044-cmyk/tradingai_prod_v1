@@ -87,7 +87,7 @@ class FakeVerifier:
     def __init__(self, resolution: VerificationResolution) -> None:
         self.resolution = resolution
 
-    def verify(self, account_id, binding_key):
+    def verify(self, account_id, binding_key, *, expected_program=None, expected_phase=None):
         if self.resolution is not VerificationResolution.VERIFIED:
             return VerificationOutcome(self.resolution)
         return VerificationOutcome(

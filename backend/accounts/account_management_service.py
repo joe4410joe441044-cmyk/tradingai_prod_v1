@@ -28,6 +28,7 @@ from typing import Any, Mapping, Optional, Protocol
 from .account_observation import (
     AccountObservationIndex,
     AccountObservationRecord,
+    AccountObservationRefresher,
     ObservationFreshness,
     UnavailableAccountObservationIndex,
     freshness_for,
@@ -37,6 +38,7 @@ from .account_universe import (
     AccountUniverseResult,
     FailClosedAccountUniverseAuthority,
 )
+from .account_context import build_integrated_account_context
 from .models import (
     AccountId,
     AccountLifecycleState,
@@ -55,6 +57,7 @@ from .registry_contract import (
 )
 from .registry_models import (
     AccountRegistryRecord,
+    CredentialBundleReference,
     ExternalAccountBinding,
     ExternalBindingEnvironment,
     ExternalBindingStatus,
@@ -266,13 +269,27 @@ class VerificationOutcome:
 
 
 class AccountVerifier(Protocol):
-    def verify(self, account_id: AccountId, binding_key: str) -> VerificationOutcome: ...
+    def verify(
+        self,
+        account_id: AccountId,
+        binding_key: str,
+        *,
+        expected_program: PropProgram | None = None,
+        expected_phase: PropPhase | None = None,
+    ) -> VerificationOutcome: ...
 
 
 class UnavailableAccountVerifier:
     """Fail-closed default: provider verification is never available offline."""
 
-    def verify(self, account_id: AccountId, binding_key: str) -> VerificationOutcome:
+    def verify(
+        self,
+        account_id: AccountId,
+        binding_key: str,
+        *,
+        expected_program: PropProgram | None = None,
+        expected_phase: PropPhase | None = None,
+    ) -> VerificationOutcome:
         return VerificationOutcome(VerificationResolution.UNAVAILABLE)
 
 
@@ -304,6 +321,7 @@ class AccountManagementService:
         observation_index: AccountObservationIndex | None = None,
         universe_authority: AccountUniverseAuthority | None = None,
         verifier: AccountVerifier | None = None,
+        observation_refresher: "AccountObservationRefresher | None" = None,
     ) -> None:
         if not isinstance(registry, DurableAccountRegistry):
             raise TypeError("registry must be DurableAccountRegistry")
@@ -311,6 +329,7 @@ class AccountManagementService:
         self.observation_index = observation_index or UnavailableAccountObservationIndex()
         self.universe_authority = universe_authority or FailClosedAccountUniverseAuthority()
         self.verifier = verifier or UnavailableAccountVerifier()
+        self.observation_refresher = observation_refresher
 
     # ---------------------------------------------------------------- listing
     def list_accounts(self) -> dict[str, Any]:
@@ -372,7 +391,12 @@ class AccountManagementService:
         record = view.record
         if record.external_binding is None:
             return {"ok": False, "code": "EXTERNAL_BINDING_MISSING", "account_id": account_id.value, "verified": False}
-        outcome = self.verifier.verify(account_id, record.external_binding.binding_key)
+        outcome = self.verifier.verify(
+            account_id,
+            record.external_binding.binding_key,
+            expected_program=record.identity.prop_program,
+            expected_phase=record.identity.prop_phase,
+        )
         if outcome.resolution is VerificationResolution.UNAVAILABLE:
             raise AccountManagementError("ACCOUNT_VERIFICATION_UNAVAILABLE", 503)
         if outcome.resolution is VerificationResolution.NOT_VERIFIED:
@@ -402,14 +426,88 @@ class AccountManagementService:
     def refresh(self, account_id_text: str) -> dict[str, Any]:
         account_id = self._account_id(account_id_text)
         self._find_record(account_id)
-        observation = self.observation_index.latest(account_id)
-        freshness, record = freshness_for(account_id, observation)
+        if self.observation_refresher is not None:
+            freshness, record = self.observation_refresher.refresh(account_id)
+        else:
+            observation = self.observation_index.latest(account_id)
+            freshness, record = freshness_for(account_id, observation)
         return {
             "ok": True,
             "account_id": account_id.value,
             "freshness": freshness.value,
             "observation": self._project_observation(record, freshness),
         }
+
+    # ------------------------------------------------- credential rotation
+    def rotate_credential(
+        self,
+        account_id_text: str,
+        credential_reference: CredentialBundleReference | None,
+    ) -> dict[str, Any]:
+        """Rotate the server-resolved credential reference for an account.
+
+        The new reference is supplied internally (never parsed from a request);
+        raw credentials are never accepted.  A rotation invalidates any prior
+        ``VERIFIED`` external binding so downstream execution authority is
+        re-evaluated before any further authority can be granted.  The caller
+        still holds a fail-closed verification requirement.
+        """
+        if credential_reference is not None and not isinstance(
+            credential_reference, CredentialBundleReference
+        ):
+            raise AccountManagementError("INVALID_DOCUMENT")
+        account_id = self._account_id(account_id_text)
+        view = self._find_record(account_id)
+        record = view.record
+        mutation = self.registry.rotate_credential_reference(
+            account_id,
+            credential_reference,
+            expected_registry_revision=view.registry_revision,
+            expected_record_revision=record.record_revision,
+            operation_id=f"op-rotate-credential-{account_id.value}",
+        )
+        self._raise_on_mutation_failure(mutation)
+        binding_invalidated = False
+        if (
+            record.external_binding is not None
+            and record.external_binding.status is ExternalBindingStatus.VERIFIED
+        ):
+            self._invalidate_verification(account_id)
+            binding_invalidated = True
+        return {
+            "ok": True,
+            "account_id": account_id.value,
+            "verification": "RE_EVALUATION_REQUIRED" if binding_invalidated else "UNVERIFIED",
+        }
+
+    def _invalidate_verification(self, account_id: AccountId) -> None:
+        """Downgrade a VERIFIED binding back to UNVERIFIED after a rotation."""
+        refreshed = self.registry.list()
+        if refreshed.status is not RegistryListStatus.AVAILABLE:
+            raise AccountManagementError("ACCOUNT_REGISTRY_UNAVAILABLE", 503)
+        record = next(
+            (item for item in refreshed.records if item.identity.account_id == account_id),
+            None,
+        )
+        if record is None or record.external_binding is None:
+            raise AccountManagementError("ACCOUNT_NOT_FOUND", 404)
+        binding = record.external_binding
+        if binding.status is not ExternalBindingStatus.VERIFIED:
+            return
+        downgraded = ExternalAccountBinding(
+            binding.venue,
+            binding.environment,
+            ExternalBindingStatus.UNVERIFIED,
+            binding.binding_key,
+        )
+        mutation = self.registry.update_external_binding(
+            account_id,
+            downgraded,
+            expected_registry_revision=refreshed.registry_revision,
+            expected_record_revision=record.record_revision,
+            operation_id=f"op-invalidate-verification-{account_id.value}",
+        )
+        self._raise_on_mutation_failure(mutation)
 
     # -------------------------------------------------------------- discovery
     def discover(self) -> dict[str, Any]:
@@ -458,6 +556,52 @@ class AccountManagementService:
             account_id, view.record.identity.execution_venue
         )
         return {"ok": True, "universe": result.to_dict()}
+
+    # --------------------------------------------------------------- context
+    def context(self, account_id_text: str) -> dict[str, Any]:
+        """Assemble the integrated account context threading one AccountId.
+
+        The immutable ``AccountId`` is threaded end-to-end: registry -> verifier
+        -> observation -> universe.  Execution authority is never granted here
+        and is always reported ``false``; downstream authority (Money Management
+        and PROP rule evaluation) are represented as external dependencies that
+        a caller must resolve against the account id, never the display label.
+        """
+        account_id = self._account_id(account_id_text)
+        view = self._find_record(account_id)
+        record = view.record
+        identity = record.identity
+        observation = self.observation_index.latest(account_id)
+        universe: AccountUniverseResult = self.universe_authority.universe_for(
+            account_id, identity.execution_venue
+        )
+        binding = record.external_binding
+        verification = (
+            binding.status.value
+            if binding is not None
+            else ExternalBindingStatus.UNAVAILABLE.value
+        )
+        # Cross-check the integrated context: any account/venue mismatch raises
+        # instead of silently selecting another account or venue.
+        integrated = build_integrated_account_context(
+            account_id,
+            identity=identity,
+            verification=verification,
+            observation=observation,
+            universe=universe,
+        )
+        payload = integrated.to_dict()
+        payload.update(
+            {
+                "ok": True,
+                "displayLabel": record.display_label,
+                "observation": self._project_observation(
+                    observation, freshness_for(account_id, observation)[0]
+                ),
+                "universe": universe.to_dict(),
+            }
+        )
+        return payload
 
     # ---------------------------------------------------------------- helpers
     def _account_id(self, text: str) -> AccountId:
@@ -598,5 +742,22 @@ class AccountManagementService:
             "usedMargin": str(record.used_margin) if record.used_margin is not None else None,
             "realizedPnl": str(record.realized_pnl) if record.realized_pnl is not None else None,
             "unrealizedPnl": str(record.unrealized_pnl) if record.unrealized_pnl is not None else None,
+            "currentLoss": str(record.current_loss) if record.current_loss is not None else None,
+            "dailyLoss": str(record.daily_loss) if record.daily_loss is not None else None,
+            "totalLoss": str(record.total_loss) if record.total_loss is not None else None,
+            "positionState": record.position_state,
+            "openOrders": record.open_orders,
+            "conditionalOrders": record.conditional_orders,
+            "tradingDays": record.trading_days,
+            "challengeProgress": record.challenge_progress,
+            "ruleViolations": record.rule_violations,
+            "challengeFingerprint": record.challenge_fingerprint,
+            "lifecycle": record.lifecycle,
+            "connection": record.connection,
+            "verification": record.verification,
+            "stage": record.stage,
             "currency": record.currency,
+            "completeness": record.completeness,
+            "provenance": record.provenance,
+            "sourceRef": record.source_ref,
         }
