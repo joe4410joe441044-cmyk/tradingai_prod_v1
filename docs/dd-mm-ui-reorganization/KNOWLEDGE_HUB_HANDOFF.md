@@ -348,3 +348,30 @@ Isolated release `/home/joe4410joe/tradingai_prod_v1.releases/dd-prop-205f2ec-20
 
 `REAL_ORDER_EXECUTED=NO`
 
+## Autonomous final completion
+
+`TASK_ID=TRADINGAI-DD-MM-PROP-AUTONOMOUS-FINAL-COMPLETION`
+
+`PROTOCOL_ID=TRADINGAI-KNOWLEDGE-HUB-HANDOFF-NOTIFICATION-V1`
+
+The NORMAL overview comparison was hidden because `.mm-before-after-primary` sat inside the closed `details.mm-overview-secondary`. It is now in the primary overview. The Basic MM card was also inside the closed survival group; that group is open so the card summary is visible. `dd-mm-ui-visual-acceptance.spec.js` priority overview passed after the change.
+
+PAPER protection, Hyro connection, and PROP live protection are separate fields. Paper status is ACTIVE, INACTIVE, BLOCKED, NOT_APPLIED, or UNKNOWN, and only a PAPER PROP payload can make it ACTIVE or BLOCKED. A saved Trial snapshot is HISTORICAL_ONLY. Paid Hyro connection stays UNVERIFIED. The sample dashboard and Account Status surfaces say Hyro connection UNAVAILABLE. PROP live protection stays NOT_APPLIED. No field implies another. No new external authorization was requested or performed.
+
+`RESUME_ID=TRADINGAI-DD-MM-PROP-FINAL-RESUME-1`
+
+`CURRENT_PHASE=LOCAL_ACCEPTANCE`
+
+`PRODUCTION_RELEASE=dd-prop-205f2ec-20261207`
+
+`PRODUCTION_CHANGED=NO`
+
+Account Status keeps the Hyro sample on a separate read-only surface, and the isolated PROP demo is not part of the normal account switch. Dashboard trade settings were not changed.
+
+Production release remains `dd-prop-205f2ec-20261207`. This commit is local to `feature/dd-mm-ui-restructuring` and is not pushed. The production Knowledge Store was not written.
+
+`PROP_LIVE_RUNTIME=NOT_AUTHORIZED`
+
+`REAL_ORDER_EXECUTED=NO`
+
+`NEXT_ACTION=Approve a push, a production release, or a Hyro read-only authorization only as separate decisions.`

@@ -34,10 +34,45 @@ export function projectHyroHistory(model, now = Date.now()) {
 }
 
 export function projectPropRuntime(payload) {
-    // The Task 5 API serves an isolated PAPER engine. Its active states cannot
-    // be attributed to a HyroTrader account without a verified external binding.
-    if (payload?.runtimeApplicationStatus !== "NOT_APPLIED") return unknownPropRuntime;
-    return { status: "NOT_APPLIED", observed: true };
+    // Isolated PAPER protection can be visible as PAPER runtime. It is not a
+    // HyroTrader connection and cannot authorize a live account.
+    const status = payload?.runtimeApplicationStatus;
+    const paperBound = payload?.tradingMode === "PAPER" && payload?.accountContext === "PROP_CHALLENGE";
+    if (!paperBound) {
+        if (status === "NOT_APPLIED") return { status: "NOT_APPLIED", observed: true, scope: null };
+        return unknownPropRuntime;
+    }
+    if (status !== "APPLIED") return { status: "NOT_APPLIED", observed: true, scope: "PAPER" };
+    const blocked = payload.entryBlockState === "BLOCKED";
+    return {
+        status: blocked ? "RUNTIME_BLOCKED" : "RUNTIME_APPLIED",
+        observed: true,
+        scope: "PAPER",
+        warningState: payload.warningState ?? "UNKNOWN",
+        entryBlockState: payload.entryBlockState ?? "UNKNOWN",
+        positionProtectionState: payload.positionProtectionState ?? "UNKNOWN",
+        stopReason: payload.stopReason ?? null,
+        releaseCondition: payload.releaseCondition ?? null,
+        restartEligibility: payload.restartEligibility ?? null,
+        lastEvaluatedAt: payload.lastEvaluatedAt ?? null,
+        protectionEnabled: payload.protectionEnabled === true ? true : payload.protectionEnabled === false ? false : null,
+    };
+}
+
+export function paperProtectionStatus(runtime) {
+    if (runtime?.scope !== "PAPER") return runtime?.status === "NOT_APPLIED" && runtime?.observed ? "NOT_APPLIED" : "UNKNOWN";
+    if (runtime.status === "RUNTIME_BLOCKED") return "BLOCKED";
+    if (runtime.status === "NOT_APPLIED") return "NOT_APPLIED";
+    if (runtime.status !== "RUNTIME_APPLIED") return "UNKNOWN";
+    if (runtime.protectionEnabled === true) return "ACTIVE";
+    if (runtime.protectionEnabled === false) return "INACTIVE";
+    return "UNKNOWN";
+}
+
+export function hyroConnectionStatus(accountType, history) {
+    const trial = accountType === PROP_ACCOUNT_TYPES.TRIAL;
+    if (trial && history && (history.freshness === "HISTORICAL" || history.freshness === "STALE")) return "HISTORICAL_ONLY";
+    return "UNVERIFIED";
 }
 
 function authorityView(trial, configuration) {
@@ -79,12 +114,16 @@ export function createPropIntegration({ accountType, paidContract, protection, h
     return {
         schemaVersion: "tradingai-prop-ui-context/v1",
         connectionStatus: "NOT_CONNECTED",
+        paperProtectionStatus: paperProtectionStatus(runtime),
+        hyroConnectionStatus: hyroConnectionStatus(accountType, trial ? history : null),
+        propLiveProtectionStatus: "NOT_APPLIED",
         selection,
         selectedContractContext: selection,
         verifiedAccountContext: trial && history ? {
             kind: "HISTORICAL_TRIAL", observedAt: history.observedAt, freshness: history.freshness, current: false,
         } : null,
-        runtimeEffectiveContext: null,
+        runtimeEffectiveContext: runtime?.scope === "PAPER" && (runtime.status === "RUNTIME_APPLIED" || runtime.status === "RUNTIME_BLOCKED")
+            ? { scope: "PAPER", hyroLiveAccount: false, currentExternalAccount: false } : null,
         currentAccountData: {
             balance: null, equity: null, realizedPnl: null, unrealizedPnl: null, fees: null, currency: null,
         },
@@ -92,7 +131,7 @@ export function createPropIntegration({ accountType, paidContract, protection, h
         accountDataStatus,
         dataQuality: accountDataStatus,
         ...authorityView(trial, configuration),
-        runtimeApplied: false,
+        runtimeApplied: runtime?.scope === "PAPER" && (runtime.status === "RUNTIME_APPLIED" || runtime.status === "RUNTIME_BLOCKED"),
         referenceLimits: !contract || !protection ? null : {
             authority: "PUBLIC_REFERENCE",
             appliedToAccount: false,
@@ -101,8 +140,12 @@ export function createPropIntegration({ accountType, paidContract, protection, h
         },
         lastSuccessfulRead: trial ? history?.observedAt ?? null : null,
         runtimeApplicationStatus: runtime.status,
-        warningState: unknown, entryBlockState: unknown, positionProtectionState: unknown,
-        lastEvaluatedAt: null,
+        warningState: runtime?.scope === "PAPER" ? runtime.warningState ?? unknown : unknown,
+        entryBlockState: runtime?.scope === "PAPER" ? runtime.entryBlockState ?? unknown : unknown,
+        positionProtectionState: runtime?.scope === "PAPER" ? runtime.positionProtectionState ?? unknown : unknown,
+        releaseCondition: runtime?.scope === "PAPER" ? runtime.releaseCondition ?? null : null,
+        restartEligibility: runtime?.scope === "PAPER" ? runtime.restartEligibility ?? null : null,
+        lastEvaluatedAt: runtime?.scope === "PAPER" ? runtime.lastEvaluatedAt ?? null : null,
         history: trial ? history : null,
         scenario: simulatePropScenario(contract, trial ? null : protection, scenario),
     };

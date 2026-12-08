@@ -157,6 +157,13 @@ export default function MoneyManagementNormalVisualOverview({ applicationProject
                 <h2>追加のリスク情報</h2>
                 <p>エクスポージャー {latestHistoryMetric(monitoring, viewAuthority, "exposureUtilization")}。Risk / Exposure グラフは削除せず、主表示は監視タブへ移す前提で折り畳んでいます。</p>
             </section>
+            <section className="mm-before-after-primary" aria-label="Before and after risk preview">
+                <header>
+                    <div><h3>BEFORE / AFTER RISK</h3><p>保存値とDraft試算を比較します。実測Runtime値ではありません。</p></div>
+                    <span>PROJECTION · NO RUNTIME EFFECT</span>
+                </header>
+                <MoneyManagementBeforeAfterAnimation example={false} key="comparison-primary" model={applicationProjection} />
+            </section>
             <details className="mm-overview-secondary">
                 <summary>詳細な設定確認・リスク計算・視覚化</summary>
             <section className="mm-visual-zone mm-visual-zone--configuration" aria-labelledby="mm-visual-configuration-title">
@@ -175,13 +182,6 @@ export default function MoneyManagementNormalVisualOverview({ applicationProject
             <section className="mm-visual-zone mm-visual-zone--effect" aria-labelledby="mm-visual-effect-title">
                 <header className="mm-visual-zone__header"><div><span aria-hidden="true">▥</span><h2 id="mm-visual-effect-title">② MM EFFECT &amp; RISK <small>（設定効果・リスク）</small></h2></div><span className="mm-visual-zone__badge">{applicationProjection.application.pendingChanges}</span></header>
                 <MoneyManagementCompactRiskVisualization model={gauges} />
-                <section className="mm-before-after-primary" aria-label="Before and after risk preview">
-                    <header>
-                        <div><h3>BEFORE / AFTER RISK</h3><p>保存値とDraft試算を比較します。実測Runtime値ではありません。</p></div>
-                        <span>PROJECTION · NO RUNTIME EFFECT</span>
-                    </header>
-                    <MoneyManagementBeforeAfterAnimation example={false} key="comparison-primary" model={applicationProjection} />
-                </section>
                 <details className="mm-visual-details"><summary>VIEW DETAILED PROJECTION（詳細な予測を見る）</summary><MoneyManagementApplicationProjectionCard model={applicationProjection} moneyManagement={moneyManagement} onOpenAnalysis={onOpenAnalysis} overviewOnly /></details>
                 <div className="mm-visual-actions"><button onClick={onOpenAnalysis} type="button">OPEN ANALYSIS &amp; PROJECTION（分析・予測を開く）</button></div>
             </section>

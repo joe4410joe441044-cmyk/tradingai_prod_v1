@@ -75,6 +75,9 @@ function ChallengeSelection({ operator }) {
                 <div><dt>Challenge list</dt><dd data-testid="hyro-challenge-list-state">{listLabel(operator.challengeList.state)}</dd></div>
                 <div><dt>Source</dt><dd>IN-MEMORY SAMPLE</dd></div>
                 <div><dt>Trading</dt><dd>OFF / 注文不可</dd></div>
+                <div><dt>Paper Protection</dt><dd>UNKNOWN</dd></div>
+                <div><dt>Hyro Connection</dt><dd>UNAVAILABLE</dd></div>
+                <div><dt>PROP Live Protection</dt><dd>NOT_APPLIED</dd></div>
             </dl>
             {operator.connection.error && <p className="hyro-trial-error" role="alert">{operator.connection.error}</p>}
             {operator.challengeList.error && <p className="hyro-trial-error" role="alert">{operator.challengeList.error}</p>}

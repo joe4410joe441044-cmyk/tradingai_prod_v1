@@ -3,7 +3,7 @@ import test from "node:test";
 import { buildPropContractView } from "./propContractSelection.js";
 import { buildPropProtection, createProtectionDraft } from "./propProtectionModel.js";
 import {
-    createPropIntegration, projectHyroHistory, projectPropRuntime, PROP_ACCOUNT_TYPES, simulatePropScenario,
+    createPropIntegration, projectHyroHistory, projectPropRuntime, PROP_ACCOUNT_TYPES, simulatePropScenario, paperProtectionStatus, hyroConnectionStatus,
 } from "./propIntegration.js";
 
 const contract = () => buildPropContractView({
@@ -93,4 +93,56 @@ test("scenarios follow editable thresholds and OFF states, and keep cash notiona
     assert.equal(simulatePropScenario(selected, protection, "unknown").loss, null);
     assert.equal(simulatePropScenario(selected, protection, "unknown").entry, "SIMULATED FAIL-CLOSED");
     assert.equal(simulatePropScenario(null, null, "entry").entry, "UNKNOWN");
+});
+
+test("paper-bound runtime is visible only as isolated PAPER protection", () => {
+    const applied = projectPropRuntime({
+        tradingMode: "PAPER", accountContext: "PROP_CHALLENGE", runtimeApplicationStatus: "APPLIED",
+        entryBlockState: "INACTIVE", warningState: "INACTIVE", positionProtectionState: "INACTIVE",
+        releaseCondition: null, restartEligibility: "NOT_REQUIRED", lastEvaluatedAt: "2026-12-08T00:00:00Z",
+    });
+    assert.equal(applied.status, "RUNTIME_APPLIED");
+    assert.equal(applied.scope, "PAPER");
+    const blocked = projectPropRuntime({
+        tradingMode: "PAPER", accountContext: "PROP_CHALLENGE", runtimeApplicationStatus: "APPLIED", entryBlockState: "BLOCKED",
+    });
+    assert.equal(blocked.status, "RUNTIME_BLOCKED");
+    const live = projectPropRuntime({ tradingMode: "LIVE", accountContext: "PROP_CHALLENGE", runtimeApplicationStatus: "APPLIED" });
+    assert.equal(live.status, "UNKNOWN");
+    const view = createPropIntegration({
+        accountType: PROP_ACCOUNT_TYPES.PAID, paidContract: contract(), protection: null, history: null, runtime: applied, scenario: "normal", configuration: null,
+    });
+    assert.equal(view.connectionStatus, "NOT_CONNECTED");
+    assert.equal(view.runtimeApplied, true);
+    assert.equal(view.runtimeEffectiveContext.hyroLiveAccount, false);
+    assert.equal(view.currentAccountData.equity, null);
+    assert.equal(view.runtimeApplicationStatus, "RUNTIME_APPLIED");
+});
+
+test("paper protection, Hyro connection, and live protection stay independent", () => {
+    const applied = projectPropRuntime({
+        tradingMode: "PAPER", accountContext: "PROP_CHALLENGE", runtimeApplicationStatus: "APPLIED",
+        protectionEnabled: true, entryBlockState: "INACTIVE",
+    });
+    assert.equal(paperProtectionStatus(applied), "ACTIVE");
+    const blocked = projectPropRuntime({
+        tradingMode: "PAPER", accountContext: "PROP_CHALLENGE", runtimeApplicationStatus: "APPLIED",
+        protectionEnabled: true, entryBlockState: "BLOCKED",
+    });
+    assert.equal(paperProtectionStatus(blocked), "BLOCKED");
+    const disabled = projectPropRuntime({
+        tradingMode: "PAPER", accountContext: "PROP_CHALLENGE", runtimeApplicationStatus: "APPLIED",
+        protectionEnabled: false, entryBlockState: "INACTIVE",
+    });
+    assert.equal(paperProtectionStatus(disabled), "INACTIVE");
+    const view = createPropIntegration({
+        accountType: PROP_ACCOUNT_TYPES.TRIAL, paidContract: null, protection: null,
+        history: { freshness: "STALE", observedAt: "2026-11-28T00:00:00Z" }, runtime: applied, scenario: "normal", configuration: null,
+    });
+    assert.equal(view.paperProtectionStatus, "ACTIVE");
+    assert.equal(view.hyroConnectionStatus, "HISTORICAL_ONLY");
+    assert.equal(hyroConnectionStatus(PROP_ACCOUNT_TYPES.PAID, view.history), "UNVERIFIED");
+    assert.equal(view.propLiveProtectionStatus, "NOT_APPLIED");
+    assert.equal(view.connectionStatus, "NOT_CONNECTED");
+    assert.equal(view.currentAccountData.equity, null);
 });
