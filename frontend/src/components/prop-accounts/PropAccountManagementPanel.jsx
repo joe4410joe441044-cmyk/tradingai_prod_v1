@@ -5,10 +5,13 @@ import {
     FREE_TRIAL,
     PAID_CHALLENGE,
     REGISTRATION_STATUS,
+    VERIFICATION_STATUS,
     buildRegistrationRequest,
     buildRegistrationRequestId,
+    classifyVerificationResult,
     deriveAccountLifecycle,
     listManagementAccounts,
+    normalizeUniverse,
     validateRegistrationInput,
 } from "../../features/prop-accounts/accountManagementModel.js";
 import { accountManagementClient } from "../../features/prop-accounts/accountManagementClient.js";
@@ -179,6 +182,9 @@ export default function PropAccountManagementPanel({
     const [busy, setBusy] = useState(false);
     const [selectedAccountId, setSelectedAccountId] = useState(null);
     const [discoveryState, setDiscoveryState] = useState("NOT_ATTEMPTED");
+    const [verifyState, setVerifyState] = useState(null);
+    const [refreshState, setRefreshState] = useState(null);
+    const [universeState, setUniverseState] = useState(null);
 
     useEffect(() => {
         if (accounts.length > 0 || !isolatedPreview) return undefined;
@@ -202,6 +208,38 @@ export default function PropAccountManagementPanel({
         setDiscoveryState("CHECKING");
         const res = await client.discover();
         setDiscoveryState(res.ok ? "AVAILABLE" : "UNAVAILABLE");
+    };
+
+    const selectAccount = (id) => {
+        setSelectedAccountId(id);
+        // Account-scoped results must not leak across account switches.
+        setVerifyState(null);
+        setRefreshState(null);
+        setUniverseState(null);
+        onSelectAccount(id);
+    };
+
+    const runVerify = async () => {
+        if (!selectedAccountId) return;
+        setVerifyState({ status: VERIFICATION_STATUS.UNKNOWN });
+        const res = await client.verify(selectedAccountId);
+        setVerifyState({
+            status: classifyVerificationResult(res),
+            detail: res.code ?? null,
+        });
+    };
+
+    const runRefresh = async () => {
+        if (!selectedAccountId) return;
+        setRefreshState({ status: "CHECKING" });
+        const res = await client.refresh(selectedAccountId);
+        setRefreshState({
+            status: res.freshness ?? (res.ok ? "NO_OBSERVATION" : "UNAVAILABLE"),
+            observation: res.observation ?? null,
+            detail: res.code ?? null,
+        });
+        const uni = await client.universe(selectedAccountId);
+        setUniverseState(normalizeUniverse(uni?.universe));
     };
 
     const submitRegistration = async () => {
@@ -264,11 +302,14 @@ export default function PropAccountManagementPanel({
                         </button>
                     ))}
                 </div>
-                <button type="button" className="am-refresh" disabled={!isolatedPreview} onClick={() => runDiscovery()} data-testid="am-discovery">
-                    DISCOVER — {isolatedPreview ? "unavailable" : "unavailable"}
+                <button type="button" className="am-refresh" disabled={!isolatedPreview || !selectedAccountId} onClick={() => runVerify()} data-testid="am-verify">
+                    VERIFY — {isolatedPreview ? "fixture (unavailable)" : "unavailable"}
                 </button>
-                <button type="button" className="am-refresh" disabled data-testid="am-refresh">
-                    REFRESH — authorized contract only
+                <button type="button" className="am-refresh" disabled={!isolatedPreview || !selectedAccountId} onClick={() => runRefresh()} data-testid="am-refresh">
+                    REFRESH — {isolatedPreview ? "fixture transport" : "authorized contract only"}
+                </button>
+                <button type="button" className="am-refresh" disabled={!isolatedPreview} onClick={() => runDiscovery()} data-testid="am-discovery">
+                    DISCOVER — unavailable
                 </button>
             </div>
 
@@ -278,13 +319,30 @@ export default function PropAccountManagementPanel({
                         {filtered.length === 0 ? (
                             <p className="am-empty" data-testid="am-list-empty">登録口座がありません（正規レジストリ未接続）。</p>
                         ) : filtered.map((account) => (
-                            <AccountRow key={account.accountId} account={account} selected={selectedAccountId === account.accountId} onSelect={(id) => { setSelectedAccountId(id); onSelectAccount(id); }} />
+                            <AccountRow key={account.accountId} account={account} selected={selectedAccountId === account.accountId} onSelect={selectAccount} />
                         ))}
                     </div>
                 </div>
 
                 <div className="am-detail-column">
                     <AccountDetail account={selectedAccount} />
+                    <div className="am-action-status" data-testid="am-action-status">
+                        {verifyState && (
+                            <div data-testid="am-verify-state">
+                                Verify（検証）: {verifyState.status}{verifyState.detail ? ` — ${verifyState.detail}` : ""}
+                            </div>
+                        )}
+                        {refreshState && (
+                            <div data-testid="am-refresh-state">
+                                Refresh（更新）: {refreshState.status}{refreshState.observation?.observedAt ? ` — observed ${refreshState.observation.observedAt}` : ""}
+                            </div>
+                        )}
+                        {universeState && (
+                            <div data-testid="am-universe-state">
+                                Universe（公式ユニバース）: {universeState.completeness}{universeState.actionable ? " · actionable" : " · not actionable"}{universeState.symbols.length > 0 ? ` (${universeState.symbols.join(", ")})` : " (no confirmed symbols)"}
+                            </div>
+                        )}
+                    </div>
                 </div>
 
                 <div className="am-registration-column">

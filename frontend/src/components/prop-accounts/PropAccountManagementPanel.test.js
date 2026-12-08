@@ -92,6 +92,18 @@ test("ACCOUNT MANAGEMENT panel submit is disabled in production (endpoint unavai
     assert.match(html, /data-testid="am-list-empty"/);
 });
 
+test("ACCOUNT MANAGEMENT panel verify + refresh are disabled in production", async () => {
+    const { default: Panel } = await loadPanel();
+    const html = renderToStaticMarkup(createElement(Panel, {
+        accounts: ACCOUNT_MANAGEMENT_FIXTURES.list,
+        isolatedPreview: false,
+    }));
+    // Verify/refresh are authorization-gated; never issued against production.
+    assert.match(html, /data-testid="am-verify"/);
+    assert.match(html, /data-testid="am-refresh"/);
+    assert.match(html, /authorized contract only/);
+});
+
 test("ACCOUNT MANAGEMENT panel discovery + refresh are read-only and unavailable", async () => {
     const { default: Panel } = await loadPanel();
     const html = renderToStaticMarkup(createElement(Panel, {
@@ -100,6 +112,9 @@ test("ACCOUNT MANAGEMENT panel discovery + refresh are read-only and unavailable
     }));
     assert.match(html, /data-testid="am-discovery"/);
     assert.match(html, /data-testid="am-refresh"/);
-    assert.match(html, /REFresh|authorized contract only/);
+    assert.match(html, /data-testid="am-verify"/);
+    // Preview refresh runs against isolated transport only; discovery is never
+    // a verified provider capability and remains unavailable.
+    assert.match(html, /fixture transport/);
     assert.match(html, /provider capability unverified/);
 });

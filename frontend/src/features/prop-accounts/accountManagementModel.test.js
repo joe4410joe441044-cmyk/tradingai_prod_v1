@@ -4,13 +4,20 @@ import test from "node:test";
 import {
     ACCOUNT_LIFECYCLE,
     REGISTRATION_STATUS,
+    UNIVERSE_COMPLETENESS,
+    VERIFICATION_STATUS,
     buildRegistrationRequest,
     buildRegistrationRequestId,
     ccPropPhaseForPhaseId,
     classifyRegistrationResult,
+    classifyUniverseCompleteness,
+    classifyVerificationResult,
     deriveAccountLifecycle,
     listManagementAccounts,
+    normalizeAccountContext,
     normalizeManagementAccount,
+    normalizeUniverse,
+    normalizeVerificationStatus,
     validateRegistrationInput,
 } from "./accountManagementModel.js";
 import {
@@ -254,4 +261,78 @@ test("registration request id is safe and unique", () => {
 test("normalizeManagementAccount rejects entries without immutable account id", () => {
     assert.equal(normalizeManagementAccount({ accountSummary: { accountId: "not-an-id" } }), null);
     assert.equal(normalizeManagementAccount(null), null);
+});
+
+/* ------------------------------------------------------------------ *
+ * Provider verification classification (CC verifier contract).
+ * ------------------------------------------------------------------ */
+test("verification classification separates VERIFIED / NOT_VERIFIED / UNAVAILABLE", () => {
+    assert.equal(classifyVerificationResult({ ok: true, status: "VERIFIED" }), VERIFICATION_STATUS.VERIFIED);
+    assert.equal(classifyVerificationResult({ ok: false, code: "EXTERNAL_BINDING_UNVERIFIED" }), VERIFICATION_STATUS.NOT_VERIFIED);
+    assert.equal(classifyVerificationResult({ ok: false, code: "ACCOUNT_VERIFICATION_UNAVAILABLE" }), VERIFICATION_STATUS.UNAVAILABLE);
+    assert.equal(classifyVerificationResult({ ok: false, code: "NETWORK_FAILED" }), VERIFICATION_STATUS.UNAVAILABLE);
+    // A missing binding is UNVERIFIED, never a failed match or a verification.
+    assert.equal(classifyVerificationResult({ ok: false, code: "EXTERNAL_BINDING_MISSING" }), VERIFICATION_STATUS.UNVERIFIED);
+    // A bare status string never promotes to VERIFIED without ok:true.
+    assert.notEqual(classifyVerificationResult({ ok: false, status: "VERIFIED" }), VERIFICATION_STATUS.VERIFIED);
+    assert.equal(classifyVerificationResult(null), VERIFICATION_STATUS.UNKNOWN);
+});
+
+test("bare verification status strings normalize without promotion", () => {
+    assert.equal(normalizeVerificationStatus("VERIFIED"), VERIFICATION_STATUS.VERIFIED);
+    assert.equal(normalizeVerificationStatus("UNVERIFIED"), VERIFICATION_STATUS.UNVERIFIED);
+    assert.equal(normalizeVerificationStatus("UNAVAILABLE"), VERIFICATION_STATUS.UNAVAILABLE);
+    assert.equal(normalizeVerificationStatus("RE_EVALUATION_REQUIRED"), VERIFICATION_STATUS.RE_EVALUATION_REQUIRED);
+    assert.equal(normalizeVerificationStatus("garbage"), VERIFICATION_STATUS.UNKNOWN);
+});
+
+/* ------------------------------------------------------------------ *
+ * Universe completeness + account context projection (CC contracts).
+ * ------------------------------------------------------------------ */
+test("universe completeness maps CC enum to actionable presentation", () => {
+    assert.deepEqual(classifyUniverseCompleteness("FULL_PROVIDER_SNAPSHOT"), { label: UNIVERSE_COMPLETENESS.FULL, actionable: true });
+    assert.deepEqual(classifyUniverseCompleteness("RESTRICTED_REGISTERED_UNIVERSE"), { label: UNIVERSE_COMPLETENESS.VERIFIED_RESTRICTED, actionable: true });
+    assert.deepEqual(classifyUniverseCompleteness("PARTIAL_UNIVERSE"), { label: UNIVERSE_COMPLETENESS.PARTIAL, actionable: false });
+    assert.deepEqual(classifyUniverseCompleteness("UNCONFIRMED_NOT_CALLED"), { label: UNIVERSE_COMPLETENESS.UNKNOWN, actionable: false });
+    assert.deepEqual(classifyUniverseCompleteness(null), { label: UNIVERSE_COMPLETENESS.UNKNOWN, actionable: false });
+});
+
+test("universe projection fails closed without a valid account id", () => {
+    assert.equal(normalizeUniverse({ symbols: ["BTCUSDT"] }), null);
+    assert.equal(normalizeUniverse(null), null);
+});
+
+test("universe projection preserves symbols but never fabricates a complete universe", () => {
+    const universe = normalizeUniverse({
+        account_id: "acc_20000000000040008000000000000011",
+        venue: "HYRO_MCP",
+        completeness: "UNCONFIRMED_NOT_CALLED",
+        symbols: [],
+        authority: "UNCONFIRMED",
+        market_data_venue: "KUCOIN_MARKET_OBSERVATION",
+    });
+    assert.equal(universe.completeness, UNIVERSE_COMPLETENESS.UNKNOWN);
+    assert.equal(universe.actionable, false);
+    assert.deepEqual(universe.symbols, []);
+    assert.equal(universe.marketDataVenue, "KUCOIN_MARKET_OBSERVATION");
+});
+
+test("account context preserves execution authority false and external MM/prop-rule authority", () => {
+    const context = normalizeAccountContext({
+        accountId: "acc_20000000000040008000000000000011",
+        displayLabel: "Trial",
+        executionAuthority: false,
+        verification: "UNVERIFIED",
+        moneyManagement: { authority: "EXTERNAL_DEPENDENCY", accountId: "acc_20000000000040008000000000000011" },
+        propRules: { authority: "EXTERNAL_DEPENDENCY", accountId: "acc_20000000000040008000000000000011" },
+    });
+    assert.equal(context.executionAuthority, false);
+    assert.equal(context.verification, VERIFICATION_STATUS.UNVERIFIED);
+    assert.equal(context.moneyManagementAuthority, "EXTERNAL_DEPENDENCY");
+    assert.equal(context.propRulesAuthority, "EXTERNAL_DEPENDENCY");
+});
+
+test("account context rejects payloads without an immutable account id", () => {
+    assert.equal(normalizeAccountContext({ accountId: "not-an-id" }), null);
+    assert.equal(normalizeAccountContext(null), null);
 });

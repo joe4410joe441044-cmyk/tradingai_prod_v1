@@ -77,6 +77,34 @@ export const REGISTRATION_STATUS = Object.freeze({
 });
 
 /* ------------------------------------------------------------------ *
+ * Provider verification outcome vocabulary. Mirrors the CC verifier
+ * contract (`VerificationResolution` + `ExternalBindingStatus`):
+ *   VERIFIED / NOT_VERIFIED / UNAVAILABLE, plus UNVERIFIED for a binding
+ *   that has never been verified and RE_EVALUATION_REQUIRED for a binding
+ *   downgraded after credential rotation. Display-only; never authorizes.
+ * ------------------------------------------------------------------ */
+export const VERIFICATION_STATUS = Object.freeze({
+    VERIFIED: "VERIFIED",
+    UNVERIFIED: "UNVERIFIED",
+    NOT_VERIFIED: "NOT_VERIFIED",
+    UNAVAILABLE: "UNAVAILABLE",
+    RE_EVALUATION_REQUIRED: "RE_EVALUATION_REQUIRED",
+    UNKNOWN: "UNKNOWN",
+});
+
+/* ------------------------------------------------------------------ *
+ * Universe completeness presentation vocabulary. A verified restricted
+ * universe is actionable ONLY within its verified symbol scope; PARTIAL /
+ * UNKNOWN / unconfirmed are never represented as complete.
+ * ------------------------------------------------------------------ */
+export const UNIVERSE_COMPLETENESS = Object.freeze({
+    FULL: "FULL",
+    VERIFIED_RESTRICTED: "VERIFIED_RESTRICTED",
+    PARTIAL: "PARTIAL",
+    UNKNOWN: "UNKNOWN",
+});
+
+/* ------------------------------------------------------------------ *
  * CC contract mapping (read-only reference; never mutated here).
  * ------------------------------------------------------------------ */
 
@@ -319,6 +347,140 @@ export function classifyRegistrationResult(result) {
     }
     if (result.ok === true) return REGISTRATION_STATUS.UNVERIFIED;
     return REGISTRATION_STATUS.REGISTRATION_FAILED;
+}
+
+/* ------------------------------------------------------------------ *
+ * Provider verification classification (CC verifier contract).
+ * ------------------------------------------------------------------ */
+
+/**
+ * Normalize a bare verification status string (the shape carried inside the
+ * `/context` and list projections) into the display vocabulary. Never
+ * promotes a missing binding to VERIFIED.
+ */
+export function normalizeVerificationStatus(value) {
+    const raw = text(value)?.toUpperCase();
+    if (raw === "VERIFIED") return VERIFICATION_STATUS.VERIFIED;
+    if (raw === "NOT_VERIFIED") return VERIFICATION_STATUS.NOT_VERIFIED;
+    if (raw === "UNAVAILABLE") return VERIFICATION_STATUS.UNAVAILABLE;
+    if (raw === "RE_EVALUATION_REQUIRED") return VERIFICATION_STATUS.RE_EVALUATION_REQUIRED;
+    if (raw === "UNVERIFIED") return VERIFICATION_STATUS.UNVERIFIED;
+    return VERIFICATION_STATUS.UNKNOWN;
+}
+
+/**
+ * Classify a `POST /api/accounts/registry/verify` response. VERIFIED is only
+ * ever accepted from an explicit ok:true VERIFIED result; a provider outage
+ * (503 ACCOUNT_VERIFICATION_UNAVAILABLE) is preserved as UNAVAILABLE and is
+ * never conflated with a failed match or a missing binding.
+ */
+export function classifyVerificationResult(result) {
+    if (!result) return VERIFICATION_STATUS.UNKNOWN;
+    const code = text(result.code)?.toUpperCase() ?? "";
+    const status = normalizeVerificationStatus(result.status);
+
+    if (result.ok === true && status === VERIFICATION_STATUS.VERIFIED) return VERIFICATION_STATUS.VERIFIED;
+    if (code === "EXTERNAL_BINDING_MISSING") return VERIFICATION_STATUS.UNVERIFIED;
+    if (code === "EXTERNAL_BINDING_UNVERIFIED" || code === "IDENTITY_MISMATCH") {
+        return VERIFICATION_STATUS.NOT_VERIFIED;
+    }
+    if (
+        code === "ACCOUNT_VERIFICATION_UNAVAILABLE"
+        || code === "NETWORK_FAILED"
+        || code === "NOT_IMPLEMENTED"
+        || status === VERIFICATION_STATUS.UNAVAILABLE
+    ) {
+        return VERIFICATION_STATUS.UNAVAILABLE;
+    }
+    // Credential rotation (RE_EVALUATION_REQUIRED) is surfaced directly.
+    if (status === VERIFICATION_STATUS.RE_EVALUATION_REQUIRED) return VERIFICATION_STATUS.RE_EVALUATION_REQUIRED;
+    if (result.ok === true && status === VERIFICATION_STATUS.UNVERIFIED) return VERIFICATION_STATUS.UNVERIFIED;
+    // A non-ok result is never promoted to VERIFIED.
+    return VERIFICATION_STATUS.UNKNOWN;
+}
+
+/* ------------------------------------------------------------------ *
+ * Universe completeness + account context projection (CC contracts).
+ * ------------------------------------------------------------------ */
+
+/**
+ * Map a CC `UniverseCompleteness` string to the presentation vocabulary plus
+ * an actionable flag. Only FULL and VERIFIED_RESTRICTED are actionable, and a
+ * restricted universe is actionable only within its verified symbol scope.
+ */
+export function classifyUniverseCompleteness(completeness) {
+    const raw = text(completeness)?.toUpperCase();
+    if (raw === "FULL_PROVIDER_SNAPSHOT") {
+        return Object.freeze({ label: UNIVERSE_COMPLETENESS.FULL, actionable: true });
+    }
+    if (raw === "RESTRICTED_REGISTERED_UNIVERSE") {
+        return Object.freeze({ label: UNIVERSE_COMPLETENESS.VERIFIED_RESTRICTED, actionable: true });
+    }
+    if (raw === "PARTIAL_UNIVERSE") {
+        return Object.freeze({ label: UNIVERSE_COMPLETENESS.PARTIAL, actionable: false });
+    }
+    // UNCONFIRMED_NOT_CALLED / UNKNOWN_UNIVERSE / anything else.
+    return Object.freeze({ label: UNIVERSE_COMPLETENESS.UNKNOWN, actionable: false });
+}
+
+const SYMBOL_PATTERN = /^[A-Z0-9]{2,20}$/;
+
+/**
+ * Project a `GET /api/accounts/registry/universe` payload into a display-safe
+ * shape. Symbols and instruments outside the account scope are never adopted;
+ * a null/missing account id yields null (fail closed).
+ */
+export function normalizeUniverse(universe) {
+    if (!isObject(universe)) return null;
+    const accountId = text(universe.account_id) ?? text(universe.accountId);
+    if (!accountId || !ACCOUNT_ID_PATTERN.test(accountId)) return null;
+    const completeness = classifyUniverseCompleteness(universe.completeness);
+    const symbols = (Array.isArray(universe.symbols) ? universe.symbols : [])
+        .filter((symbol) => typeof symbol === "string" && SYMBOL_PATTERN.test(symbol));
+    const instruments = (Array.isArray(universe.instruments) ? universe.instruments : [])
+        .filter((item) => isObject(item) && typeof item.symbol === "string" && SYMBOL_PATTERN.test(item.symbol))
+        .map((item) => Object.freeze({
+            symbol: item.symbol,
+            provenance: text(item.provenance) ?? "UNCONFIRMED",
+        }));
+    return Object.freeze({
+        accountId,
+        venue: text(universe.venue) ?? null,
+        completeness: completeness.label,
+        actionable: completeness.actionable,
+        revision: text(universe.revision) ?? null,
+        symbols: Object.freeze(symbols),
+        authority: text(universe.authority) ?? null,
+        observedAt: text(universe.observed_at) ?? text(universe.observedAt) ?? null,
+        providerId: text(universe.provider_id) ?? null,
+        marketDataVenue: text(universe.market_data_venue) ?? null,
+        instruments: Object.freeze(instruments),
+    });
+}
+
+/**
+ * Project a `GET /api/accounts/registry/context` payload. Execution authority
+ * is preserved as the CC-contract value (always false here) and MM / PROP rule
+ * authority are surfaced as external dependencies keyed by account id.
+ */
+export function normalizeAccountContext(payload) {
+    if (!isObject(payload)) return null;
+    const accountId = text(payload.accountId) ?? text(payload.account_id);
+    if (!accountId || !ACCOUNT_ID_PATTERN.test(accountId)) return null;
+    return Object.freeze({
+        accountId,
+        displayLabel: text(payload.displayLabel) ?? null,
+        accountType: text(payload.accountType) ?? null,
+        executionMode: text(payload.executionMode) ?? null,
+        executionVenue: text(payload.executionVenue) ?? null,
+        program: text(payload.program) ?? null,
+        phase: text(payload.phase) ?? null,
+        lifecycleState: text(payload.lifecycleState) ?? null,
+        verification: normalizeVerificationStatus(payload.verification),
+        executionAuthority: payload.executionAuthority === true,
+        moneyManagementAuthority: text(payload.moneyManagement?.authority) ?? null,
+        propRulesAuthority: text(payload.propRules?.authority) ?? null,
+    });
 }
 
 /* ------------------------------------------------------------------ *
