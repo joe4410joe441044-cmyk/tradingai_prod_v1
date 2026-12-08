@@ -143,6 +143,14 @@ test("paper protection, Hyro connection, and live protection stay independent", 
     assert.equal(view.hyroConnectionStatus, "HISTORICAL_ONLY");
     assert.equal(hyroConnectionStatus(PROP_ACCOUNT_TYPES.PAID, view.history), "UNVERIFIED");
     assert.equal(view.propLiveProtectionStatus, "NOT_APPLIED");
+    assert.equal(view.perTradeProtectionStatus, "NOT_APPLIED");
+    const perTrade = createPropIntegration({
+        accountType: PROP_ACCOUNT_TYPES.PAID, paidContract: contract(), protection: null, history: null,
+        runtime: { ...applied, perTradeProtectionStatus: "BLOCKED" }, scenario: "normal", configuration: null,
+    });
+    assert.equal(perTrade.perTradeProtectionStatus, "BLOCKED");
+    assert.equal(perTrade.hyroConnectionStatus, "UNVERIFIED");
+    assert.equal(perTrade.propLiveProtectionStatus, "NOT_APPLIED");
     assert.equal(view.connectionStatus, "NOT_CONNECTED");
     assert.equal(view.currentAccountData.equity, null);
 });

@@ -56,6 +56,7 @@ export function projectPropRuntime(payload) {
         restartEligibility: payload.restartEligibility ?? null,
         lastEvaluatedAt: payload.lastEvaluatedAt ?? null,
         protectionEnabled: payload.protectionEnabled === true ? true : payload.protectionEnabled === false ? false : null,
+        perTradeProtectionStatus: payload.perTradeProtectionStatus ?? "NOT_APPLIED",
     };
 }
 
@@ -117,6 +118,7 @@ export function createPropIntegration({ accountType, paidContract, protection, h
         paperProtectionStatus: paperProtectionStatus(runtime),
         hyroConnectionStatus: hyroConnectionStatus(accountType, trial ? history : null),
         propLiveProtectionStatus: "NOT_APPLIED",
+        perTradeProtectionStatus: runtime?.scope === "PAPER" ? runtime.perTradeProtectionStatus ?? "NOT_APPLIED" : "NOT_APPLIED",
         selection,
         selectedContractContext: selection,
         verifiedAccountContext: trial && history ? {

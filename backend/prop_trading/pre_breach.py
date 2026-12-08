@@ -31,6 +31,18 @@ class PaperPropAccount:
 
 
 @dataclass(frozen=True)
+class PaperPropClosedTrade:
+    """One confirmed PAPER close. net_loss is a positive loss amount, fees included."""
+    trade_id: str
+    account_id: str
+    closed_at: datetime
+    net_loss: Decimal
+    fees_included: bool
+    mode: str = "PAPER"
+    account_context: str = "PROP_CHALLENGE"
+
+
+@dataclass(frozen=True)
 class PaperPropLoss:
     account_id: str
     balance: Decimal
@@ -43,6 +55,7 @@ class PaperPropLoss:
     fees_included: bool
     mode: str = "PAPER"
     account_context: str = "PROP_CHALLENGE"
+    closed_trades: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -141,9 +154,11 @@ class PaperPropProtection:
         self.last_state_change_at = None
         self.position_action = None
         self.latest = None
+        self.judged_trade_ids = set()
+        self.per_trade_loss = None
         engine.paper_prop_protection = self
 
-    def apply(self, *, account_id, contract_version, expected_revision, daily, maximum, exit_on_stop):
+    def apply(self, *, account_id, contract_version, expected_revision, daily, maximum, exit_on_stop, per_trade=None):
         with self.lock:
             if not _paper_context(self.engine) or not _account_verified(self.account):
                 raise ValueError("ACCOUNT_OR_CONTRACT_UNVERIFIED")
@@ -153,10 +168,14 @@ class PaperPropProtection:
                 raise ValueError("REVISION_CONFLICT")
             if type(exit_on_stop) is not bool or not _band_valid(daily, self.account.daily_limit) or not _band_valid(maximum, self.account.maximum_limit):
                 raise ValueError("INVALID_PROTECTION")
-            if any(band.enabled or band.warning_enabled for band in (daily, maximum)):
+            per_trade = self._normalize_per_trade(per_trade)
+            active = (daily, maximum, per_trade) if per_trade is not None else (daily, maximum)
+            if any(band.enabled or band.warning_enabled for band in active):
                 if _loss_period(self._read_loss(), self.account, self.clock().astimezone(UTC)) is None:
                     raise ValueError("LOSS_CALCULATION_UNVERIFIED")
             self.bands = {"DAILY": daily, "MAXIMUM": maximum}
+            if per_trade is not None:
+                self.bands["PER_TRADE"] = per_trade
             self.exit_on_stop = exit_on_stop
             self.applied_at = self.clock()
             self.revision += 1
@@ -217,9 +236,14 @@ class PaperPropProtection:
             "DAILY": (sample.day_open_equity - sample.equity) * 100 / self.account.initial_balance,
             "MAXIMUM": (self.account.initial_balance - sample.equity) * 100 / self.account.initial_balance,
         }
+        per_trade_loss = self._judge_closed_trades(sample, now)
+        if per_trade_loss is not None:
+            losses["PER_TRADE"] = per_trade_loss
         limits = {"DAILY": self.account.daily_limit, "MAXIMUM": self.account.maximum_limit}
         for key, band in self.bands.items():
-            if losses[key] > limits[key]:
+            if key not in losses:
+                continue
+            if key in limits and losses[key] > limits[key]:
                 self.breached.add(key)
                 self.stop_at = self.stop_at or now
             if band.enabled and losses[key] >= band.stop:
@@ -231,7 +255,7 @@ class PaperPropProtection:
         daily_period = self.stop_periods.get("DAILY")
         if daily_period is not None and period > daily_period and losses["DAILY"] < self.bands["DAILY"].stop:
             self.stop_periods.pop("DAILY")
-        warnings = tuple(key for key, band in self.bands.items() if band.warning_enabled and losses[key] >= band.warning)
+        warnings = tuple(key for key, band in self.bands.items() if key in losses and band.warning_enabled and losses[key] >= band.warning)
         return self._publish(now, "FRESH", warnings=warnings, losses=losses, blocked=bool(self.stop_periods or self.breached))
 
     def _publish(self, now, evaluation, *, warnings=(), losses=None, blocked=False):
@@ -280,16 +304,74 @@ class PaperPropProtection:
             "positionState": ("OPEN" if position else "FLAT") if is_bound_paper else "UNKNOWN",
             "positionProtectionState": position_state,
             "stopReason": stop_reason, "stopRules": reasons, "stopTriggeredAt": self.stop_at,
+            "perTradeProtectionStatus": self._per_trade_status(),
             "releaseCondition": "CONTRACT_REVIEW_REQUIRED" if self.breached else (
-                "REVALIDATE_AND_OPERATOR_RESTART" if "MAXIMUM" in reasons else "VERIFIED_UTC_RESET_AND_NEW_BASELINE" if reasons else None
+                "REVALIDATE_AND_OPERATOR_RESTART" if any(rule in reasons for rule in ("MAXIMUM", "PER_TRADE"))
+                else "VERIFIED_UTC_RESET_AND_NEW_BASELINE" if reasons else None
             ),
             "restartEligibility": "ELIGIBLE_FOR_OPERATOR_REVIEW" if losses and not self.breached
-                and reasons == ("MAXIMUM",) and losses["MAXIMUM"] < self.bands["MAXIMUM"].stop
+                and reasons and set(reasons) <= {"MAXIMUM", "PER_TRADE"}
+                and ("MAXIMUM" not in reasons or losses["MAXIMUM"] < self.bands["MAXIMUM"].stop)
                 and not position and not self.engine.pending_order else "NOT_ELIGIBLE" if blocked else "NOT_REQUIRED",
             "lossPercent": {key: str(value) for key, value in losses.items()} if losses else None,
             "lastEvaluatedAt": now, "lastStateChangeAt": self.last_state_change_at,
         }
         return {key: value for key, value in self.latest.items() if key != "_states"}
+
+
+    def _per_trade_status(self):
+        if not _paper_context(self.engine) or "PER_TRADE" not in self.bands:
+            return "NOT_APPLIED"
+        if "PER_TRADE" in self.stop_periods or "PER_TRADE" in self.breached:
+            return "BLOCKED"
+        return "ACTIVE" if self.bands["PER_TRADE"].enabled else "INACTIVE"
+
+    @staticmethod
+    def _normalize_per_trade(band):
+        if band is None:
+            return None
+        if not isinstance(band, ProtectionBand):
+            raise ValueError("INVALID_PROTECTION")
+        if band.stop == 0:
+            if any(value != 0 for value in (band.warning, band.buffer)) or band.enabled or band.warning_enabled:
+                raise ValueError("INVALID_PROTECTION")
+            return ProtectionBand(Decimal("0"), Decimal("0"), Decimal("0"), False, False)
+        if not _band_valid(band, Decimal("100")) or band.stop <= 0:
+            raise ValueError("INVALID_PROTECTION")
+        return band
+
+    def _closed_trade_percent(self, trade, now):
+        applied = self.applied_at
+        if (not isinstance(trade, PaperPropClosedTrade) or not isinstance(trade.trade_id, str) or not trade.trade_id.strip()
+                or trade.account_id != self.account.account_id or trade.mode != "PAPER"
+                or trade.account_context != "PROP_CHALLENGE" or trade.fees_included is not True
+                or not isinstance(trade.closed_at, datetime) or trade.closed_at.utcoffset() is None
+                or applied is None or applied.utcoffset() is None
+                or trade.closed_at < applied.astimezone(UTC) or trade.closed_at > now
+                or not _finite(trade.net_loss) or trade.net_loss < 0):
+            return None
+        return trade.net_loss * 100 / self.account.initial_balance
+
+    def _judge_closed_trades(self, sample, now):
+        band = self.bands.get("PER_TRADE")
+        if band is None or not band.enabled or band.stop <= 0:
+            return self.per_trade_loss if "PER_TRADE" in self.stop_periods else None
+        worst = None
+        for trade in sample.closed_trades:
+            if not isinstance(trade, PaperPropClosedTrade) or trade.trade_id in self.judged_trade_ids:
+                continue
+            percent = self._closed_trade_percent(trade, now)
+            if percent is None:
+                continue
+            self.judged_trade_ids.add(trade.trade_id)
+            worst = percent if worst is None else max(worst, percent)
+            if percent >= band.stop:
+                self.stop_periods["PER_TRADE"] = trade.trade_id
+                self.stop_at = self.stop_at or now
+                self.per_trade_loss = max(self.per_trade_loss or percent, percent)
+        if "PER_TRADE" in self.stop_periods and self.per_trade_loss is not None:
+            return self.per_trade_loss if worst is None else max(worst, self.per_trade_loss)
+        return worst
 
     def restart(self, account_id, expected_revision):
         with self.lock:
@@ -298,7 +380,9 @@ class PaperPropProtection:
             state = self._evaluate()
             if state["restartEligibility"] != "ELIGIBLE_FOR_OPERATOR_REVIEW" or self.engine.actual_position or self.engine.pending_order:
                 raise ValueError("RESTART_NOT_ELIGIBLE")
-            self.stop_periods.pop("MAXIMUM")
+            self.stop_periods.pop("MAXIMUM", None)
+            self.stop_periods.pop("PER_TRADE", None)
+            self.per_trade_loss = None
             return self._evaluate()
 
     @staticmethod

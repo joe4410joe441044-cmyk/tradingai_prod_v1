@@ -378,3 +378,7 @@ Production release remains `dd-prop-205f2ec-20261207`. This commit is local to `
 `REAL_ORDER_EXECUTED=NO`
 
 `NEXT_ACTION=Approve a push, a production release, or a Hyro read-only authorization only as separate decisions.`
+
+`PER_TRADE_PAPER=IMPLEMENTED`
+
+Max Loss per Trade uses a confirmed PAPER close: positive net loss, fees included, closed at or after the protection was applied. The same trade id is judged once. A zero band or OFF does not block. A stop uses PROP_PROTECTION_STOP and releases only through operator review. Restart does not judge that same close again. Hyro paid connection remains UNVERIFIED. Live protection remains NOT_APPLIED.

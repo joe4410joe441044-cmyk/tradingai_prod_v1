@@ -29,6 +29,7 @@ class ApplyRequest(BaseModel):
     configurationStatus: Literal["VALIDATED"]
     daily: BandRequest
     maximum: BandRequest
+    perTrade: BandRequest | None = None
     exitOnStop: StrictBool
 
 
@@ -66,7 +67,8 @@ def create_prop_paper_protection_router():
         try:
             projection = service.apply(account_id=payload.accountId, contract_version=payload.contractVersion,
                                      expected_revision=payload.expectedRevision, daily=payload.daily.to_band(),
-                                     maximum=payload.maximum.to_band(), exit_on_stop=payload.exitOnStop)
+                                     maximum=payload.maximum.to_band(), exit_on_stop=payload.exitOnStop,
+                                     per_trade=payload.perTrade.to_band() if payload.perTrade is not None else None)
         except ValueError as error:
             reject(error)
         return {"protectionConfigRevision": projection["protectionConfigRevision"], "runtime": projection}

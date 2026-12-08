@@ -201,7 +201,7 @@ export function PropOverviewProtection({ context, controller }) {
                 ["Runtime Application", context.runtimeApplicationStatus],
                 ["Release Condition", paperRelease(context)],
                 ["Restart Condition", paperRestart(context)],
-                ["Per Trade Protection", "NOT_APPLIED"],
+                ["Per Trade Protection", context.perTradeProtectionStatus ?? "NOT_APPLIED"],
             ]} />
             {Object.entries(controller.protection.rows).map(([id, row]) => <p key={id}>
                 {id === "dailyLoss" ? "日次損失" : id === "maximumLoss" ? "最大損失" : "1取引損失"}

@@ -13,6 +13,7 @@ from backend.auth.dependencies import require_operator_session
 from backend.prop_trading.pre_breach import (
     PROTECTIVE_EXIT_REASON,
     PaperPropAccount,
+    PaperPropClosedTrade,
     PaperPropLoss,
     PaperPropProtection,
     ProtectionBand,
@@ -267,3 +268,90 @@ def test_api_requires_operator_csrf_binding_verified_loss_and_revision(pilot):
     assert client.post(path + "/apply", json=payload).status_code == 200
     assert client.post(path + "/apply", json=payload).json()["detail"]["code"] == "REVISION_CONFLICT"
     assert client.get(path + "/status").json()["protectionConfigRevision"] == 1
+
+
+def _apply_per_trade(service, band, revision=0):
+    return service.apply(
+        account_id="isolated-paper", contract_version="fixture-version", expected_revision=revision,
+        daily=ProtectionBand(D("4.50"), D("4.05"), D("0.50"), False, False),
+        maximum=ProtectionBand(D("9"), D("8.10"), D("1"), False, False),
+        per_trade=band, exit_on_stop=False,
+    )
+
+
+def test_per_trade_zero_and_off_do_not_block(pilot):
+    engine, _, service, observe, clock = pilot
+    _apply_per_trade(service, ProtectionBand(D("0"), D("0"), D("0"), False, False))
+    trade = PaperPropClosedTrade("close-zero", "isolated-paper", clock[0], D("90"), True)
+    observe("1000", closed_trades=(trade,))
+    assert service.evaluate()["perTradeProtectionStatus"] == "INACTIVE"
+    assert service.evaluate()["entryBlockState"] == "INACTIVE"
+    _apply_per_trade(service, ProtectionBand(D("4.50"), D("4.05"), D("0.50"), False, False), revision=1)
+    later = PaperPropClosedTrade("close-off", "isolated-paper", clock[0], D("90"), True)
+    observe("1000", closed_trades=(trade, later))
+    assert service.evaluate()["entryBlockState"] == "INACTIVE"
+    assert enter(engine) is None
+
+
+def test_per_trade_stop_is_once_and_restart_ignores_the_same_close(pilot):
+    engine, _, service, observe, clock = pilot
+    _apply_per_trade(service, ProtectionBand(D("4.50"), D("4.05"), D("0.50"), True, True))
+    early = PaperPropClosedTrade("close-early", "isolated-paper", clock[0] - timedelta(minutes=5), D("90"), True)
+    observe("1000", closed_trades=(early,))
+    assert service.evaluate()["entryBlockState"] == "INACTIVE"
+    warning = PaperPropClosedTrade("close-warn", "isolated-paper", clock[0], D("41"), True)
+    observe("1000", closed_trades=(early, warning))
+    assert service.evaluate()["warningRules"] == ("PER_TRADE",)
+    assert service.evaluate()["entryBlockState"] == "INACTIVE"
+    hit = PaperPropClosedTrade("close-hit", "isolated-paper", clock[0], D("45"), True)
+    observe("1000", closed_trades=(early, warning, hit))
+    stopped = service.evaluate()
+    assert stopped["stopRules"] == ("PER_TRADE",)
+    assert stopped["stopReason"] == "PROP_PROTECTION_STOP"
+    assert stopped["releaseCondition"] == "REVALIDATE_AND_OPERATOR_RESTART"
+    assert stopped["perTradeProtectionStatus"] == "BLOCKED"
+    assert enter(engine)["reason"] == "PROP_PROTECTION_STOP"
+    worse = PaperPropClosedTrade("close-hit", "isolated-paper", clock[0], D("200"), True)
+    observe("1000", closed_trades=(worse,))
+    assert service.evaluate()["stopReason"] == "PROP_PROTECTION_STOP"
+    released = service.restart("isolated-paper", 1)
+    assert released["entryBlockState"] == "INACTIVE"
+    assert released["perTradeProtectionStatus"] == "ACTIVE"
+    observe("1000", closed_trades=(worse,))
+    assert service.evaluate()["entryBlockState"] == "INACTIVE"
+    again = PaperPropClosedTrade("close-next", "isolated-paper", clock[0], D("45"), True)
+    observe("1000", closed_trades=(worse, again))
+    assert service.evaluate()["stopRules"] == ("PER_TRADE",)
+
+
+def test_per_trade_without_fees_is_not_a_confirmed_close(pilot):
+    _, _, service, observe, clock = pilot
+    _apply_per_trade(service, ProtectionBand(D("4.50"), D("4.05"), D("0.50"), True, False))
+    unconfirmed = PaperPropClosedTrade("close-fee", "isolated-paper", clock[0], D("45"), False)
+    observe("1000", closed_trades=(unconfirmed,))
+    assert service.evaluate()["entryBlockState"] == "INACTIVE"
+    confirmed = PaperPropClosedTrade("close-fee", "isolated-paper", clock[0], D("45"), True)
+    observe("1000", closed_trades=(confirmed,))
+    assert service.evaluate()["stopRules"] == ("PER_TRADE",)
+
+
+def test_per_trade_api_rejects_active_zero_and_accepts_a_validated_band(pilot):
+    _, _, service, observe, _ = pilot
+    app = FastAPI()
+    app.include_router(create_prop_paper_protection_router())
+    app.dependency_overrides[require_operator_session] = lambda: "verified-test-operator"
+    app.state.prop_paper_protection = service
+    client = TestClient(app)
+    client.cookies.set(CSRF_TOKEN_COOKIE, "fixture")
+    client.headers[CSRF_TOKEN_HEADER] = "fixture"
+    band = {"stop": "4.50", "warning": "4.05", "buffer": "0.50", "enabled": False, "warningEnabled": False}
+    payload = {"accountId": "isolated-paper", "contractVersion": "fixture-version", "expectedRevision": 0,
+               "configurationStatus": "VALIDATED", "daily": band, "maximum": {**band, "stop": "9.00", "warning": "8.10", "buffer": "1.00"},
+               "perTrade": {"stop": "0", "warning": "0", "buffer": "0", "enabled": True, "warningEnabled": False},
+               "exitOnStop": False}
+    assert client.post("/api/prop/paper-protection/apply", json=payload).status_code == 422
+    payload["perTrade"] = {**band, "enabled": True, "warningEnabled": True}
+    observe("1000")
+    applied = client.post("/api/prop/paper-protection/apply", json=payload)
+    assert applied.status_code == 200
+    assert applied.json()["runtime"]["perTradeProtectionStatus"] == "ACTIVE"
