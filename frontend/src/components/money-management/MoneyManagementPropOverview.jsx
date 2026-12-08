@@ -63,7 +63,10 @@ function PropRiskCard({ id, label, labelJa, value, note, meter = false }) {
     );
 }
 
-export default function MoneyManagementPropOverview({ contract, current }) {
+export default function MoneyManagementPropOverview({ authority, contract, current }) {
+    const paper = authority?.paperProtectionStatus ?? "UNKNOWN";
+    const hyro = authority?.hyroConnectionStatus ?? "UNVERIFIED";
+    const live = authority?.propLiveProtectionStatus ?? "NOT_APPLIED";
     const [visualMode, setVisualMode] = useState("ACTUAL");
     const [activeVisualization, setActiveVisualization] = useState(null);
     const [authorityOpen, setAuthorityOpen] = useState(false);
@@ -88,7 +91,9 @@ export default function MoneyManagementPropOverview({ contract, current }) {
                 <p>表示中の停止コード: {current.rootBlocker ?? "UNKNOWN"}</p>
                 <dl>
                     <div><dt>Challenge Progress（進捗）</dt><dd>未取得</dd></div>
-                    <div><dt>Runtime Connection</dt><dd>NOT CONNECTED</dd></div>
+                    <div><dt>Paper Protection</dt><dd data-paper-protection={paper}>{paper}</dd></div>
+                    <div><dt>Hyro Connection</dt><dd data-hyro-connection={hyro}>{hyro}</dd></div>
+                    <div><dt>PROP Live Protection</dt><dd data-prop-live-protection={live}>{live}</dd></div>
                 </dl>
                 <div className="mm-prop-separation">
                     <h3>CONTRACT RULES（契約上の制限）</h3>
@@ -149,7 +154,7 @@ export default function MoneyManagementPropOverview({ contract, current }) {
             <details className="mm-visual-technical mm-prop-authority-details" onToggle={(event) => setAuthorityOpen(event.currentTarget.open)} open={authorityOpen}>
                 <summary aria-expanded={authorityOpen}><span>④ PROP CONNECTION &amp; AUTHORITY（PROP接続・権限）</span><small>{authorityOpen ? "HIDE DETAILS（閉じる）" : "VIEW DETAILS（詳細を表示）"}</small></summary>
                 <div className="mm-visual-technical__body"><dl>
-                    <div><dt>Connection</dt><dd>NOT CONNECTED</dd></div><div><dt>Challenge Status</dt><dd>UNKNOWN</dd></div><div><dt>Rule Compliance</dt><dd>NOT VERIFIED</dd></div><div><dt>Data Availability</dt><dd>NOT CONNECTED</dd></div><div><dt>Authority Source</dt><dd>NONE</dd></div><div><dt>Contract Provenance</dt><dd>NOT VERIFIED</dd></div><div><dt>Warning Reasons</dt><dd>{current.rootBlocker ?? "UNKNOWN"}</dd></div><div><dt>Freshness</dt><dd>{current.freshness ?? "UNKNOWN"}</dd></div><div><dt>MM / Execution Linkage</dt><dd>NONE</dd></div>
+                    <div><dt>Paper Protection</dt><dd>{paper}</dd></div><div><dt>Hyro Connection</dt><dd>{hyro}</dd></div><div><dt>PROP Live Protection</dt><dd>{live}</dd></div><div><dt>Challenge Status</dt><dd>UNKNOWN</dd></div><div><dt>Rule Compliance</dt><dd>NOT VERIFIED</dd></div><div><dt>Data Availability</dt><dd>NOT CONNECTED</dd></div><div><dt>Authority Source</dt><dd>NONE</dd></div><div><dt>Contract Provenance</dt><dd>NOT VERIFIED</dd></div><div><dt>Warning Reasons</dt><dd>{current.rootBlocker ?? "UNKNOWN"}</dd></div><div><dt>Freshness</dt><dd>{current.freshness ?? "UNKNOWN"}</dd></div><div><dt>MM / Execution Linkage</dt><dd>NONE</dd></div>
                 </dl><p>NORMAL MM values are not reused as PROP contract facts. Display selection does not change Runtime or trading authority.</p>                </div>
             </details>
             </details>

@@ -360,6 +360,9 @@ PAPER protection, Hyro connection, and PROP live protection are separate fields.
 
 `RESUME_ID=TRADINGAI-DD-MM-PROP-FINAL-RESUME-1`
 
+`CURRENT_PHASE=LOCAL_ACCEPTANCE_CONTINUED`
+
+The paid PROP overview now shows Paper Protection, Hyro Connection, and PROP Live Protection from the same projection as the status banner. Release and restart text follow the PAPER payload and still say live protection is not applied. Max Loss per Trade remains NOT_APPLIED because the PAPER apply contract only binds daily and maximum bands.
 `CURRENT_PHASE=LOCAL_ACCEPTANCE`
 
 `PRODUCTION_RELEASE=dd-prop-205f2ec-20261207`

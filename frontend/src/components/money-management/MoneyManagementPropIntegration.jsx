@@ -8,6 +8,16 @@ function formatReferenceLimit(points) {
     return points == null ? null : `${formatProtectionRate(points)} · PUBLIC REFERENCE`;
 }
 
+function paperRelease(context) {
+    if (context?.runtimeEffectiveContext?.scope !== "PAPER") return "LIVE保護は未適用。PAPERの解除条件は未取得。";
+    return context.releaseCondition ?? "PAPER保護に解除条件の報告なし。LIVE保護は未適用。";
+}
+
+function paperRestart(context) {
+    if (context?.runtimeEffectiveContext?.scope !== "PAPER") return "LIVE PROTECTION NOT_APPLIED";
+    return context.restartEligibility ?? "NOT_REQUIRED";
+}
+
 function runtimeAppliedLabel(context) {
     if (context?.runtimeEffectiveContext?.scope !== "PAPER") return "NOT RUNTIME APPLIED";
     if (context.runtimeApplicationStatus === "RUNTIME_BLOCKED") return "PAPER RUNTIME BLOCKED · NOT HYRO LIVE";
@@ -189,8 +199,9 @@ export function PropOverviewProtection({ context, controller }) {
                 ["Verification", controller.rulesChanged ? "REVIEW REQUIRED" : controller.protection.validation],
                 ["Runtime Applied", runtimeAppliedLabel(context)],
                 ["Runtime Application", context.runtimeApplicationStatus],
-                ["Release Condition", "日次は00:00 UTCの基準更新後。最大損失は個別再評価。Runtime未適用。"],
-                ["Restart Condition", "RUNTIME NOT APPLIED"],
+                ["Release Condition", paperRelease(context)],
+                ["Restart Condition", paperRestart(context)],
+                ["Per Trade Protection", "NOT_APPLIED"],
             ]} />
             {Object.entries(controller.protection.rows).map(([id, row]) => <p key={id}>
                 {id === "dailyLoss" ? "日次損失" : id === "maximumLoss" ? "最大損失" : "1取引損失"}
