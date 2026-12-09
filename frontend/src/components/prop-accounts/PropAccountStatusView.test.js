@@ -300,3 +300,35 @@ test("Phase D2: observation class is HISTORICAL_SNAPSHOT, never presented as fre
     const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
     assert.match(html, /data-testid="prop-context-freshness">HISTORICAL_SNAPSHOT<\/span>/);
 });
+
+test("Phase B5: an unregistered account shows a concise registration prompt", async () => {
+    const { default: View } = await loadView();
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: populatedStatus() }));
+    assert.match(html, /data-testid="prop-account-empty-state"/);
+    assert.match(html, /PROP口座が未登録です/);
+    assert.match(html, /ACCOUNT MANAGEMENT から口座を登録/);
+    // The prompt is additive: the safety-critical structure is never hidden.
+    assert.match(html, /data-testid="prop-runtime-authority"/);
+});
+
+test("Phase B5: a registered account suppresses the registration prompt", async () => {
+    const { default: View } = await loadView();
+    const base = populatedStatus();
+    const withAccount = {
+        ...base,
+        selection: {
+            ...(base.selection ?? {}),
+            registeredAccounts: [{
+                accountId: "acc_free_trial_001",
+                label: "Free Trial A",
+                phase: "FREE_TRIAL",
+                program: "HYROTRADER",
+                verified: false,
+                historical: false,
+            }],
+        },
+    };
+    const html = renderToStaticMarkup(createElement(View, { initialStatus: withAccount }));
+    assert.doesNotMatch(html, /data-testid="prop-account-empty-state"/);
+    assert.match(html, /data-testid="prop-account-select-input"/);
+});

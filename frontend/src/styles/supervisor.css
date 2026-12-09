@@ -821,3 +821,47 @@
     max-height: 220px;
     overflow: auto;
 }
+
+.dc-task-form,
+.dc-task-form label {
+    display: grid;
+    gap: 0.6rem;
+}
+
+.dc-task-form {
+    margin-bottom: 1.25rem;
+}
+
+.dc-task-form label,
+.dc-task-filters label {
+    font-size: 0.875rem;
+}
+
+.dc-task-form select,
+.dc-task-form textarea,
+.dc-task-filters input,
+.dc-task-filters select {
+    background: #0c1421;
+    color: inherit;
+    border: 1px solid #304059;
+    border-radius: 0.4rem;
+    padding: 0.5rem 0.65rem;
+    font: inherit;
+}
+
+.dc-task-form textarea {
+    width: 100%;
+    resize: vertical;
+}
+
+.dc-task-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.75rem;
+}
+
+.dc-task-filters label {
+    display: grid;
+    gap: 0.35rem;
+}

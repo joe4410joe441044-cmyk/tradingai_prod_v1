@@ -629,6 +629,11 @@ export default function PropAccountStatusView({
         };
     });
     const hasRegisteredAccounts = accountOptions.length > 0;
+    // A registered account (or the explicit test fixture) shows the full
+    // read-only structure including all UNAVAILABLE gaps. With nothing
+    // registered there is no account information to show, so the page presents
+    // a concise registration prompt instead of a wall of UNAVAILABLE cards.
+    const showStructure = hasRegisteredAccounts || selectedIsFixture;
 
     const updateSelection = (field, value) => {
         setChallengeSelection((previous) => {
@@ -767,6 +772,19 @@ export default function PropAccountStatusView({
 
             {/* Observation state banner — never replaces the page structure */}
             <PropObservationBanner status={status} loading={loading} dataGating={dataGating} />
+
+            {!showStructure ? (
+                <section className="semantic-card prop-account-empty-state" data-testid="prop-account-empty-state">
+                    <h2>PROP口座が未登録です</h2>
+                    <p>
+                        ACCOUNT MANAGEMENT から口座を登録・検証し、登録済み口座を選択してください。
+                        登録・選択されるまで、口座別の値はすべて未取得として表示されます。
+                    </p>
+                    <p className="semantic-card-note">
+                        未確認の値を 0 や READY として表示することはありません。実注文・BOT STARTは実行されません。
+                    </p>
+                </section>
+            ) : null}
 
             <article className="semantic-card as-primary-card clear" data-testid="prop-account-section">
                 <header className="as-account-summary" data-testid="prop-account-header" data-view="PROP">

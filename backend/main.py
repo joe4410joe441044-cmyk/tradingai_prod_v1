@@ -80,6 +80,7 @@ from backend.api.prop_paper_protection import create_prop_paper_protection_route
 from backend.api.hyro_trial_read import create_hyro_trial_read_router
 from backend.api.hyro_observation_read import create_hyro_observation_read_router
 from backend.api.account_registry import create_account_registry_router
+from backend.api.hyro_automation import create_hyro_automation_router
 from backend.money_management.loss_application_registration import (
     get_money_management_config,
     start_money_management_cash_flow_runtime,
@@ -870,6 +871,11 @@ app.include_router(create_prop_paper_protection_router())
 app.include_router(create_hyro_trial_read_router())
 app.include_router(create_hyro_observation_read_router())
 app.include_router(create_account_registry_router())
+# PROP BOT lifecycle (BOT / MANUAL shared execution boundary). The service is
+# fail-closed: /start requires a RUNNING paper BotManager with execution
+# disabled, no unresolved prior journal entry, and provider capabilities that
+# admit entries. Mounting the router does not grant any execution authority.
+app.include_router(create_hyro_automation_router())
 
 app.include_router(trading_trace_router)
 

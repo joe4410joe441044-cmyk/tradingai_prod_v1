@@ -87,7 +87,7 @@ function AccountDetail({ account }) {
     );
 }
 
-function RegistrationForm({ formMode, onFormModeChange, draft, onDraftChange, isolatedPreview, busy, result, onClearResult, onSubmit }) {
+function RegistrationForm({ formMode, onFormModeChange, draft, onDraftChange, operationsEnabled, isolatedPreview, busy, result, onClearResult, onSubmit }) {
     const programId = text(draft.programId) ?? "";
     const provider = PROP_CONTRACT_PROVIDERS[0];
     const program = provider.programs.find((p) => p.id === programId) ?? provider.programs[0];
@@ -150,11 +150,13 @@ function RegistrationForm({ formMode, onFormModeChange, draft, onDraftChange, is
             <button
                 type="button"
                 className="am-submit"
-                disabled={busy || !isolatedPreview}
+                disabled={busy || !operationsEnabled}
                 onClick={onSubmit}
                 data-testid="am-submit"
             >
-                {isolatedPreview ? "REGISTER（プレビュー・フィクスチャ）" : "REGISTER — UNAVAILABLE（正規エンドポイント未接続）"}
+                {isolatedPreview
+                    ? "REGISTER（プレビュー・フィクスチャ）"
+                    : "REGISTER（正規エンドポイント）"}
             </button>
 
             {result && (
@@ -184,6 +186,7 @@ export default function PropAccountManagementPanel({
     const [discoveryState, setDiscoveryState] = useState("NOT_ATTEMPTED");
     const [verifyState, setVerifyState] = useState(null);
     const [refreshState, setRefreshState] = useState(null);
+    const [lifecycleState, setLifecycleState] = useState(null);
     const [universeState, setUniverseState] = useState(null);
 
     useEffect(() => {
@@ -248,6 +251,17 @@ export default function PropAccountManagementPanel({
         setUniverseState(normalizeUniverse(uni?.universe));
     };
 
+    const runLifecycle = async (action) => {
+        if (!selectedAccountId) return;
+        setLifecycleState({ status: "PENDING", action });
+        const res = await client.lifecycle(selectedAccountId, action);
+        setLifecycleState({
+            status: res.ok ? (res.state ?? res.lifecycleState ?? "APPLIED") : "UNAVAILABLE",
+            action,
+            detail: res.code ?? null,
+        });
+    };
+
     const submitRegistration = async () => {
         setResult(null);
         const validation = validateRegistrationInput(
@@ -308,14 +322,23 @@ export default function PropAccountManagementPanel({
                         </button>
                     ))}
                 </div>
-                <button type="button" className="am-refresh" disabled={!isolatedPreview || !selectedAccountId} onClick={() => runVerify()} data-testid="am-verify">
-                    VERIFY — {isolatedPreview ? "fixture (unavailable)" : "unavailable"}
+                <button type="button" className="am-refresh" disabled={!selectedAccountId} onClick={() => runVerify()} data-testid="am-verify">
+                    VERIFY{isolatedPreview ? "（fixture・unavailable）" : ""}
                 </button>
-                <button type="button" className="am-refresh" disabled={!isolatedPreview || !selectedAccountId} onClick={() => runRefresh()} data-testid="am-refresh">
-                    REFRESH — {isolatedPreview ? "fixture transport" : "authorized contract only"}
+                <button type="button" className="am-refresh" disabled={!selectedAccountId} onClick={() => runRefresh()} data-testid="am-refresh">
+                    REFRESH{isolatedPreview ? "（fixture transport）" : "（観測の再読込）"}
+                </button>
+                <button
+                    type="button"
+                    className="am-refresh"
+                    disabled={!selectedAccountId}
+                    onClick={() => runLifecycle(selectedAccount?.historical ? "ENABLE" : "RETIRE")}
+                    data-testid="am-lifecycle"
+                >
+                    {selectedAccount?.historical ? "RESTORE（有効化）" : "ARCHIVE（履歴化）"}
                 </button>
                 <button type="button" className="am-refresh" disabled={!isolatedPreview} onClick={() => runDiscovery()} data-testid="am-discovery">
-                    DISCOVER — unavailable
+                    DISCOVER — provider capability unverified
                 </button>
             </div>
 
@@ -348,6 +371,12 @@ export default function PropAccountManagementPanel({
                                 Universe（公式ユニバース）: {universeState.completeness}{universeState.actionable ? " · actionable" : " · not actionable"}{universeState.symbols.length > 0 ? ` (${universeState.symbols.join(", ")})` : " (no confirmed symbols)"}
                             </div>
                         )}
+                        {lifecycleState && (
+                            <div data-testid="am-lifecycle-state">
+                                Lifecycle（{lifecycleState.action}）: {lifecycleState.status}
+                                {lifecycleState.detail ? ` — ${lifecycleState.detail}` : ""}
+                            </div>
+                        )}
                     </div>
                 </div>
 
@@ -357,6 +386,7 @@ export default function PropAccountManagementPanel({
                         onFormModeChange={(mode) => { setFormMode(mode); setResult(null); }}
                         draft={draft}
                         onDraftChange={setDraft}
+                        operationsEnabled
                         isolatedPreview={isolatedPreview}
                         busy={busy}
                         result={result}

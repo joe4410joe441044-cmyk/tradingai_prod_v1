@@ -681,26 +681,36 @@ export default function AccountStatusPage() {
     const [detailsExpanded, setDetailsExpanded] = useState(false);
     const [manualAccountView, setManualAccountView] = useState(null);
 
-    if (manualAccountView === "PROP") {
+    // ACCOUNT STATUS is the canonical PROP account registry / management centre.
+    // The isolated sample surface is retained only in the development preview.
+    const propRegistryMode = manualAccountView === "PROP"
+        || (hyroTrial.enabled && hyroTrial.accountMode === "HYRO");
+
+    if (propRegistryMode) {
+        const preview = HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW;
         return (
             <section className="account-status-page account-runtime-overview" data-testid="account-status-page">
                 <header className="as-page-header">
                     <div>
-                        <span className="as-page-kicker">Read-only PROP hierarchy（参照専用）</span>
+                        <span className="as-page-kicker">
+                            {preview ? "SAMPLE / SIMULATION" : "ACCOUNT REGISTRY · 正式口座管理"}
+                        </span>
                         <h1>Account Status（アカウント状況）</h1>
                     </div>
-                    <span className="as-page-badge">READ ONLY</span>
+                    <span className="as-page-badge">{preview ? "SAMPLE" : "READ ONLY VIEW"}</span>
                 </header>
-                <AccountViewSwitch accountView="PROP" onAccountViewChange={setManualAccountView} />
-                <PropAccountStatusView
-                    accountManagement={{ isolatedPreview: HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW }}
-                />
+                {preview ? (
+                    <HyroTrialAccountStatus />
+                ) : (
+                    <>
+                        <AccountViewSwitch accountView="PROP" onAccountViewChange={setManualAccountView} />
+                        <PropAccountStatusView
+                            accountManagement={{ isolatedPreview: false }}
+                        />
+                    </>
+                )}
             </section>
         );
-    }
-
-    if (hyroTrial.enabled && hyroTrial.accountMode === "HYRO") {
-        return <HyroTrialAccountStatus />;
     }
 
     const refreshBotStatus = async () => {

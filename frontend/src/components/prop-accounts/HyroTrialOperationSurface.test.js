@@ -17,6 +17,8 @@ const featureStub = (preview) => moduleUrl(`export const HYRO_TRIAL_OPERATOR_ISO
 const providerSelectionStub = moduleUrl("export const useProviderMarketSelection=()=>globalThis.__providerSelection;");
 const providerSummaryStub = moduleUrl("export default function ProviderMarketSelectionSummary(){return 'PROVIDER_MARKET_SELECTION_STUB';}");
 const accountSwitchStub = moduleUrl("export default function AccountSwitch(){return 'ACCOUNT_SWITCH_STUB';}");
+const operationalStub = moduleUrl("export default function PropOperationalSurface(){return 'PROP_OPERATIONAL_SURFACE_STUB';}");
+const navigationStub = moduleUrl("export const navigateTo=(path)=>{globalThis.__navCalls=(globalThis.__navCalls||[]).concat(path);};");
 
 const surfaceUrl = new URL("./HyroTrialOperationSurface.jsx", import.meta.url);
 
@@ -30,6 +32,9 @@ async function loadSurface(preview) {
         .replace('from "../market-selection/ProviderMarketSelectionSummary.jsx"', `from "${providerSummaryStub}"`)
         .replace('from "./AccountSwitch.jsx"', `from "${accountSwitchStub}"`)
         .replace('from "./HyroObservationSnapshotPanel.jsx"', `from "${panelStub}"`)
+        .replace('from "./PropOperationalSurface.jsx"', `from "${operationalStub}"`)
+        .replace('from "../../utils/appNavigation.js"', `from "${navigationStub}"`)
+        .replace('import "../../styles/prop-operational.css";', "")
         .replace('import "./prop-accounts.css";', "");
     const temporary = await mkdtemp(join(directory, ".hyro-surface-test-"));
     const output = join(temporary, "HyroTrialOperationSurface.mjs");
@@ -81,12 +86,13 @@ function render(Surface, { mode = "HYRO", child = "NORMAL_CHILD" } = {}) {
     return renderToStaticMarkup(createElement(Surface, null, child));
 }
 
-test("PROP surface renders the shared market selection and observation snapshot separate from sample controls", async () => {
+test("PROP surface renders the operational dashboard plus the shared market selection and saved observation", async () => {
     const Surface = await loadSurface(false);
     const html = render(Surface);
-    assert.match(html, /READ-ONLY OBSERVATION/);
-    assert.match(html, /閲覧専用/);
-    assert.match(html, /現在の残高・FLAT・注文適格性・接続状態として扱いません/);
+    assert.match(html, /PROP OPERATIONS/);
+    assert.match(html, /PROP 取引運用センター/);
+    assert.match(html, /現在値ではありません/);
+    assert.match(html, /PROP_OPERATIONAL_SURFACE_STUB/);
     assert.match(html, /PROVIDER_MARKET_SELECTION_STUB/);
     assert.match(html, /REAL_OBSERVATION_STUB/);
     assert.match(html, /ACCOUNT_SWITCH_STUB/);

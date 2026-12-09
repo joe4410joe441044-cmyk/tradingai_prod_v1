@@ -4,9 +4,14 @@ import { useHyroTrialOperator } from "../../state/hyro-trial/HyroTrialOperatorCo
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
 import { useProviderMarketSelection } from "../../hooks/useProviderMarketSelection.js";
 import ProviderMarketSelectionSummary from "../market-selection/ProviderMarketSelectionSummary.jsx";
+import { navigateTo } from "../../utils/appNavigation.js";
 import AccountSwitch from "./AccountSwitch.jsx";
 import HyroObservationSnapshotPanel from "./HyroObservationSnapshotPanel.jsx";
+import PropOperationalSurface from "./PropOperationalSurface.jsx";
+import "../../styles/prop-operational.css";
 import "./prop-accounts.css";
+
+const ACCOUNT_STATUS_PATH = "/account-status";
 
 const shown = (value) => value || "未確認";
 
@@ -163,29 +168,51 @@ function HyroTrialPanel() {
                 </header>
             ) : (
                 <header className="hyro-trial-hero" data-testid="hyro-readonly-banner">
-                    <span>READ-ONLY OBSERVATION · 公式取得済み・保存観測</span>
-                    <h2>HyroTrader / PROP口座（閲覧専用）</h2>
-                    <p>保存済みの公式読み取りのみを表示します。現在の残高・FLAT・注文適格性・接続状態として扱いません。</p>
-                    <p>この画面で実行できる操作: 保存済み観測の再読込（GET）のみ。</p>
+                    <span>PROP OPERATIONS · 保存観測ベース / 実行権限はBackendが判定</span>
+                    <h2>PROP 取引運用センター</h2>
+                    <p>表示される残高・進捗は保存観測の値であり、現在値ではありません。実注文・BOT STARTは本画面の明示操作とBackendの権限判定によってのみ実行されます。</p>
                 </header>
             )}
-            <ProviderMarketSelectionSummary
-                mode="PROP"
-                accountContextLabel={providerSelection.accountContextLabel}
-                providerLabel={providerSelection.providerLabel}
-                status={providerSelection.status}
-                loading={providerSelection.loading}
-                unavailable={providerSelection.unavailable}
-                error={providerSelection.error}
-                historical={true}
-            />
-            <HyroObservationSnapshotPanel />
-            {HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW && (
-                <div className="hyro-trial-grid" data-testid="hyro-sample-preview">
-                    <ChallengeSelection operator={operator} />
-                    <Settings operator={operator} />
-                    <FinalPreparation operator={operator} />
-                </div>
+
+            {HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW ? (
+                <>
+                    <ProviderMarketSelectionSummary
+                        mode="PROP"
+                        accountContextLabel={providerSelection.accountContextLabel}
+                        providerLabel={providerSelection.providerLabel}
+                        status={providerSelection.status}
+                        loading={providerSelection.loading}
+                        unavailable={providerSelection.unavailable}
+                        error={providerSelection.error}
+                        historical={true}
+                    />
+                    <HyroObservationSnapshotPanel />
+                    <div className="hyro-trial-grid" data-testid="hyro-sample-preview">
+                        <ChallengeSelection operator={operator} />
+                        <Settings operator={operator} />
+                        <FinalPreparation operator={operator} />
+                    </div>
+                </>
+            ) : (
+                <>
+                    <PropOperationalSurface
+                        onOpenAccountStatus={() => navigateTo(ACCOUNT_STATUS_PATH)}
+                    />
+                    <ProviderMarketSelectionSummary
+                        mode="PROP"
+                        accountContextLabel={providerSelection.accountContextLabel}
+                        providerLabel={providerSelection.providerLabel}
+                        status={providerSelection.status}
+                        loading={providerSelection.loading}
+                        unavailable={providerSelection.unavailable}
+                        error={providerSelection.error}
+                        historical={true}
+                    />
+                    <details className="hyro-trial-raw-observation" data-testid="hyro-raw-observation">
+                        <summary>保存観測の生データ・完全性情報を開く</summary>
+                        <HyroObservationSnapshotPanel />
+                    </details>
+                </>
             )}
         </div>
     );

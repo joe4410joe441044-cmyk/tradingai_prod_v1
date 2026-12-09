@@ -80,28 +80,31 @@ test("ACCOUNT MANAGEMENT panel renders FREE TRIAL + PAID CHALLENGE registration 
     assert.match(html, /REGISTER（プレビュー・フィクスチャ）/);
 });
 
-test("ACCOUNT MANAGEMENT panel submit is disabled in production (endpoint unavailable)", async () => {
+test("ACCOUNT MANAGEMENT panel submit uses the official endpoint in production", async () => {
     const { default: Panel } = await loadPanel();
     const html = renderToStaticMarkup(createElement(Panel, {
         accounts: [],
         isolatedPreview: false,
     }));
     assert.match(html, /data-testid="am-submit"/);
-    assert.match(html, /disabled=""/);
-    assert.match(html, /UNAVAILABLE（正規エンドポイント未接続）/);
+    // Registration is a real registry mutation in production now. The backend
+    // still fails closed when the registry store is not configured.
+    assert.match(html, /REGISTER（正規エンドポイント）/);
+    assert.doesNotMatch(html, /UNAVAILABLE（正規エンドポイント未接続）/);
     assert.match(html, /data-testid="am-list-empty"/);
 });
 
-test("ACCOUNT MANAGEMENT panel verify + refresh are disabled in production", async () => {
+test("ACCOUNT MANAGEMENT panel verify + refresh + lifecycle are enabled; discovery is not", async () => {
     const { default: Panel } = await loadPanel();
     const html = renderToStaticMarkup(createElement(Panel, {
         accounts: ACCOUNT_MANAGEMENT_FIXTURES.list,
         isolatedPreview: false,
     }));
-    // Verify/refresh are authorization-gated; never issued against production.
     assert.match(html, /data-testid="am-verify"/);
     assert.match(html, /data-testid="am-refresh"/);
-    assert.match(html, /authorized contract only/);
+    assert.match(html, /data-testid="am-lifecycle"/);
+    // Provider discovery remains an unverified provider capability.
+    assert.match(html, /DISCOVER — provider capability unverified/);
 });
 
 test("ACCOUNT MANAGEMENT panel discovery + refresh are read-only and unavailable", async () => {
