@@ -22,6 +22,7 @@ import { useDashboardMarketContext } from "../state/dashboard-market/DashboardMa
 import BotControl from "../components/BotControl";
 import OperationAuthGate from "../components/auth/OperationAuthGate";
 import HyroTrialOperationSurface from "../components/prop-accounts/HyroTrialOperationSurface.jsx";
+import InternalPaperAuthorityStrip from "../components/prop-accounts/InternalPaperAuthorityStrip.jsx";
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../features/prop-accounts/hyroTrialOperatorFeature.js";
 import {
     deriveLiveCapitalAuthority,
@@ -372,6 +373,7 @@ useEffect(() => {
 
         <>
         <Header runtimeHealth={runtimeHealth} />
+        <InternalPaperAuthorityStrip botStatus={botStatus} />
         <div className="dashboard">
 
             <div className="dashboard-layout">

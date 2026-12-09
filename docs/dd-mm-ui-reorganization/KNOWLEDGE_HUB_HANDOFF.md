@@ -445,3 +445,24 @@ Production UI: NORMAL overview, configuration, and monitoring rendered. PROP fiv
 Dedup file was not created. The running process has no bound paper protection service, so restart persistence of judged closes was not measured. Unit tests of the engine remain the code evidence. Do not treat this as a running dedup connection.
 
 `PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+
+## Internal PAPER prop runtime 2026-12-09
+
+`TASK_ID=TRADINGAI-DD-INTERNAL-PAPER-PROP-RUNTIME-COMPLETION-1`
+
+TradingAI PAPER is the in-process simulator: simulated orders, fills, positions, and closes. It is not a Hyro account and not an external paper account. No new paper account was created.
+
+The shared close boundary is `ExecutionEngine.close_position`. When a position was opened under an explicitly bound PROP PAPER service, that settled close is queued for protection. Fee on this simulator is an explicit zero included in the booked price PnL. NORMAL PAPER has no protection service and is unchanged.
+
+Startup still only records the dedup path and returns `INTERNAL_PAPER_NOT_PROP`. A service is created only by `bind_internal_paper_prop_runtime` with authority `PROP_PAPER`. Production was not restarted and was not bound.
+
+Isolated tests: per-trade stop on a 45 USDT settled close, operator restart clears the latch and keeps the judged id, a new process restores the id and rejects the duplicate, a new id can stop again, profit and an open position do not create a per-trade stop, OFF and zero do not consume ids, daily and maximum still follow equity loss. Dedup file is created only in the test temporary directory.
+
+Dashboard and Account Status render trading mode, MM status, paper protection, Hyro `UNVERIFIED`, and PROP live `NOT_APPLIED` without replacing the pages by the Hyro sample preview. Scratch frontend build passed. It was not installed over the production release.
+
+`PRODUCTION_RELEASE_STILL=dd-prop-7658a23-20261209`
+
+`ORIGIN_MAIN_PUSH=NOT_DONE`
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`

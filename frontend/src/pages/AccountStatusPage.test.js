@@ -27,6 +27,7 @@ const loadModule = async () => {
         "export default()=>({data:{data:null},loading:false,error:false});",
     );
     const hyroStatusStub = moduleUrl("export default()=>null;");
+    const authorityStub = moduleUrl("export default()=>({type:'section',props:{'data-testid':'internal-paper-authority',children:['TRADING_MODE','HYRO_CONNECTION_STATUS','UNVERIFIED','PROP_LIVE_PROTECTION_STATUS','NOT_APPLIED']}});");
     const hyroFeatureStub = moduleUrl("export const HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW=false;");
     const hyroContextStub = moduleUrl("export const useHyroTrialOperator=()=>({enabled:false,accountMode:'KUCOIN'});");
     try {
@@ -36,6 +37,7 @@ const loadModule = async () => {
             .replace('"../components/runtime/LastPositionEventCard.jsx"', '"./LastPositionEventCard.mjs"')
             .replace('from "../hooks/usePolling";', `from "${usePollingStub}";`)
             .replace('from "../components/prop-accounts/HyroTrialAccountStatus.jsx";', `from "${hyroStatusStub}";`)
+            .replace('from "../components/prop-accounts/InternalPaperAuthorityStrip.jsx";', `from "${authorityStub}";`)
             .replace('from "../features/prop-accounts/hyroTrialOperatorFeature.js";', `from "${hyroFeatureStub}";`)
             .replace('from "../state/hyro-trial/HyroTrialOperatorContext.jsx";', `from "${hyroContextStub}";`)
             .replace('from "../features/prop-accounts/propIsolatedDemoFeature.js";', `from "${featureUrl}";`)

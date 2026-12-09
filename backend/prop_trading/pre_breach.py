@@ -158,7 +158,9 @@ class PaperPropProtection:
         self.latest = None
         self.judged_trade_ids = set()
         self.per_trade_loss = None
+        self.pending_closes = []
         self.dedup_path = dedup_path
+        self.dedup_persistence = "NOT_CONFIGURED"
         self._load_judged_trades()
         engine.paper_prop_protection = self
 
@@ -309,6 +311,7 @@ class PaperPropProtection:
             "positionProtectionState": position_state,
             "stopReason": stop_reason, "stopRules": reasons, "stopTriggeredAt": self.stop_at,
             "perTradeProtectionStatus": self._per_trade_status(),
+            "dedupPersistence": self.dedup_persistence,
             "releaseCondition": "CONTRACT_REVIEW_REQUIRED" if self.breached else (
                 "REVALIDATE_AND_OPERATOR_RESTART" if any(rule in reasons for rule in ("MAXIMUM", "PER_TRADE"))
                 else "VERIFIED_UTC_RESET_AND_NEW_BASELINE" if reasons else None
@@ -326,31 +329,45 @@ class PaperPropProtection:
 
     def _load_judged_trades(self):
         if not self.dedup_path:
+            self.dedup_persistence = "NOT_CONFIGURED"
             return
         path = Path(self.dedup_path)
         if not path.is_file():
+            self.dedup_persistence = "ABSENT"
             return
         try:
             payload = json.loads(path.read_text())
         except (OSError, ValueError):
+            self.dedup_persistence = "UNREADABLE"
             return
-        if payload.get("accountId") != self.account.account_id:
+        if not isinstance(payload, dict) or payload.get("accountId") != self.account.account_id:
+            self.dedup_persistence = "ACCOUNT_MISMATCH"
             return
         ids = payload.get("judgedTradeIds")
         if isinstance(ids, list) and all(isinstance(item, str) and item.strip() for item in ids):
             self.judged_trade_ids.update(ids)
+            self.dedup_persistence = "RESTORED"
+            return
+        self.dedup_persistence = "UNREADABLE"
 
     def _store_judged_trades(self):
         if not self.dedup_path:
+            self.dedup_persistence = "NOT_CONFIGURED"
             return
         path = Path(self.dedup_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(path.suffix + ".tmp")
-        temporary.write_text(json.dumps({
+        payload = json.dumps({
             "accountId": self.account.account_id,
             "judgedTradeIds": sorted(self.judged_trade_ids),
-        }))
-        temporary.replace(path)
+        })
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(payload)
+            temporary.replace(path)
+        except OSError:
+            self.dedup_persistence = "PERSIST_FAILED"
+            return
+        self.dedup_persistence = "PERSISTED"
 
     def _per_trade_status(self):
         if not _paper_context(self.engine) or "PER_TRADE" not in self.bands:
@@ -373,15 +390,27 @@ class PaperPropProtection:
             raise ValueError("INVALID_PROTECTION")
         return band
 
-    def _closed_trade_percent(self, trade, now):
+    def observe_settled_close(self, trade):
+        """Queue one settled internal PAPER close. A NORMAL engine has no service."""
+        with self.lock:
+            if not _paper_context(self.engine) or not isinstance(trade, PaperPropClosedTrade):
+                return
+            self.pending_closes.append(trade)
+
+    def _close_timing_ok(self, trade, now):
         applied = self.applied_at
-        if (not isinstance(trade, PaperPropClosedTrade) or not isinstance(trade.trade_id, str) or not trade.trade_id.strip()
-                or trade.account_id != self.account.account_id or trade.mode != "PAPER"
-                or trade.account_context != "PROP_CHALLENGE" or trade.fees_included is not True
-                or not isinstance(trade.closed_at, datetime) or trade.closed_at.utcoffset() is None
-                or applied is None or applied.utcoffset() is None
-                or trade.closed_at < applied.astimezone(UTC) or trade.closed_at > now
-                or not _finite(trade.net_loss) or trade.net_loss < 0):
+        return (
+            isinstance(trade, PaperPropClosedTrade) and isinstance(trade.trade_id, str) and trade.trade_id.strip()
+            and trade.account_id == self.account.account_id and trade.mode == "PAPER"
+            and trade.account_context == "PROP_CHALLENGE" and trade.fees_included is True
+            and isinstance(trade.closed_at, datetime) and trade.closed_at.utcoffset() is not None
+            and applied is not None and applied.utcoffset() is not None
+            and trade.closed_at >= applied.astimezone(UTC) and trade.closed_at <= now
+            and _finite(trade.net_loss)
+        )
+
+    def _closed_trade_percent(self, trade, now):
+        if not self._close_timing_ok(trade, now) or trade.net_loss < 0:
             return None
         return trade.net_loss * 100 / self.account.initial_balance
 
@@ -389,12 +418,16 @@ class PaperPropProtection:
         band = self.bands.get("PER_TRADE")
         if band is None or not band.enabled or band.stop <= 0:
             return self.per_trade_loss if "PER_TRADE" in self.stop_periods else None
+        supplied = tuple(getattr(sample, "closed_trades", ()) or ())
         worst = None
-        for trade in sample.closed_trades:
+        for trade in supplied + tuple(self.pending_closes):
             if not isinstance(trade, PaperPropClosedTrade) or trade.trade_id in self.judged_trade_ids:
                 continue
             percent = self._closed_trade_percent(trade, now)
             if percent is None:
+                if self._close_timing_ok(trade, now) and trade.net_loss < 0:
+                    self.judged_trade_ids.add(trade.trade_id)
+                    self._store_judged_trades()
                 continue
             self.judged_trade_ids.add(trade.trade_id)
             self._store_judged_trades()
@@ -403,6 +436,9 @@ class PaperPropProtection:
                 self.stop_periods["PER_TRADE"] = trade.trade_id
                 self.stop_at = self.stop_at or now
                 self.per_trade_loss = max(self.per_trade_loss or percent, percent)
+        self.pending_closes = [
+            trade for trade in self.pending_closes if trade.trade_id not in self.judged_trade_ids
+        ]
         if "PER_TRADE" in self.stop_periods and self.per_trade_loss is not None:
             return self.per_trade_loss if worst is None else max(worst, self.per_trade_loss)
         return worst

@@ -3717,6 +3717,34 @@ class ExecutionEngine:
                 return "ACTION_REQUIRED"
             return "PROTECTIVE_EXIT_COMPLETED"
 
+    def _observe_prop_paper_close(self, position_before, trade_id, pnl, closed_at):
+        """Hand one settled internal PAPER close to PROP protection.
+
+        NORMAL PAPER has no protection service, so this returns without
+        changing the close. The simulator books price PnL and an explicit
+        zero fee; that fee is included, not omitted.
+        """
+        protection = getattr(self, "paper_prop_protection", None)
+        account_id = position_before.get("paperPropAccountId") if isinstance(position_before, dict) else None
+        bound_id = getattr(getattr(protection, "account", None), "account_id", None)
+        if (protection is None or not account_id or account_id != bound_id
+                or self.mode != "paper" or self.config.get("dry_run") is not True
+                or self.exchange is not None or pnl is None):
+            return
+        try:
+            from datetime import datetime, timezone
+            from decimal import Decimal
+            from backend.prop_trading.pre_breach import PaperPropClosedTrade
+            protection.observe_settled_close(PaperPropClosedTrade(
+                str(trade_id),
+                account_id,
+                datetime.fromtimestamp(closed_at, timezone.utc),
+                -Decimal(str(pnl)),
+                True,
+            ))
+        except Exception:
+            return
+
     def close_position(self, price, reason):
         """Shared close boundary. Exactly one close may commit per position.
 
@@ -4002,6 +4030,7 @@ class ExecutionEngine:
                 **source_identity,
             })
             self.trade_history.append(history_record)
+            self._observe_prop_paper_close(position_before, trade_id, pnl, closed_at)
             # Durable Stage 13 parameter-performance record.  Observational and
             # best-effort: it can never affect P&L, a close or an order.
             try:
