@@ -4,6 +4,7 @@ import MMSupervisorSection from "../components/supervisor/MMSupervisorSection";
 import SupervisorConversationShell from "../components/supervisor/SupervisorConversationShell";
 import SupervisorDetailsDisclosure from "../components/supervisor/SupervisorDetailsDisclosure";
 import SupervisorOverview from "../components/supervisor/SupervisorOverview";
+import DevelopmentCommandPanel from "../components/development-command/DevelopmentCommandPanel";
 import {
     AiHelpDrawer,
     AiHelpLauncher,
@@ -94,6 +95,8 @@ export default function SupervisorPage() {
             </div>
 
             <SupervisorDetailsDisclosure />
+
+            <DevelopmentCommandPanel />
 
             <AiHelpDrawer
                 id="supervisor-which-ai-drawer"

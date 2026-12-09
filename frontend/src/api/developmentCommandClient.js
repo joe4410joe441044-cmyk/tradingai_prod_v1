@@ -1,0 +1,202 @@
+import {
+    CSRF_TOKEN_HEADER,
+    readCsrfToken,
+} from "../features/auth/operatorAuth.js";
+
+const OVERVIEW_ENDPOINT = "/api/development-command/overview";
+const TASKS_ENDPOINT = "/api/development-command/tasks";
+const AGENT_STATUS_ENDPOINT = "/api/development-command/agent-status";
+const RUNTIME_SWEEP_ENDPOINT = "/api/development-command/integrations/runtime-sweep";
+const RUNTIME_EVIDENCE_ENDPOINT = "/api/development-command/integrations/runtime-evidence";
+const RUNTIME_RECONCILIATION_ENDPOINT = "/api/development-command/integrations/runtime-reconciliation";
+const SANDBOX_ACCEPTANCE_ENDPOINT = "/api/development-command/sandbox-acceptance";
+const AGENT_RUNTIME_STATUS_ENDPOINT = "/api/development-command/agent-runtime/status";
+const BUDGET_STATUS_ENDPOINT = "/api/development-command/budget/status";
+const WORKSTREAM_COORDINATION_ENDPOINT = "/api/development-command/workstream-coordination";
+const REAL_AGENT_ACCEPTANCE_ENDPOINT = "/api/development-command/real-agent-acceptance/status";
+const OPERATOR_APPROVAL_STATUS_ENDPOINT = "/api/development-command/operator-approval/status";
+const OPERATOR_APPROVAL_ENDPOINT = "/api/development-command/operator-approval";
+const HANDOFF_ENDPOINT = "/api/development-command/handoff";
+const BC_INGESTION_STATUS_ENDPOINT = "/api/development-command/bc-ingestion/status";
+const DEVELOPMENT_TASKS_ENDPOINT = "/api/development-command/development-tasks";
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+export class DevelopmentCommandStatusError extends Error {
+    constructor(code, message, status = 0) {
+        super(message);
+        this.name = "DevelopmentCommandStatusError";
+        this.code = code;
+        this.status = status;
+    }
+}
+
+async function requestJson(endpoint, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = globalThis.fetch, method = "GET", body = null } = {}) {
+    if (typeof fetchImpl !== "function") {
+        throw new DevelopmentCommandStatusError("NETWORK_UNAVAILABLE", "Development Command API is unavailable.");
+    }
+    const controller = new AbortController();
+    const abortFromCaller = () => controller.abort(signal?.reason);
+    signal?.addEventListener("abort", abortFromCaller, { once: true });
+    const timer = globalThis.setTimeout(() => controller.abort("timeout"), timeoutMs);
+
+    const headers = { Accept: "application/json" };
+    const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+    if (isMutation) {
+        const csrfToken = readCsrfToken();
+        if (csrfToken) {
+            headers[CSRF_TOKEN_HEADER] = csrfToken;
+        }
+        if (body !== null) {
+            headers["Content-Type"] = "application/json";
+        }
+    }
+
+    try {
+        const response = await fetchImpl(endpoint, {
+            method,
+            credentials: "same-origin",
+            headers,
+            body: body !== null ? JSON.stringify(body) : undefined,
+            signal: controller.signal,
+        });
+        const parsed = await response.json().catch(() => null);
+        if (!response.ok) {
+            const detail = parsed && typeof parsed === "object" ? parsed.detail : null;
+            const status = detail && typeof detail === "object" ? detail.status : null;
+            const message = detail && typeof detail === "object" && detail.message
+                ? detail.message
+                : detail && typeof detail === "string"
+                    ? detail
+                    : "Development Command request failed.";
+            throw new DevelopmentCommandStatusError(
+                status || (response.status === 401 || response.status === 403 ? "UNAUTHENTICATED" : "INVALID_RESPONSE"),
+                message,
+                response.status,
+            );
+        }
+        return parsed;
+    } catch (error) {
+        if (error instanceof DevelopmentCommandStatusError) throw error;
+        if (controller.signal.aborted) {
+            const code = signal?.aborted ? "CANCELLED" : "TIMEOUT";
+            throw new DevelopmentCommandStatusError(code, code === "CANCELLED" ? "Request cancelled." : "Request timed out.");
+        }
+        throw new DevelopmentCommandStatusError("NETWORK_ERROR", "Development Command status is unavailable.");
+    } finally {
+        globalThis.clearTimeout(timer);
+        signal?.removeEventListener("abort", abortFromCaller);
+    }
+}
+
+export async function getDevelopmentCommandOverview(options) {
+    return requestJson(OVERVIEW_ENDPOINT, options);
+}
+
+export async function getTasks({ status, signal, timeoutMs, fetchImpl } = {}) {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+    return requestJson(`${TASKS_ENDPOINT}${query}`, { signal, timeoutMs, fetchImpl });
+}
+
+export async function getTask(taskId, options = {}) {
+    return requestJson(`${TASKS_ENDPOINT}/${encodeURIComponent(taskId)}`, options);
+}
+
+export async function submitTask({ taskType, target, agent, model, signal, timeoutMs, fetchImpl } = {}) {
+    return requestJson(TASKS_ENDPOINT, {
+        signal,
+        timeoutMs,
+        fetchImpl,
+        method: "POST",
+        body: { task_type: taskType, target: target ?? null, agent: agent ?? null, model: model ?? null },
+    });
+}
+
+export async function cancelTask(taskId, options = {}) {
+    return requestJson(`${TASKS_ENDPOINT}/${encodeURIComponent(taskId)}/cancel`, {
+        ...options,
+        method: "POST",
+        body: {},
+    });
+}
+
+export async function getAgentStatus(options) {
+    return requestJson(AGENT_STATUS_ENDPOINT, options);
+}
+
+export async function getRuntimeSweep(options) {
+    return requestJson(RUNTIME_SWEEP_ENDPOINT, options);
+}
+
+export async function getRuntimeEvidence(options) {
+    return requestJson(RUNTIME_EVIDENCE_ENDPOINT, options);
+}
+
+export async function getRuntimeReconciliation(options) {
+    return requestJson(RUNTIME_RECONCILIATION_ENDPOINT, options);
+}
+
+export async function getBcIngestionStatus(options) {
+    return requestJson(BC_INGESTION_STATUS_ENDPOINT, options);
+}
+
+export async function getSandboxAcceptance(options) {
+    return requestJson(SANDBOX_ACCEPTANCE_ENDPOINT, options);
+}
+
+export async function getAgentRuntimeStatus(options) {
+    return requestJson(AGENT_RUNTIME_STATUS_ENDPOINT, options);
+}
+
+export async function getBudgetStatus(options) {
+    return requestJson(BUDGET_STATUS_ENDPOINT, options);
+}
+
+export async function getWorkstreamCoordination(options) {
+    return requestJson(WORKSTREAM_COORDINATION_ENDPOINT, options);
+}
+
+export async function getRealAgentAcceptance(options) {
+    return requestJson(REAL_AGENT_ACCEPTANCE_ENDPOINT, options);
+}
+
+export async function getOperatorApprovalStatus(options) {
+    return requestJson(OPERATOR_APPROVAL_STATUS_ENDPOINT, options);
+}
+
+export async function requestOperatorApproval(taskId, { taskType = "READ_ONLY_SOURCE_AUDIT", workstreamId = "DC" } = {}, options = {}) {
+    return requestJson(`${OPERATOR_APPROVAL_ENDPOINT}/${encodeURIComponent(taskId)}/request`, {
+        ...options,
+        method: "POST",
+        body: { task_type: taskType, workstream_id: workstreamId },
+    });
+}
+
+export async function grantOperatorApproval(taskId, { approvedModel, budgetPolicy = null, expiresAt = null, approvedProvider = "deepseek" } = {}, options = {}) {
+    return requestJson(`${OPERATOR_APPROVAL_ENDPOINT}/${encodeURIComponent(taskId)}/grant`, {
+        ...options,
+        method: "POST",
+        body: {
+            approved_provider: approvedProvider,
+            approved_model: approvedModel,
+            task_type: "READ_ONLY_SOURCE_AUDIT",
+            budget_policy: budgetPolicy,
+            expires_at: expiresAt,
+        },
+    });
+}
+
+export async function rejectOperatorApproval(taskId, { reason = "" } = {}, options = {}) {
+    return requestJson(`${OPERATOR_APPROVAL_ENDPOINT}/${encodeURIComponent(taskId)}/reject`, {
+        ...options,
+        method: "POST",
+        body: { reason },
+    });
+}
+
+export async function getHandoff(options) {
+    return requestJson(HANDOFF_ENDPOINT, options);
+}
+
+export async function getDevelopmentTasks(options) {
+    return requestJson(DEVELOPMENT_TASKS_ENDPOINT, options);
+}
