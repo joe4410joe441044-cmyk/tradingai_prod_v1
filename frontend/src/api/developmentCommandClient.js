@@ -19,7 +19,32 @@ const OPERATOR_APPROVAL_ENDPOINT = "/api/development-command/operator-approval";
 const HANDOFF_ENDPOINT = "/api/development-command/handoff";
 const BC_INGESTION_STATUS_ENDPOINT = "/api/development-command/bc-ingestion/status";
 const DEVELOPMENT_TASKS_ENDPOINT = "/api/development-command/development-tasks";
-const DEFAULT_TIMEOUT_MS = 10_000;
+
+// DC-13B: two budgets, because two very different kinds of read share this
+// client. Cheap registry/queue reads must fail fast; the probe endpoints run
+// real OS/subprocess checks server-side (now bounded and cached) and are
+// allowed a longer budget so the page does not report a false failure while
+// the backend is still verifying. Neither budget fabricates a result.
+export const READ_TIMEOUT_MS = 8_000;
+export const PROBE_TIMEOUT_MS = 20_000;
+
+// Endpoints that run real host/subprocess probes server-side (bounded and
+// cached there); they get the probe budget so a genuine verification is not
+// reported as a failure.
+const PROBE_ENDPOINTS = new Set([
+    "/api/development-command/agent-status",
+    "/api/development-command/agent-runtime/status",
+    "/api/development-command/real-agent-acceptance/status",
+    "/api/development-command/sandbox-acceptance",
+    "/api/development-command/budget/status",
+    "/api/development-command/integrations/runtime-evidence",
+    "/api/development-command/integrations/runtime-reconciliation",
+]);
+
+export function timeoutForEndpoint(endpoint) {
+    const path = String(endpoint ?? "").split("?")[0];
+    return PROBE_ENDPOINTS.has(path) ? PROBE_TIMEOUT_MS : READ_TIMEOUT_MS;
+}
 
 export class DevelopmentCommandStatusError extends Error {
     constructor(code, message, status = 0) {
@@ -30,7 +55,37 @@ export class DevelopmentCommandStatusError extends Error {
     }
 }
 
-async function requestJson(endpoint, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = globalThis.fetch, method = "GET", body = null } = {}) {
+/**
+ * Classify a client failure so the UI can distinguish a timeout from an HTTP
+ * error from an expired operator session instead of showing one generic
+ * "unavailable" message.
+ */
+export function classifyDevelopmentCommandFailure(error) {
+    const code = error?.code ?? "UNKNOWN";
+    if (code === "TIMEOUT") return "TIMEOUT";
+    if (code === "CANCELLED") return "CANCELLED";
+    if (code === "UNAUTHENTICATED") return "AUTH";
+    if (code === "NETWORK_ERROR" || code === "NETWORK_UNAVAILABLE") return "NETWORK";
+    if (typeof error?.status === "number" && error.status >= 400) return "HTTP";
+    return "UNKNOWN";
+}
+
+export const FAILURE_LABEL = {
+    TIMEOUT: "タイムアウト",
+    AUTH: "認証エラー",
+    HTTP: "HTTPエラー",
+    NETWORK: "接続エラー",
+    CANCELLED: "キャンセル",
+    UNKNOWN: "不明なエラー",
+};
+
+export function describeDevelopmentCommandFailure(error) {
+    const kind = classifyDevelopmentCommandFailure(error);
+    const status = typeof error?.status === "number" && error.status >= 400 ? ` (HTTP ${error.status})` : "";
+    return `${FAILURE_LABEL[kind]}${status}: ${error?.message ?? ""}`.trim();
+}
+
+async function requestJson(endpoint, { signal, timeoutMs = timeoutForEndpoint(endpoint), fetchImpl = globalThis.fetch, method = "GET", body = null } = {}) {
     if (typeof fetchImpl !== "function") {
         throw new DevelopmentCommandStatusError("NETWORK_UNAVAILABLE", "Development Command API is unavailable.");
     }
@@ -68,8 +123,13 @@ async function requestJson(endpoint, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, f
                 : detail && typeof detail === "string"
                     ? detail
                     : "Development Command request failed.";
+            const fallbackCode = response.status === 401 || response.status === 403
+                ? "UNAUTHENTICATED"
+                : response.status >= 500
+                    ? "HTTP_ERROR"
+                    : "INVALID_RESPONSE";
             throw new DevelopmentCommandStatusError(
-                status || (response.status === 401 || response.status === 403 ? "UNAUTHENTICATED" : "INVALID_RESPONSE"),
+                status || fallbackCode,
                 message,
                 response.status,
             );

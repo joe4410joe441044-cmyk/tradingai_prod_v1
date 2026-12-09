@@ -32,17 +32,27 @@ from backend.development_command.agent_result_collector import (
 )
 
 
-def acceptance_readiness() -> Dict[str, Any]:
+def acceptance_readiness(
+    *,
+    probes: Optional[Dict[str, Any]] = None,
+    gate: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Return the full readiness classification for the first real acceptance.
 
     Every item is classified PASS / FAIL / BLOCKED / UNKNOWN from real host
     state and policy — never guessed.
+
+    DC-13B: ``probes`` / ``gate`` may be supplied by a caller that already
+    holds a cached, bounded observation, so a status read does not re-run the
+    same seven sandbox subprocesses that another panel just ran. When they are
+    omitted the probes are computed fresh, so the acceptance attempt itself
+    never reads a cached gate.
     """
-    gate = evaluate_real_agent_gate(
+    gate = gate or evaluate_real_agent_gate(
         allow_flag=os.environ.get("DC_ALLOW_OPENCODE_EXECUTION") == "true",
         task_type=tt.READ_ONLY_SOURCE_AUDIT,
     )
-    probes = run_runtime_probes()
+    probes = probes or run_runtime_probes()
     policy = bpol.policy_from_env()
 
     probe_map = {p["name"]: p["verdict"] for p in probes["probes"]}

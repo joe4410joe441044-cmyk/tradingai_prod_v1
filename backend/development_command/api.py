@@ -17,8 +17,69 @@ from backend.development_command import sandbox_probe
 from backend.development_command.development_orchestrator import get_development_orchestrator
 from backend.development_command.handoff_outbox import get_outbox
 from backend.development_command.executor import get_task_controller
+from backend.development_command.probe_cache import ProbeCache, ProbeComputeTimeout
 
 router = APIRouter(prefix="/api/development-command", tags=["development-command"])
+
+# ---------------------------------------------------------------------------
+# DC-13B: bounded caching for expensive read-only probes.
+#
+# These endpoints only *report* host/runtime state; they never authorize a paid
+# agent run (that path evaluates the gate freshly, task-scoped). Each probe used
+# to run per request, per panel, per browser tab, and a single page load fanned
+# out ~16 such calls, so the synchronous handlers queued past the browser
+# request budget. Caching one real observation for a short TTL keeps the
+# reported facts real while bounding the cost; every payload carries
+# ``probeAgeSeconds`` so a replayed observation is visible, not hidden.
+#
+# A failure is never cached, so an error can never be replayed as success.
+# ---------------------------------------------------------------------------
+AGENT_AUDIT_TTL = 60.0
+RUNTIME_PROBE_TTL = 60.0
+SANDBOX_ACCEPTANCE_TTL = 60.0
+RUNTIME_EVIDENCE_TTL = 60.0
+REAL_AGENT_GATE_TTL = 30.0
+
+_agent_audit_cache = ProbeCache(AGENT_AUDIT_TTL)
+_runtime_probe_cache = ProbeCache(RUNTIME_PROBE_TTL)
+_sandbox_acceptance_cache = ProbeCache(SANDBOX_ACCEPTANCE_TTL)
+_runtime_evidence_cache = ProbeCache(RUNTIME_EVIDENCE_TTL)
+_real_agent_gate_cache = ProbeCache(REAL_AGENT_GATE_TTL)
+
+
+def _probe_age(cached) -> float:
+    return round(cached.age_seconds, 3)
+
+
+def clear_probe_caches() -> None:
+    """Drop every cached observation (tests / operator refresh)."""
+    for cache in (
+        _agent_audit_cache,
+        _runtime_probe_cache,
+        _sandbox_acceptance_cache,
+        _runtime_evidence_cache,
+        _real_agent_gate_cache,
+    ):
+        cache.invalidate()
+
+
+def _runtime_probes_cached():
+    """The shared sandbox runtime probe (7 subprocess runs, ~4s cold)."""
+    from backend.development_command.agent_runtime_probe import run_runtime_probes
+
+    return _runtime_probe_cache.get(run_runtime_probes)
+
+
+def _runtime_evidence_cached():
+    """One bounded sweep shared by the evidence, reconciliation and handoff reads."""
+    return _runtime_evidence_cache.get(runtime_evidence.collect_runtime_evidence)
+
+
+def _real_agent_gate_cached():
+    from backend.development_command import agent_gate
+
+    return _real_agent_gate_cache.get(agent_gate.evaluate_real_agent_gate)
+
 
 
 @router.get("/overview")
@@ -80,13 +141,35 @@ def integrations_runtime_sweep():
 @router.get("/integrations/runtime-evidence")
 def integrations_runtime_evidence():
     """Live read-only GET sweep of the running runtime (auth never bypassed)."""
-    return runtime_evidence.collect_runtime_evidence()
+    try:
+        cached = _runtime_evidence_cached()
+    except ProbeComputeTimeout:
+        return {
+            "generatedAt": None,
+            "status": "PENDING",
+            "counts": {},
+            "integrations": [],
+            "probeAgeSeconds": None,
+            "note": "runtime sweep still in progress; no result fabricated",
+        }
+    return {**cached.value, "probeAgeSeconds": _probe_age(cached), "probeStale": cached.stale}
 
 
 @router.get("/integrations/runtime-reconciliation")
 def integrations_runtime_reconciliation():
-    """Cause classification + handoff candidates for non-PASS integrations."""
-    return runtime_reconciliation.reconcile()
+    """Cause classification + handoff candidates for non-PASS integrations.
+
+    Reuses the bounded evidence sweep instead of repeating it: the previous
+    implementation swept the running runtime a second time for every page load.
+    """
+    try:
+        cached = _runtime_evidence_cached()
+    except ProbeComputeTimeout:
+        return {"counts": {}, "reconciled": [], "handoffCandidates": [], "status": "PENDING"}
+    evidence = cached.value
+    result = runtime_reconciliation.reconcile(evidence=evidence)
+    return {**result, "probeAgeSeconds": _probe_age(cached), "probeStale": cached.stale}
+
 
 
 @router.get("/bc-ingestion/status")
@@ -119,21 +202,45 @@ def bc_ingestion_status():
 @router.get("/sandbox-acceptance")
 def sandbox_acceptance():
     """OS-level sandbox acceptance probes (honest PASS/BLOCKED, no mock)."""
-    return sandbox_probe.run_acceptance()
+    try:
+        cached = _sandbox_acceptance_cache.get(sandbox_probe.run_acceptance)
+    except ProbeComputeTimeout:
+        return {
+            "os_isolation": "UNKNOWN",
+            "probes": [],
+            "status": "PENDING",
+            "note": "sandbox probes still in progress; no verdict fabricated",
+        }
+    return {**cached.value, "probeAgeSeconds": _probe_age(cached), "probeStale": cached.stale}
 
 
 @router.get("/agent-status")
 def agent_status():
     """Agent execution gate + sandbox isolation status (read-only)."""
-    return get_task_controller().audit()
+    try:
+        cached = _agent_audit_cache.get(get_task_controller().audit)
+    except ProbeComputeTimeout:
+        return {
+            "status": "PENDING",
+            "note": "agent audit still in progress; no verdict fabricated",
+        }
+    return {**cached.value, "probeAgeSeconds": _probe_age(cached), "probeStale": cached.stale}
 
 
 @router.get("/agent-runtime/status")
 def agent_runtime_status():
     """Dedicated OpenCode runtime + credential-scope status (read-only)."""
-    from backend.development_command.agent_runtime_probe import run_runtime_probes
+    try:
+        cached = _runtime_probes_cached()
+    except ProbeComputeTimeout:
+        return {
+            "runtime_acceptance": {"runtime_acceptance": "PENDING"},
+            "probes": [],
+            "status": "PENDING",
+            "note": "runtime probes still in progress; no verdict fabricated",
+        }
+    return {**cached.value, "probeAgeSeconds": _probe_age(cached), "probeStale": cached.stale}
 
-    return run_runtime_probes()
 
 
 @router.get("/budget/status")
@@ -173,11 +280,29 @@ def agent_runs(task_id: str = None, limit: int = 200):
 
 @router.get("/real-agent-acceptance/status")
 def real_agent_acceptance_status():
-    """Read-only first-real-agent-acceptance readiness (no paid call)."""
+    """Read-only first-real-agent-acceptance readiness (no paid call).
+
+    Uses the shared bounded observations for the sandbox probes and the gate so
+    this read does not re-run the same subprocess work as the runtime/agent
+    panels. A paid run is never authorized from here.
+    """
     from backend.development_command.real_agent_acceptance import acceptance_readiness
 
-    readiness = acceptance_readiness()
-    gate = readiness["gate"]
+    try:
+        probes = _runtime_probes_cached()
+        gate_cached = _real_agent_gate_cached()
+    except ProbeComputeTimeout:
+        return {
+            "REAL_AGENT_STATUS": "PENDING",
+            "REAL_AGENT_GATE": "UNKNOWN",
+            "readiness": {},
+            "budget": {},
+            "blocking": [],
+            "status": "PENDING",
+            "note": "readiness probes still in progress; no verdict fabricated",
+        }
+    gate = gate_cached.value
+    readiness = acceptance_readiness(probes=probes.value, gate=gate)
     return {
         "REAL_AGENT_STATUS": (
             "APPROVAL_REQUIRED" if gate["REAL_AGENT_GATE"] != "ENABLED" else "ENABLED"
@@ -186,7 +311,11 @@ def real_agent_acceptance_status():
         "readiness": readiness["readiness"],
         "budget": readiness["budget"],
         "blocking": gate["BLOCKING_CONDITIONS"],
+        "probeAgeSeconds": _probe_age(probes),
+        "gateAgeSeconds": _probe_age(gate_cached),
+        "probeStale": probes.stale or gate_cached.stale,
     }
+
 
 
 @router.get("/operator-approval/status")
