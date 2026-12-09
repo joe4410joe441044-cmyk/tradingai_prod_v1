@@ -334,6 +334,9 @@ def test_kucoin_provider_selection_still_selects():
     assert result.prop_required is False
     assert result.selected_market_context["quantityUnit"] == "CONTRACT"
     assert result.selected_market_context["contractMultiplier"] == "0.001"
+    assert result.analysis_top_symbol == "BTCUSDT"
+    assert result.selected_symbol == result.analysis_top_symbol
+    assert result.order_authority is False
 
 
 # ---------------------------------------------------------------------------
@@ -388,12 +391,17 @@ def test_cross_account_universe_rejected():
     assert result.selected_symbol is None
 
 
-def test_hyro_rejects_kucoin_market_data_venue():
+def test_hyro_accepts_kucoin_market_data_venue():
+    # KuCoin is the common market-analysis feed for Work CC.  Using it as the
+    # *market-data* venue for a Hyro candidate is permitted; only a KuCoin
+    # *execution* fallback is forbidden (the execution venue stays HYRO_MCP /
+    # BYBIT_DEMO, never KuCoin — enforced by HYRO_EXECUTION_VENUES).
     account = hyro_account()
     request = hyro_request(account, md_venue="KUCOIN_FUTURES_PUBLIC")
     result = select_provider_market(request)
-    assert result.status is ProviderSelectionStatus.UNAVAILABLE
-    assert "HYRO_KUCOIN_FALLBACK_FORBIDDEN" in result.reason_codes
+    assert "HYRO_KUCOIN_FALLBACK_FORBIDDEN" not in result.reason_codes
+    assert result.status is not ProviderSelectionStatus.UNAVAILABLE
+    assert result.market_data_venue == "KUCOIN_FUTURES_PUBLIC"
 
 
 def test_cross_account_prop_evaluation_rejected():
@@ -467,6 +475,9 @@ def test_mm_locked_prevents_selection():
         ProviderSelectionStatus.NO_RANKABLE_MARKET,
         ProviderSelectionStatus.NO_EXECUTABLE_SYMBOL,
     }
+    assert result.execution_outcomes
+    assert result.reason_codes != ("NO_RANKABLE_MARKET",)
+    assert any(item["reasonCodes"] for item in result.execution_outcomes)
 
 
 def test_capital_insufficient_min_notional():
@@ -740,3 +751,131 @@ def test_offline_end_to_end_hyro_selection():
     assert handoff["selectedSymbol"] == "BTCUSDT"
     assert handoff["orderAuthority"] is False
     assert handoff["requiresOfficialAccountRevalidation"] is True
+
+
+def test_unknown_account_eligibility_is_analyzed_and_not_executable():
+    instrument = hyro_instrument(
+        account_eligible=None,
+        missing_reason_codes=("ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN",),
+    )
+    assert instrument.account_eligible is None
+    assert instrument.structurally_usable is True
+    assert "ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN" in instrument.validation_reason_codes()
+    request = hyro_request(instruments=[instrument])
+    before = request.universe.instruments[0].account_eligible
+    result = select_provider_market(request)
+    again = select_provider_market(request)
+    assert request.universe.instruments[0].account_eligible is before
+    assert result.evaluated_count == 1
+    assert result.selected_symbol is None
+    assert result.status is ProviderSelectionStatus.NO_EXECUTABLE_SYMBOL
+    assert result.execution_unknown_count == 1
+    assert result.analysis_ranked_symbols == ("BTCUSDT",)
+    assert result.analysis_ranking_status == "RANKED_CANDIDATES_AVAILABLE"
+    assert result.analysis_top_symbol != result.selected_symbol
+    assert any(
+        "ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN" in item["reasonCodes"]
+        for item in result.skipped_candidates
+    )
+    handoff = result.to_analysis_handoff()
+    assert handoff["kind"] == "MARKET_ANALYSIS_ONLY"
+    assert handoff["orderAuthority"] is False
+    assert handoff["analysisIsExecutionSelection"] is False
+    assert handoff["microEdgeInput"]["symbol"] == "BTCUSDT"
+    assert handoff["microEdgeInput"]["mustNotBuildExecutionIntent"] is True
+    assert handoff["selectedSymbol"] is None
+    assert result.analysis_ranked_symbols == again.analysis_ranked_symbols
+    assert result.reason_codes == again.reason_codes
+
+
+def test_false_account_eligibility_stays_rejected_and_analyzable():
+    request = hyro_request(instruments=[hyro_instrument(account_eligible=False)])
+    result = select_provider_market(request)
+    assert result.evaluated_count == 1
+    assert result.selected_symbol is None
+    assert result.status is ProviderSelectionStatus.NO_EXECUTABLE_SYMBOL
+    assert result.analysis_ranked_symbols == ("BTCUSDT",)
+    assert any(
+        "ACCOUNT_INSTRUMENT_INELIGIBLE" in item["reasonCodes"]
+        for item in result.skipped_candidates
+    )
+    assert result.order_authority is False
+
+
+def test_mm_lock_keeps_analysis_rank_without_a_selected_symbol():
+    request = hyro_request(capital_contract=capital(entry_allowed=False))
+    result = select_provider_market(request)
+    assert result.selected_symbol is None
+    assert result.ranked_symbols == ()
+    assert result.analysis_ranked_symbols == ("BTCUSDT",)
+    assert result.analysis_top_symbol == "BTCUSDT"
+    assert result.order_authority is False
+    assert result.to_analysis_handoff()["selectedSymbol"] is None
+
+
+def test_stale_or_crossed_book_has_no_analysis_rank():
+    stale = replace(
+        hyro_request(),
+        ticker_snapshot=ticker_snapshot(ticker(), freshness="STALE"),
+    )
+    stale_result = select_provider_market(stale)
+    assert stale_result.market_eligible_count == 0
+    assert stale_result.analysis_ranked_symbols == ()
+    assert stale_result.analysis_ranking_status == "NO_RANKABLE_MARKET"
+    crossed = hyro_request(tickers=[ticker(bid=D("10"), ask=D("9"))])
+    crossed_result = select_provider_market(crossed)
+    assert crossed_result.market_eligible_count == 0
+    assert crossed_result.analysis_ranked_symbols == ()
+    assert crossed_result.selected_symbol is None
+
+
+def test_execution_pass_keeps_analysis_symbol_without_replacing_selection():
+    request = hyro_request()
+    result = select_provider_market(request)
+    assert result.status is ProviderSelectionStatus.SELECTED
+    assert result.selected_symbol == "BTCUSDT"
+    assert "BTCUSDT" in result.analysis_ranked_symbols
+    assert result.order_authority is False
+
+
+def test_two_market_eligible_symbols_keep_ranking_engine_order():
+    account, instruments, tickers, compat = _fallback_fixture()
+    request = hyro_request(
+        account, instruments=instruments, tickers=tickers, compat=compat,
+    )
+    result = select_provider_market(request)
+    assert result.selected_symbol == "ETHUSDT"
+    assert result.analysis_ranked_symbols[0] == "BTCUSDT"
+    assert result.analysis_ranked_symbols == ("BTCUSDT", "ETHUSDT")
+    assert result.analysis_top_symbol != result.selected_symbol
+    assert result.ranked_symbols[0] == "BTCUSDT"
+
+
+def test_pre_scan_structural_reasons_remain_visible():
+    broken = hyro_instrument(
+        "ETHUSDT",
+        tick_size=None,
+        missing_reason_codes=("ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN",),
+    )
+    request = hyro_request(instruments=[broken])
+    result = select_provider_market(request)
+    assert result.evaluated_count == 0
+    assert result.status is ProviderSelectionStatus.NO_ELIGIBLE_MARKET
+    assert result.unevaluated_candidates[0]["symbol"] == "ETHUSDT"
+    assert "TICK_SIZE_MISSING" in result.unevaluated_candidates[0]["reasonCodes"]
+    assert "ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN" not in (
+        result.unevaluated_candidates[0]["reasonCodes"]
+    )
+    assert "NO_ELIGIBLE_MARKET" in result.reason_codes
+    assert "TICK_SIZE_MISSING" in result.reason_codes
+    assert result.analysis_ranked_symbols == ()
+
+
+def test_binding_mismatch_still_stops_before_analysis():
+    request = hyro_request(universe_at=NOW - timedelta(hours=2))
+    result = select_provider_market(request)
+    assert result.status is ProviderSelectionStatus.UNAVAILABLE
+    assert "UNIVERSE_STALE" in result.reason_codes
+    assert result.analysis_ranking_status == "NOT_RUN"
+    assert result.unevaluated_candidates[0]["reasonCodes"] == ["UNIVERSE_STALE"]
+    assert result.selected_symbol is None

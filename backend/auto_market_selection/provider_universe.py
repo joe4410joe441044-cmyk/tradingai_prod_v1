@@ -38,7 +38,11 @@ PROVIDER_UNIVERSE_SCHEMA_VERSION = "tradingai-provider-universe/v1"
 HYRO_PROVIDER = "HYROTRADER"
 HYRO_EXECUTION_VENUES = frozenset({"HYRO_MCP", "BYBIT_DEMO"})
 
-# Market-data venues that may never be used to evaluate a Hyro candidate.
+# KuCoin public futures venues.  These are the common market-analysis feeds for
+# Work CC (Market Selection, Microstructure, Micro Edge, Trading Cycle) and are
+# therefore permitted as a *market-data* venue for a Hyro candidate.  They are
+# never permitted as a Hyro *execution* venue: ``HYRO_EXECUTION_VENUES`` excludes
+# them, so a KuCoin execution fallback is disabled by construction.
 KUCOIN_MARKET_DATA_VENUES = frozenset({
     "KUCOIN", "KUCOIN_FUTURES", "KUCOIN_FUTURES_PUBLIC",
 })
@@ -115,6 +119,13 @@ class QuantityUnit(str, Enum):
     BASE_ASSET = "BASE_ASSET"
     QUOTE_ASSET = "QUOTE_ASSET"
     UNKNOWN = "UNKNOWN"
+
+
+# Account eligibility is an execution fact.  It must not make a structurally
+# complete instrument invisible to market analysis.
+_EXECUTION_ELIGIBILITY_REASONS = frozenset({
+    "ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN",
+})
 
 
 class ProviderInstrumentReason(str, Enum):
@@ -257,9 +268,17 @@ class ProviderInstrument:
         reasons.extend(self.missing_reason_codes)
         return tuple(dict.fromkeys(reasons))
 
+    def structural_reason_codes(self) -> Tuple[str, ...]:
+        """Reasons that block market scanning.  Execution UNKNOWN is excluded."""
+
+        return tuple(
+            code for code in self.validation_reason_codes()
+            if code not in _EXECUTION_ELIGIBILITY_REASONS
+        )
+
     @property
     def structurally_usable(self) -> bool:
-        return not self.validation_reason_codes()
+        return not self.structural_reason_codes()
 
     def to_market_metadata(self) -> FuturesContractMetadata:
         """Project into the existing KuCoin-shaped metadata contract.

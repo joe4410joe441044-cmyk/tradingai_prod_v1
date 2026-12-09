@@ -1,6 +1,7 @@
 import json
 
 import pytest
+import requests
 
 from backend.accounts.models import AccountId
 from backend.execution.hyro_mcp_connection import HyroMcpConnectionConfig
@@ -96,6 +97,18 @@ def transport(session, resolver=None, *, allowed=(), allow_network=True, referen
         allowed_tool_names=allowed,
         session=session,
     )
+
+
+def test_post_timeout_is_reported_as_safe_transport_timeout():
+    class TimeoutSession(Session):
+        def post(self, url, **kwargs):
+            self.calls.append((url, kwargs))
+            raise requests.exceptions.Timeout()
+
+    subject = transport(TimeoutSession([]))
+
+    with pytest.raises(HyroMcpHttpError, match="HYRO_MCP_TRANSPORT_TIMEOUT"):
+        subject.initialize_and_list_tools()
 
 
 def test_initialize_and_list_tools_use_pinned_endpoint_bearer_and_execute_no_tool():
@@ -509,4 +522,240 @@ def test_call_tool_object_keeps_allowlist_enforcement_before_network():
     subject, session = diagnostic_transport({"structuredContent": {}})
     with pytest.raises(PermissionError, match="READ_ALLOWLIST"):
         subject.call_tool_object("place_order", {})
+    assert session.calls == []
+
+
+def test_tool_reported_error_classifies_scope_hint_without_raw_text():
+    subject, _ = diagnostic_transport({
+        "isError": True,
+        "content": [{
+            "type": "text",
+            "text": '{"code": "SCOPE_REQUIRED", "message": "trade scope required"}',
+        }],
+    })
+
+    with pytest.raises(HyroMcpHttpError, match="HYRO_MCP_TOOL_REPORTED_ERROR") as captured:
+        subject.call_tool_object("list_challenges", {})
+
+    classification = captured.value.classification
+    assert classification.category == "AUTH_SCOPE"
+    assert classification.confidence == "MEDIUM"
+    assert "PROVIDER_CODE_HINT" in classification.evidence
+    rendered = repr(classification) + str(classification.as_safe_dict())
+    assert "SCOPE_REQUIRED" not in rendered
+    assert "trade scope required" not in rendered
+
+
+def test_tool_reported_error_classifies_upstream_hint_as_low_confidence():
+    subject, _ = diagnostic_transport({
+        "isError": True,
+        "content": [{"type": "text", "text": '{"message": "upstream temporarily unavailable"}'}],
+    })
+
+    with pytest.raises(HyroMcpHttpError) as captured:
+        subject.call_tool_object("list_challenges", {})
+
+    classification = captured.value.classification
+    assert classification.category == "PROVIDER_UNAVAILABLE"
+    assert classification.confidence == "LOW"
+    assert "MESSAGE_HINT" in classification.evidence
+    assert "upstream temporarily unavailable" not in repr(classification)
+
+
+def test_tool_reported_error_keeps_allowlisted_hint_without_message():
+    raw = "Challenge lookup failed for secret-trial-id"
+    subject, _ = diagnostic_transport({
+        "isError": True,
+        "structuredContent": {"message": raw},
+    })
+
+    with pytest.raises(HyroMcpHttpError, match="HYRO_MCP_TOOL_REPORTED_ERROR") as captured:
+        subject.call_tool_object("list_challenges", {})
+
+    classification = captured.value.classification
+    assert classification.category == "ACCOUNT_OR_STAGE"
+    assert classification.confidence == "LOW"
+    assert classification.evidence == (
+        "MCP_TOOL_IS_ERROR", "MESSAGE_HINT", "HINT_CHALLENGE",
+    )
+    rendered = repr(classification) + str(classification.as_safe_dict())
+    assert raw not in rendered
+    assert "secret-trial-id" not in rendered
+
+
+def test_tool_reported_error_without_matching_stem_stays_unknown():
+    subject, _ = diagnostic_transport({
+        "isError": True,
+        "content": [{"type": "text", "text": "not a classified failure"}],
+    })
+
+    with pytest.raises(HyroMcpHttpError) as captured:
+        subject.call_tool_object("list_challenges", {})
+
+    classification = captured.value.classification
+    assert classification.category == "UNKNOWN"
+    assert classification.confidence == "NONE"
+    assert classification.evidence == ("MCP_TOOL_IS_ERROR",)
+    assert "not a classified failure" not in repr(classification)
+
+
+def test_tool_reported_error_without_safe_code_stays_unknown():
+    subject, _ = diagnostic_transport({"isError": True})
+
+    with pytest.raises(HyroMcpHttpError) as captured:
+        subject.call_tool_object("list_challenges", {})
+
+    classification = captured.value.classification
+    assert classification.category == "UNKNOWN"
+    assert classification.confidence == "NONE"
+    assert classification.evidence == ("MCP_TOOL_IS_ERROR",)
+
+
+def test_jsonrpc_invalid_params_is_classified_without_message():
+    session = Session([
+        initialize_response(),
+        Response(status_code=202),
+        Response(payload=rpc(2, {"tools": [{"name": "list_challenges", "inputSchema": {"type": "object"}}]})),
+        Response(payload={
+            "jsonrpc": "2.0", "id": 3,
+            "error": {"code": -32602, "message": "raw-secret-message"},
+        }),
+    ])
+    subject = transport(session, allowed=("list_challenges",))
+
+    with pytest.raises(HyroMcpHttpError, match="HYRO_MCP_REMOTE_ERROR") as captured:
+        subject.call_tool_object("list_challenges", {})
+
+    classification = captured.value.classification
+    assert classification.category == "INVALID_ARGUMENT"
+    assert classification.jsonrpc_code == -32602
+    assert "raw-secret-message" not in repr(classification)
+
+
+def test_http_rate_limit_status_is_classified_without_body():
+    subject = transport(Session([Response(status_code=429, body=b"raw-secret-body")]))
+
+    with pytest.raises(HyroMcpHttpError, match="HYRO_MCP_HTTP_STATUS_REJECTED") as captured:
+        subject.initialize_and_list_tools()
+
+    classification = captured.value.classification
+    assert classification.category == "RATE_LIMIT"
+    assert classification.http_status == 429
+    assert "raw-secret-body" not in repr(classification)
+
+
+def structure_transport(tool_result, tool_name="list_positions"):
+    session = Session([
+        initialize_response(),
+        Response(status_code=202),
+        Response(payload=rpc(2, {"tools": [{"name": tool_name, "inputSchema": {"type": "object"}}]})),
+        Response(payload=rpc(3, tool_result)),
+    ])
+    return transport(session, allowed=(tool_name,)), session
+
+
+def test_structure_probe_reports_named_container_without_values():
+    subject, _ = structure_transport({
+        "structuredContent": {
+            "positions": [
+                {"symbol": "BTCUSDT", "size": "0", "positionIdx": 0,
+                 "leverage": "1", "privateField": "secret-value"},
+            ],
+            "nextPageCursor": "opaque-cursor-must-not-escape",
+        },
+        "isError": False,
+    })
+
+    report = subject.call_tool_structure("list_positions", {"challengePublicId": "x"})
+
+    assert report.classification == "STRUCTURED_CONTENT_OBJECT"
+    assert report.payload_object_available is True
+    assert ("positions", "array") in report.object_field_types
+    assert report.symbol_btcusdt_present == "BTCUSDT_PRESENT"
+    assert report.pagination_keys == ("nextPageCursor",)
+    shape = report.arrays[0]
+    assert shape.key == "positions"
+    assert shape.kind == "object"
+    assert shape.length == "1"
+    assert ("symbol", "string") in shape.element_field_types
+    assert ("size", "string") in shape.element_field_types
+    assert shape.unknown_element_field_count == 1
+    rendered = repr(report.as_safe_dict())
+    for forbidden in ("secret-value", "opaque-cursor-must-not-escape", "privateField"):
+        assert forbidden not in rendered
+
+
+def test_structure_probe_folds_unknown_keys_and_values():
+    subject, _ = structure_transport({
+        "content": [{
+            "type": "text",
+            "text": json.dumps({
+                "mysteryContainer": [
+                    {"symbol": "ETHUSDT", "dynamicId": "identifier-must-not-escape"},
+                ],
+                "dynamicTopLevel": "secret-value",
+            }),
+        }],
+        "isError": False,
+    })
+
+    report = subject.call_tool_structure("list_positions", {})
+
+    assert report.classification == "CONTENT_TEXT_JSON_OBJECT"
+    assert report.unknown_field_count == 2
+    shape = report.arrays[0]
+    assert shape.key == "UNKNOWN"
+    assert shape.location == "TOP"
+    assert shape.symbol_match == "NO_BTCUSDT"
+    rendered = repr(report.as_safe_dict())
+    for forbidden in ("identifier-must-not-escape", "secret-value", "dynamicTopLevel", "mysteryContainer"):
+        assert forbidden not in rendered
+
+
+def test_structure_probe_detects_nested_and_empty_arrays():
+    subject, _ = structure_transport({
+        "structuredContent": {"data": {"instruments": []}},
+        "isError": False,
+    })
+
+    report = subject.call_tool_structure("list_positions", {})
+
+    assert report.arrays[0].location == "DEPTH_1"
+    assert report.arrays[0].key == "instruments"
+    assert report.arrays[0].kind == "empty"
+    assert report.arrays[0].symbol_match == "EMPTY"
+    assert report.symbol_btcusdt_present == "EMPTY"
+    assert report.success_keys == ()
+
+
+def test_structure_probe_detects_success_markers():
+    subject, _ = structure_transport({
+        "structuredContent": {"success": True, "data": [], "total": 0},
+        "isError": False,
+    })
+
+    report = subject.call_tool_structure("list_positions", {})
+
+    assert report.success_keys == ("success",)
+    assert report.pagination_keys == ("total",)
+
+
+def test_structure_probe_keeps_tool_error_value_free():
+    subject, _ = structure_transport({
+        "isError": True,
+        "content": [{"type": "text", "text": '{"secret": "must-not-escape"}'}],
+    })
+
+    report = subject.call_tool_structure("list_positions", {})
+
+    assert report.classification == "TOOL_REPORTED_ERROR"
+    assert report.payload_object_available is False
+    assert "must-not-escape" not in repr(report.as_safe_dict())
+
+
+def test_structure_probe_rejects_non_probe_tools_before_network():
+    session = Session([])
+    subject = transport(session, allowed=("place_order", "list_positions"))
+    with pytest.raises(PermissionError, match="MCP_STRUCTURE_TOOL_NOT_ALLOWED"):
+        subject.call_tool_structure("place_order", {})
     assert session.calls == []

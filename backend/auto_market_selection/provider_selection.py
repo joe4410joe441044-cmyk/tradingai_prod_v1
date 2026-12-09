@@ -56,7 +56,6 @@ from .market_scanner import (
 from .provider_universe import (
     HYRO_EXECUTION_VENUES,
     HYRO_PROVIDER,
-    KUCOIN_MARKET_DATA_VENUES,
     ProviderUniverseSnapshot,
     UniverseCompleteness,
     account_stage,
@@ -126,6 +125,7 @@ class MarketDataCompatibility:
     quantity_unit_compatible: Optional[bool] = None
     price_unit_compatible: Optional[bool] = None
     price_deviation_validated: Optional[bool] = None
+    source_venue_compatible: Optional[bool] = None
     quantity_unit: Optional[str] = None
     price_unit: Optional[str] = None
     reason_codes: Tuple[str, ...] = ()
@@ -139,6 +139,7 @@ class MarketDataCompatibility:
         for name in (
             "symbol_compatible", "contract_compatible", "quantity_unit_compatible",
             "price_unit_compatible", "price_deviation_validated",
+            "source_venue_compatible",
         ):
             value = getattr(self, name)
             if value is not None and type(value) is not bool:
@@ -154,6 +155,7 @@ class MarketDataCompatibility:
             self.quantity_unit_compatible,
             self.price_unit_compatible,
             self.price_deviation_validated,
+            self.source_venue_compatible,
         )
         age = (now - self.observed_at).total_seconds()
         fresh = 0 <= age <= max_age_seconds
@@ -176,6 +178,7 @@ class MarketDataCompatibility:
             "quantityUnitCompatible": self.quantity_unit_compatible,
             "priceUnitCompatible": self.price_unit_compatible,
             "priceDeviationValidated": self.price_deviation_validated,
+            "sourceVenueCompatible": self.source_venue_compatible,
             "quantityUnit": self.quantity_unit,
             "priceUnit": self.price_unit,
             "reasonCodes": list(self.reason_codes),
@@ -197,6 +200,8 @@ def build_market_data_compatibility(
     quantity_unit_compatible: Optional[bool] = True,
     price_unit_compatible: Optional[bool] = True,
     price_deviation_validated: Optional[bool] = True,
+    source_venue_compatible: Optional[bool] = True,
+    reason_codes: Tuple[str, ...] = (),
 ) -> MarketDataCompatibility:
     """Factory for fixtures and provider adapters (no I/O, no inference)."""
 
@@ -210,8 +215,10 @@ def build_market_data_compatibility(
         quantity_unit_compatible=quantity_unit_compatible,
         price_unit_compatible=price_unit_compatible,
         price_deviation_validated=price_deviation_validated,
+        source_venue_compatible=source_venue_compatible,
         quantity_unit=quantity_unit,
         price_unit=price_unit,
+        reason_codes=reason_codes,
     )
     status, _ = compatibility.evaluate(now=_utc("now", now), max_age_seconds=max_age_seconds)
     if status is not MarketDataCompatibilityStatus.COMPATIBLE:
@@ -359,6 +366,11 @@ class ProviderSelectionResult:
     selected_market_context: Optional[dict] = None
     contract_version: str = PROVIDER_SELECTION_CONTRACT_VERSION
     order_authority: bool = False
+    analysis_ranked_symbols: Tuple[str, ...] = ()
+    analysis_top_symbol: Optional[str] = None
+    analysis_ranking_status: str = "NOT_RUN"
+    unevaluated_candidates: Tuple[dict, ...] = ()
+    execution_outcomes: Tuple[dict, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -379,6 +391,12 @@ class ProviderSelectionResult:
             "propRequired": self.prop_required,
             "propEligible": self.prop_eligible,
             "rankedSymbols": list(self.ranked_symbols),
+            "analysisRankedSymbols": list(self.analysis_ranked_symbols),
+            "analysisTopSymbol": self.analysis_top_symbol,
+            "analysisRankingStatus": self.analysis_ranking_status,
+            "analysisIsExecutionSelection": False,
+            "unevaluatedCandidates": [dict(item) for item in self.unevaluated_candidates],
+            "executionOutcomes": [dict(item) for item in self.execution_outcomes],
             "skippedCandidates": [dict(item) for item in self.skipped_candidates],
             "reasonCodes": list(self.reason_codes),
             "counts": {
@@ -428,7 +446,34 @@ class ProviderSelectionResult:
                 "executionUnknownCount": self.execution_unknown_count,
             },
             "reasonCodes": list(self.reason_codes),
+            "analysisRankedSymbols": list(self.analysis_ranked_symbols),
+            "analysisTopSymbol": self.analysis_top_symbol,
+            "analysisRankingStatus": self.analysis_ranking_status,
+            "unevaluatedCandidates": [dict(item) for item in self.unevaluated_candidates],
+            "executionOutcomes": [dict(item) for item in self.execution_outcomes],
             "orderAuthority": False,
+        }
+
+    def to_analysis_handoff(self) -> dict:
+        """Market-analysis DTO for CC.  This is not an execution selection."""
+
+        symbol = self.analysis_top_symbol
+        return {
+            "contractVersion": self.contract_version,
+            "kind": "MARKET_ANALYSIS_ONLY",
+            "orderAuthority": False,
+            "executionStatus": self.status.value,
+            "selectedSymbol": self.selected_symbol,
+            "analysisRankedSymbols": list(self.analysis_ranked_symbols),
+            "analysisTopSymbol": symbol,
+            "analysisRankingStatus": self.analysis_ranking_status,
+            "analysisIsExecutionSelection": False,
+            "microEdgeInput": None if symbol is None else {
+                "symbol": symbol,
+                "source": "ANALYSIS_RANKING",
+                "orderAuthority": False,
+                "mustNotBuildExecutionIntent": True,
+            },
         }
 
     def to_work_cc_handoff(self) -> dict:
@@ -487,8 +532,17 @@ def _validate_binding(request: ProviderSelectionInput) -> Tuple[str, ...]:
             or account_venue not in HYRO_EXECUTION_VENUES
         ):
             reasons.append("EXECUTION_VENUE_MISMATCH")
-        if context.market_data_venue in KUCOIN_MARKET_DATA_VENUES:
-            reasons.append("HYRO_KUCOIN_FALLBACK_FORBIDDEN")
+        # HYRO_MCP and BYBIT_DEMO are both members of the allowed set, but for
+        # different account types (native Hyro MCP trial vs the old
+        # Bybit-linked challenge).  A mixed account/universe binding must be
+        # rejected here rather than passing a bare allowed-set membership, so
+        # the two venues can never cross over.
+        if universe.execution_venue != account_venue:
+            reasons.append("EXECUTION_VENUE_MISMATCH")
+        # KuCoin is a permitted market-data venue for the common analysis
+        # pipeline.  A KuCoin *execution* fallback is impossible by
+        # construction: the account execution venue must be HYRO_MCP (enforced
+        # above) and HYRO_MCP never routes an order to a KuCoin exchange.
     elif universe.execution_venue != account_venue:
         reasons.append("EXECUTION_VENUE_MISMATCH")
 
@@ -532,7 +586,7 @@ def _build_contracts(request, ticker_index):
         if not instrument.structurally_usable:
             unevaluated.append({
                 "symbol": instrument.symbol,
-                "reasonCodes": list(instrument.validation_reason_codes()),
+                "reasonCodes": list(instrument.structural_reason_codes()),
             })
             continue
         metadata = instrument.to_market_metadata()
@@ -622,9 +676,16 @@ def _combine_outcomes(outcomes):
 def _observation_outcome(observation: Optional[ScannerCandidate]):
     if observation is None:
         return "UNKNOWN", ("SCANNER_OBSERVATION_UNAVAILABLE",)
-    if observation.execution_eligible is True:
-        return "PASS", ()
     capital_reasons = tuple(str(item) for item in (observation.capital_reason_codes or ()))
+    if observation.execution_eligible is True:
+        # Work CC adaptation: the accepted contract keeps ``execution_eligible``
+        # as technical feasibility and deliberately excludes the MM entry lock.
+        # The selection predicate must therefore enforce MM entry authority
+        # independently so an MM-locked candidate can never be handed off as
+        # actionable.
+        if "MM_ENTRY_LOCKED" in capital_reasons:
+            return "REJECT", ("MM_ENTRY_LOCKED",)
+        return "PASS", ()
     reasons = capital_reasons or tuple(
         str(getattr(item, "value", item)) for item in (observation.rejection_reasons or ())
     ) or ("EXECUTION_INELIGIBLE",)
@@ -656,11 +717,6 @@ def _gate_symbol(request, symbol, observation, instrument, prop_gate):
             outcomes.append(("REJECT", ("MARKET_DATA_VENUE_MISMATCH",)))
         if compatibility.symbol != symbol:
             outcomes.append(("REJECT", ("MARKET_DATA_SYMBOL_MISMATCH",)))
-        if (
-            provider_identity(request.context.account_identity) == HYRO_PROVIDER
-            and compatibility.market_data_venue in KUCOIN_MARKET_DATA_VENUES
-        ):
-            outcomes.append(("REJECT", ("HYRO_KUCOIN_FALLBACK_FORBIDDEN",)))
         status, reasons = compatibility.evaluate(
             now=request.evaluated_at,
             max_age_seconds=request.maximum_compatibility_age_seconds,
@@ -734,6 +790,12 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
             selected_symbol=None, selected_rank=None, fallback_applied=False,
             prop_required=context.is_prop, prop_eligible=False,
             ranked_symbols=(), skipped_candidates=(), reason_codes=binding_reasons,
+            analysis_ranked_symbols=(), analysis_top_symbol=None,
+            analysis_ranking_status="NOT_RUN",
+            unevaluated_candidates=tuple(
+                {"symbol": item.symbol, "reasonCodes": list(binding_reasons)}
+                for item in universe.instruments
+            ),
             universe_count=len(universe.instruments), evaluated_count=0,
             unevaluated_count=len(universe.instruments),
             market_eligible_count=0, market_rejected_count=0,
@@ -761,10 +823,17 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
         evaluated_at=request.evaluated_at,
     )
     scanner_result = scanner.scan(scanner_input)
-    ranking = CandidateRankingEngine().rank(
+    ranking_engine = CandidateRankingEngine()
+    ranking = ranking_engine.rank(
         scanner_result,
         evaluated_at=request.evaluated_at,
         excluded_symbols=request.excluded_symbols,
+    )
+    analysis_ranking = ranking_engine.rank(
+        scanner_result,
+        evaluated_at=request.evaluated_at,
+        excluded_symbols=request.excluded_symbols,
+        candidate_source="market_eligible",
     )
     observations = _observations(scanner_result)
     prop_gate = _prop_gate(request)
@@ -828,9 +897,14 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
             reason_codes.extend(item["reasonCodes"])
     elif status is ProviderSelectionStatus.NO_RANKABLE_MARKET:
         reason_codes.append("NO_RANKABLE_MARKET")
+        for _symbol, (_outcome, reasons) in outcomes.items():
+            reason_codes.extend(reasons)
     elif status is ProviderSelectionStatus.NO_ELIGIBLE_MARKET:
         reason_codes.append("NO_ELIGIBLE_MARKET")
+        for item in unevaluated:
+            reason_codes.extend(item["reasonCodes"])
     reason_codes = list(dict.fromkeys(reason_codes))
+    analysis_symbols = tuple(item.symbol for item in analysis_ranking.ranked_candidates)
 
     selected_evidence = None
     selected_market_context = None
@@ -863,6 +937,14 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
     # Deterministic selection id (evidence correlation only; no state mutation).
     del identity_payload  # identity hash not currently surfaced; kept for parity
 
+    execution_outcomes = tuple(
+        {
+            "symbol": symbol,
+            "outcome": outcome,
+            "reasonCodes": list(reasons),
+        }
+        for symbol, (outcome, reasons) in outcomes.items()
+    )
     return ProviderSelectionResult(
         status=status,
         selected_symbol=selected_symbol,
@@ -871,6 +953,11 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
         prop_required=prop_gate[0],
         prop_eligible=prop_gate[1],
         ranked_symbols=tuple(item.symbol for item in ranking.ranked_candidates),
+        analysis_ranked_symbols=analysis_symbols,
+        analysis_top_symbol=analysis_symbols[0] if analysis_symbols else None,
+        analysis_ranking_status=analysis_ranking.status.value,
+        unevaluated_candidates=tuple(unevaluated),
+        execution_outcomes=execution_outcomes,
         skipped_candidates=tuple(skipped),
         reason_codes=tuple(reason_codes),
         universe_count=len(universe.instruments),

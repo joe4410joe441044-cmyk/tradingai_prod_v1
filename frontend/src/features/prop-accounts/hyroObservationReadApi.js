@@ -19,6 +19,29 @@ const OPAQUE_KEY = /^[a-f0-9]{16,64}$/;
 const FORBIDDEN_KEY = /token|secret|credential|authorization|publicid|trialid|accountid|stageid/i;
 
 const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+const SYMBOL = /^[A-Z0-9]{2,20}$/;
+
+function optionalCode(value) {
+    return value == null || (typeof value === "string" && SAFE_CODE.test(value));
+}
+
+function validSavedAnalysis(value) {
+    return isObject(value)
+        && value.notLiveObservation === true
+        && value.orderAuthority === false
+        && value.strategyEvaluated === false
+        && typeof value.analysisStrategyEvaluated === "boolean"
+        && optionalCode(value.analysisRankingStatus)
+        && (value.analysisTopSymbol == null || SYMBOL.test(value.analysisTopSymbol))
+        && optionalCode(value.microEdgeAction)
+        && optionalCode(value.microEdgeDecision)
+        && optionalCode(value.microEdgeReason)
+        && optionalCode(value.executionStatus)
+        && optionalCode(value.moneyManagementStatus)
+        && Array.isArray(value.executionRootReasons)
+        && value.executionRootReasons.every((item) => SAFE_CODE.test(item));
+}
 
 export function hasForbiddenObservationKey(value) {
     if (!isObject(value)) return false;
@@ -84,6 +107,7 @@ export function validateHyroObservationReadModel(value) {
     if (!Array.isArray(value.blockers) || !value.blockers.every((item) => typeof item === "string")) {
         return null;
     }
+    if (value.savedAnalysis != null && !validSavedAnalysis(value.savedAnalysis)) return null;
     return Object.freeze({ ...value });
 }
 
