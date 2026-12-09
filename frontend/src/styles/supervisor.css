@@ -654,3 +654,214 @@
     border: 1px solid var(--supervisor-accent);
     border-radius: 7px;
 }
+
+/* ============================================================
+   Development Command (DC) — read-only status panel
+   ============================================================ */
+.dc-panel {
+    margin-top: 24px;
+    display: grid;
+    gap: 12px;
+}
+
+.dc-overview__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.dc-overview__meta {
+    margin: 6px 0 0;
+    color: var(--supervisor-muted);
+    font-size: 11px;
+}
+
+.dc-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.6;
+    border: 1px solid transparent;
+}
+
+.dc-badge--neutral { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.14); }
+.dc-badge--unknown { background: rgba(255,255,255,0.04); border-color: rgba(255,255,255,0.12); color: var(--supervisor-muted); }
+.dc-badge--muted { background: rgba(255,255,255,0.04); color: var(--supervisor-muted); }
+.dc-badge--warning { background: rgba(255,193,7,0.12); border-color: rgba(255,193,7,0.4); color: #ffc107; }
+.dc-badge--ok { background: rgba(76,175,80,0.14); border-color: rgba(76,175,80,0.4); color: #81c784; }
+
+.dc-section {
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px;
+    background: rgba(255,255,255,0.02);
+}
+
+.dc-section__summary {
+    cursor: pointer;
+    padding: 10px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    user-select: none;
+}
+
+.dc-section__body {
+    padding: 0 12px 12px;
+}
+
+.dc-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+}
+
+.dc-table th,
+.dc-table td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    vertical-align: top;
+}
+
+.dc-table th {
+    color: var(--supervisor-muted);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.dc-monospace {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+}
+
+.dc-kv {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+    margin: 0;
+}
+
+.dc-kv__row {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    gap: 8px;
+    align-items: baseline;
+}
+
+.dc-kv__row dt {
+    color: var(--supervisor-muted);
+    font-size: 11px;
+}
+
+.dc-kv__row dd {
+    margin: 0;
+}
+
+.dc-empty {
+    color: var(--supervisor-muted);
+    font-size: 12px;
+    margin: 4px 0;
+}
+
+.dc-error {
+    color: #ef9a9a;
+    font-size: 12px;
+    margin: 4px 0;
+}
+
+.dc-badge--error { background: rgba(244,67,54,0.14); border-color: rgba(244,67,54,0.4); color: #ef9a9a; }
+
+.dc-subheading {
+    margin: 10px 0 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--supervisor-muted);
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    padding-bottom: 4px;
+}
+
+.dc-actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.dc-actions--row {
+    margin-bottom: 8px;
+}
+
+.dc-btn {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.16);
+    color: inherit;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    letter-spacing: 0.02em;
+}
+
+.dc-btn:hover:not(:disabled) { background: rgba(255,255,255,0.12); }
+.dc-btn:disabled { opacity: 0.5; cursor: default; }
+
+.dc-btn--danger { border-color: rgba(244,67,54,0.5); color: #ef9a9a; }
+.dc-btn--danger:hover:not(:disabled) { background: rgba(244,67,54,0.12); }
+
+.dc-pre {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    max-height: 220px;
+    overflow: auto;
+}
+
+.dc-task-form,
+.dc-task-form label {
+    display: grid;
+    gap: 0.6rem;
+}
+
+.dc-task-form {
+    margin-bottom: 1.25rem;
+}
+
+.dc-task-form label,
+.dc-task-filters label {
+    font-size: 0.875rem;
+}
+
+.dc-task-form select,
+.dc-task-form textarea,
+.dc-task-filters input,
+.dc-task-filters select {
+    background: #0c1421;
+    color: inherit;
+    border: 1px solid #304059;
+    border-radius: 0.4rem;
+    padding: 0.5rem 0.65rem;
+    font: inherit;
+}
+
+.dc-task-form textarea {
+    width: 100%;
+    resize: vertical;
+}
+
+.dc-task-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.75rem;
+}
+
+.dc-task-filters label {
+    display: grid;
+    gap: 0.35rem;
+}
