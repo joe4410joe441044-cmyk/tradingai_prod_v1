@@ -230,3 +230,22 @@ def _isolated_live_order_intent_store():
     _remove_live_order_intent_files()
     yield _TEST_INTENT_PATH
     _remove_live_order_intent_files()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_trace_store_buffer():
+    """Start every test with an empty in-memory trace buffer.
+
+    The global ``trading_trace.trace_store`` accumulates events in memory for
+    the whole process.  Tests that drive a real execution path (including the
+    Hyro execution-runtime tests) leave INCOMPLETE traces behind, which then
+    make unrelated ``session()`` completeness assertions fail.  Clearing the
+    in-memory buffer between tests keeps those assertions deterministic.  The
+    durable JSONL stream is intentionally untouched by ``reset()``.
+    """
+
+    from backend.runtime.trading_trace import trace_store
+
+    trace_store.reset()
+    yield
+    trace_store.reset()

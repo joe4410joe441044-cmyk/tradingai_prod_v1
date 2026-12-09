@@ -428,6 +428,17 @@ class TradingTraceStore:
         with self._lock:
             return [dict(e) for e in self._events if e["traceId"] == trace_id]
 
+    def reset(self) -> None:
+        """Clear the in-memory trace buffer (test isolation only).
+
+        The durable JSONL stream is deliberately left untouched so a test can
+        never truncate a Production trace file.  Clearing only the in-memory
+        buffer prevents one test module's INCOMPLETE traces from leaking into
+        an unrelated module's ``session()`` completeness assertions.
+        """
+        with self._lock:
+            self._events = []
+
     def trace(self, trace_id: str) -> Optional[dict[str, Any]]:
         events = self.events(trace_id)
         if not events:
