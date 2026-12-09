@@ -45,7 +45,13 @@ def bind_internal_paper_prop_runtime(app, engine, account, read_loss, *, base_di
     path = prop_paper_dedup_path(base_dir)
     app.state.prop_paper_dedup_path = str(path)
     if authority != PROP_PAPER_AUTHORITY:
-        return "NORMAL_PAPER_UNCHANGED"
+        service = getattr(engine, "paper_prop_protection", None) if engine is not None else None
+        if service is None:
+            return "NORMAL_PAPER_UNCHANGED"
+        engine.paper_prop_protection = None
+        if getattr(app.state, "prop_paper_protection", None) is service:
+            app.state.prop_paper_protection = None
+        return "DETACHED_HISTORY_PRESERVED"
     if engine is None or not _paper_context(engine):
         return "NOT_BOUND"
     existing = getattr(app.state, "prop_paper_protection", None)
@@ -53,6 +59,12 @@ def bind_internal_paper_prop_runtime(app, engine, account, read_loss, *, base_di
         if getattr(existing, "dedup_path", None) is None:
             existing.dedup_path = path
         return "ALREADY_BOUND"
-    service = PaperPropProtection(engine, account, read_loss, dedup_path=path)
+    occupied = bool(
+        engine.actual_position or engine.pending_order or engine.paper_orders or engine.paper_fills
+        or engine.trade_history or engine.portfolio.get_positions()
+    )
+    service = PaperPropProtection(
+        engine, account, read_loss, dedup_path=path, late_bind=occupied,
+    )
     app.state.prop_paper_protection = service
     return "BOUND"

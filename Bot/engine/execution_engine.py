@@ -3296,8 +3296,14 @@ class ExecutionEngine:
                     self._trailing_distance_percent()
                 )
 
+                prop_identity = {}
+                if protection is not None and protection.note_subject_entry(paper_order_id):
+                    prop_identity = {
+                        "paperPropAccountId": protection.account.account_id,
+                        "paperPropGeneration": protection.generation,
+                    }
                 self.actual_position = {
-                    **({"paperPropAccountId": protection.account.account_id} if protection is not None else {}),
+                    **prop_identity,
                     "state": "OPEN",
 
                     "side": order["side"],
@@ -3728,6 +3734,7 @@ class ExecutionEngine:
         account_id = position_before.get("paperPropAccountId") if isinstance(position_before, dict) else None
         bound_id = getattr(getattr(protection, "account", None), "account_id", None)
         if (protection is None or not account_id or account_id != bound_id
+                or position_before.get("paperPropGeneration") != getattr(protection, "generation", None)
                 or self.mode != "paper" or self.config.get("dry_run") is not True
                 or self.exchange is not None or pnl is None):
             return

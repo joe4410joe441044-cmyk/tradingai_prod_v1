@@ -1,3 +1,5 @@
+const DISPLAY_STATES = ["NOT_APPLIED", "READY", "ACTIVE", "STOPPED", "UNVERIFIED"];
+
 export default function InternalPaperAuthorityStrip({ botStatus = {} }) {
     const rawMode = String(
         botStatus?.executionMode || botStatus?.runtimeMode || botStatus?.mode || "UNKNOWN",
@@ -7,10 +9,8 @@ export default function InternalPaperAuthorityStrip({ botStatus = {} }) {
     const mmApplied = mmCandidate === "ON" || mmCandidate === "OFF" || mmCandidate === "NOT_APPLIED"
         ? mmCandidate
         : "UNKNOWN";
-    const paperCandidate = botStatus?.propPaperProtectionStatus;
-    const paperProtection = ["NOT_APPLIED", "ACTIVE", "INACTIVE", "BLOCKED", "UNKNOWN"].includes(paperCandidate)
-        ? paperCandidate
-        : "NOT_APPLIED";
+    const paperCandidate = botStatus?.protectionDisplayStatus;
+    const paperProtection = DISPLAY_STATES.includes(paperCandidate) ? paperCandidate : "NOT_APPLIED";
 
     return (
         <section className="semantic-card as-card clear" data-testid="internal-paper-authority">
@@ -25,7 +25,7 @@ export default function InternalPaperAuthorityStrip({ botStatus = {} }) {
                 <div><dt>HYRO_CONNECTION_STATUS</dt><dd data-hyro-connection="UNVERIFIED">UNVERIFIED</dd></div>
                 <div><dt>PROP_LIVE_PROTECTION_STATUS</dt><dd data-prop-live-protection="NOT_APPLIED">NOT_APPLIED</dd></div>
             </dl>
-            <p>Hyro接続が未確認のときはUNVERIFIEDです。PROP LIVE保護はNOT_APPLIEDです。この表示はNORMALの資金管理ルールをPROPへ適用しません。</p>
+            <p>保存済み設定だけではACTIVEになりません。Hyro接続が未確認のときはUNVERIFIEDです。PROP LIVE保護はNOT_APPLIEDです。</p>
         </section>
     );
 }

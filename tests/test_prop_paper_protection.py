@@ -378,8 +378,17 @@ def test_judged_close_is_not_stopped_again_after_process_restart(pilot, tmp_path
     assert service.evaluate()["stopRules"] == ("PER_TRADE",)
     engine.paper_prop_protection = None
     restored = PaperPropProtection(engine, service.account, service.read_loss, clock=lambda: clock[0], dedup_path=service.dedup_path)
-    state = _apply_per_trade(restored, ProtectionBand(D("4.50"), D("4.05"), D("0.50"), True, False))
-    assert "PER_TRADE" not in state["stopRules"]
+    assert restored.loaded_from_disk is True
+    state = _apply_per_trade(
+        restored, ProtectionBand(D("4.50"), D("4.05"), D("0.50"), True, False), revision=restored.revision,
+    )
+    assert state["stopRules"] == ("PER_TRADE",)
+    assert state["protectionDisplayStatus"] == "STOPPED"
+    resumed = restored.restart(restored.account.account_id, restored.revision)
+    assert "PER_TRADE" not in resumed["stopRules"]
+    assert "close-once" in restored.judged_trade_ids
+    observe("1000", closed_trades=(hit,))
+    assert "PER_TRADE" not in restored.evaluate()["stopRules"]
     nxt = PaperPropClosedTrade("close-after-restart", "isolated-paper", clock[0], D("45"), True)
     observe("1000", closed_trades=(hit, nxt))
     assert restored.evaluate()["stopRules"] == ("PER_TRADE",)

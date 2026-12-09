@@ -16,6 +16,10 @@ test("internal paper authority is visible and does not claim a Hyro connection",
     ]) {
         assert.match(strip, new RegExp(label));
     }
+    for (const state of ["NOT_APPLIED", "READY", "ACTIVE", "STOPPED", "UNVERIFIED"]) {
+        assert.match(strip, new RegExp(state));
+    }
+    assert.match(strip, /protectionDisplayStatus/);
     assert.match(strip, /data-hyro-connection="UNVERIFIED"/);
     assert.match(strip, /data-prop-live-protection="NOT_APPLIED"/);
     assert.match(strip, /HyroTrader口座ではありません/);

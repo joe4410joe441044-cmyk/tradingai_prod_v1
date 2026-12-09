@@ -119,7 +119,7 @@ def test_settled_internal_close_stops_once_and_survives_restart(tmp_path):
         restarted_engine, account, lambda: snapshots[0],
         clock=lambda: clock[0], dedup_path=prop_paper_dedup_path(tmp_path),
     )
-    assert restarted.dedup_persistence == "RESTORED"
+    assert restarted.loaded_from_disk is True
     assert trade_id in restarted.judged_trade_ids
     day = clock[0].replace(hour=0, minute=0, second=0, microsecond=0)
     snapshots[0] = PaperPropLoss(

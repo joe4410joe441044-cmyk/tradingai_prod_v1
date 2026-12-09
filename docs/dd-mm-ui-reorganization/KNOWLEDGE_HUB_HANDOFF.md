@@ -466,3 +466,30 @@ Dashboard and Account Status render trading mode, MM status, paper protection, H
 `ORIGIN_MAIN_PUSH=NOT_DONE`
 
 `PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+## Safe late binding 2026-12-09
+
+`TASK_ID=TRADINGAI-DD-PROP-PAPER-SAFE-LATE-BINDING-1`
+
+`APPROVED_DESIGN=SAFE_LATE_BINDING`
+
+The dedicated flat-engine refusal stays. An occupied internal paper engine binds only when late binding is explicit. `bind_internal_paper_prop_runtime` sets that path when the engine already has history, orders, fills, or a position. A pending order still refuses with `LATE_BIND_PENDING_ORDER`.
+
+On first attach, existing trade, fill, and order ids are excluded. Open position ids are pre-existing. They are not judged as new per-trade subjects. Their normal close and emergency close stay available. Entries after the bind are stamped with the protection generation and account id, and only a matching close is judged.
+
+Daily and maximum loss keep the equity baseline. Late binding does not zero past PnL. Per-trade judges only confirmed closes of post-activation entries. OFF and 0 stay disabled.
+
+Persistence schema `prop-paper-late-binding-v1` stores the bind time, generation, excluded ids, pre-existing ids, subject ids, judged ids, stop state, and operator resume revision. A new process restores the stop until operator restart. Corrupt JSON stays corrupt and the service reports `UNVERIFIED`. An account mismatch does not overwrite the file. NORMAL authority detaches the service and keeps the file. Rebind restores the same generation and history.
+
+Display states are `NOT_APPLIED`, `READY`, `ACTIVE`, `STOPPED`, and `UNVERIFIED`, taken from `protectionDisplayStatus`. A saved setting alone is not ACTIVE. Hyro stays `UNVERIFIED`. PROP live stays `NOT_APPLIED`.
+
+Isolated tests passed: late binding, internal runtime, paper protection, runtime binding, and the paper pipeline (37). Frontend source tests passed (55). Scratch build `/tmp/dd-late-bind-ui-20261209` (`index-DNHNkFSf.js`) was not installed.
+
+Production was not restarted, not bound, and not deployed. Observed symlinks at this note: backend `dc-runtime-timeout-7ccd265-20261209`, frontend `dc-production-ui-ff1fb3a-20261209`. Those belong to other workstreams. Canonical checkout HEAD was `9f6ba7c` and its dirty Work AA files were left as they were.
+
+`ORIGIN_MAIN_PUSH=NOT_DONE`
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+`REAL_ORDER_EXECUTED=NO`
+
