@@ -1,0 +1,1365 @@
+import { useEffect, useState } from "react";
+
+import {
+    cancelTask,
+    getAgentRuntimeStatus,
+    getAgentStatus,
+    getBcIngestionStatus,
+    getBudgetStatus,
+    getDevelopmentCommandOverview,
+    getDevelopmentTasks,
+    getHandoff,
+    getRuntimeEvidence,
+    getRuntimeReconciliation,
+    getRuntimeSweep,
+    getSandboxAcceptance,
+    getTasks,
+    getWorkstreamCoordination,
+    getRealAgentAcceptance,
+    getOperatorApprovalStatus,
+} from "../../api/developmentCommandClient";
+
+const STATUS_LABEL = {
+    READ_ONLY: "READ ONLY",
+};
+
+const TASK_STATUS_BADGE = {
+    COMPLETED: "dc-badge dc-badge--ok",
+    RUNNING: "dc-badge dc-badge--warning",
+    QUEUED: "dc-badge dc-badge--warning",
+    CREATED: "dc-badge dc-badge--neutral",
+    FAILED: "dc-badge dc-badge--error",
+    BLOCKED: "dc-badge dc-badge--muted",
+    CANCELLED: "dc-badge dc-badge--muted",
+    APPROVAL_REQUIRED: "dc-badge dc-badge--warning",
+    RECOVERY_PENDING: "dc-badge dc-badge--warning",
+};
+
+function taskStatusBadgeClass(status) {
+    return TASK_STATUS_BADGE[status] || "dc-badge dc-badge--neutral";
+}
+
+function statusBadgeClass(value) {
+    if (value === "READ_ONLY") return "dc-badge dc-badge--neutral";
+    if (value === "UNKNOWN") return "dc-badge dc-badge--unknown";
+    if (value === "NOT_DEPLOYED" || value === "NOT_APPLIED") return "dc-badge dc-badge--muted";
+    if (value === "PARTIAL" || value === "IN_PROGRESS") return "dc-badge dc-badge--warning";
+    if (value === "IMPLEMENTED" || value === true) return "dc-badge dc-badge--ok";
+    if (value === "PASS" || value === "DENIED") return "dc-badge dc-badge--ok";
+    if (value === "FAIL") return "dc-badge dc-badge--error";
+    if (value === "BLOCKED") return "dc-badge dc-badge--muted";
+    return "dc-badge dc-badge--neutral";
+}
+
+function formatDuration(ms) {
+    if (ms === null || ms === undefined) return "—";
+    if (ms < 1000) return `${ms}ms`;
+    return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function Section({ title, children, defaultOpen = false }) {
+    const [open, setOpen] = useState(defaultOpen);
+    return (
+        <details className="dc-section" open={open} onToggle={(e) => setOpen(e.target.open)}>
+            <summary className="dc-section__summary">{title}</summary>
+            <div className="dc-section__body">{children}</div>
+        </details>
+    );
+}
+
+function Overview({ data }) {
+    const git = data?.git || {};
+    const taskCounts = data?.taskCounts;
+    const runtime = data?.agentRuntimeStatus ?? "UNKNOWN";
+    return (
+        <div className="dc-overview">
+            <div className="dc-overview__chips">
+                <span className={statusBadgeClass(data?.mode)}>
+                    {STATUS_LABEL[data?.mode] ?? data?.mode ?? "UNKNOWN"}
+                </span>
+                <span className="dc-badge dc-badge--neutral">
+                    Workstreams: {data?.counts?.workstreams ?? 0}
+                </span>
+                <span className="dc-badge dc-badge--neutral">
+                    Integrations: {data?.counts?.integrations ?? 0}
+                </span>
+                <span className="dc-badge dc-badge--neutral">
+                    Git: {git.branch ?? "UNKNOWN"} @ {git.worktreeHead ?? "UNKNOWN"}
+                </span>
+            </div>
+            <dl className="dc-kv">
+                <div className="dc-kv__row"><dt>Active tasks</dt><dd>{taskCounts?.active ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Pending tasks</dt><dd>{taskCounts?.pending ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Completed tasks</dt><dd>{taskCounts?.completed ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Blocked tasks</dt><dd>{taskCounts?.blocked ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Agent runtime</dt><dd><span className={statusBadgeClass(runtime)}>{runtime}</span></dd></div>
+            </dl>
+            <p className="dc-overview__meta">
+                Generated: {data?.generatedAt ?? "UNKNOWN"} · Production verified:{" "}
+                {data?.productionVerified === true ? "YES" : "NO"}
+            </p>
+        </div>
+    );
+}
+
+function Workstreams({ workstreams }) {
+    if (!Array.isArray(workstreams) || workstreams.length === 0) {
+        return <p className="dc-empty">No workstreams registered.</p>;
+    }
+    return (
+        <table className="dc-table">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Responsibility</th>
+                    <th>Branch</th>
+                    <th>Impl</th>
+                    <th>Production</th>
+                </tr>
+            </thead>
+            <tbody>
+                {workstreams.map((w) => (
+                    <tr key={w.workstreamId}>
+                        <td className="dc-monospace">{w.workstreamId}</td>
+                        <td>{w.responsibility}</td>
+                        <td className="dc-monospace">{w.branch}</td>
+                        <td>
+                            <span className={statusBadgeClass(w.implementationStatus)}>
+                                {w.implementationStatus}
+                            </span>
+                        </td>
+                        <td>
+                            <span className={statusBadgeClass(w.productionStatus)}>
+                                {w.productionStatus}
+                            </span>
+                        </td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    );
+}
+
+function Integrations({ integrations }) {
+    if (!Array.isArray(integrations) || integrations.length === 0) {
+        return <p className="dc-empty">No integrations mapped.</p>;
+    }
+    return (
+        <table className="dc-table">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Source → Target</th>
+                    <th>Runtime</th>
+                    <th>Owner</th>
+                </tr>
+            </thead>
+            <tbody>
+                {integrations.map((i) => (
+                    <tr key={i.integrationId}>
+                        <td className="dc-monospace">{i.integrationId}</td>
+                        <td>{i.source} → {i.target}</td>
+                        <td>
+                            <span className={statusBadgeClass(i.runtimeStatus)}>{i.runtimeStatus}</span>
+                        </td>
+                        <td>{i.ownerWorkstream ?? "UNKNOWN"}</td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    );
+}
+
+function Knowledge({ knowledgeHub }) {
+    const kh = knowledgeHub || {};
+    const entries = Object.entries(kh).filter(([k]) => k !== "store");
+    return (
+        <div>
+            <p className="dc-overview__meta">
+                Store: <span className="dc-monospace">{kh.store ?? "UNKNOWN"}</span>
+            </p>
+            <dl className="dc-kv">
+                {entries.map(([k, v]) => (
+                    <div className="dc-kv__row" key={k}>
+                        <dt>{k}</dt>
+                        <dd><span className={statusBadgeClass(v)}>{String(v)}</span></dd>
+                    </div>
+                ))}
+            </dl>
+        </div>
+    );
+}
+
+function ChatgptBridge({ chatgptBridge }) {
+    const cb = chatgptBridge || {};
+    const entries = Object.entries(cb);
+    return (
+        <div>
+            <dl className="dc-kv">
+                {entries.map(([k, v]) => (
+                    <div className="dc-kv__row" key={k}>
+                        <dt>{k}</dt>
+                        <dd><span className={statusBadgeClass(v)}>{String(v)}</span></dd>
+                    </div>
+                ))}
+            </dl>
+            <p className="dc-overview__meta">
+                AI COMMAND CHAT (conversation) is not implemented yet. This section
+                reports the ChatGPT bridge feasibility only; it does not provide a live
+                chat.
+            </p>
+        </div>
+    );
+}
+
+function AgentExecutionStatus() {
+    const [status, setStatus] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getAgentStatus()
+            .then((body) => { if (active) setStatus(body); })
+            .catch((err) => { if (active) setError(err?.message || "Agent status unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!status) return <p className="dc-empty">Loading…</p>;
+
+    const sandbox = status.SANDBOX || {};
+    const gate = status.AGENT_EXECUTION_GATE || {};
+    const policy = status.SANDBOX_POLICY || {};
+    const realGate = status.REAL_AGENT_GATE || {};
+    const isolated = sandbox.full_write_isolation === true;
+    const allowed = gate.AGENT_EXECUTION_ALLOWED === true;
+    const realEnabled = realGate.REAL_AGENT_GATE === "ENABLED";
+    const blocking = realGate.BLOCKING_CONDITIONS || gate.BLOCKING_CONDITIONS || policy.blocking_conditions || [];
+
+    return (
+        <div>
+            <dl className="dc-kv">
+                <div className="dc-kv__row">
+                    <dt>AGENT EXECUTION STATUS</dt>
+                    <dd>
+                        <span className={allowed ? "dc-badge dc-badge--ok" : "dc-badge dc-badge--muted"}>
+                            {allowed ? "ALLOWED" : "BLOCKED"}
+                        </span>
+                    </dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>REAL AGENT GATE</dt>
+                    <dd>
+                        <span className={realEnabled ? "dc-badge dc-badge--ok" : "dc-badge dc-badge--muted"}>
+                            {realGate.REAL_AGENT_GATE || "BLOCKED"}
+                        </span>
+                    </dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>SANDBOX STATUS</dt>
+                    <dd>
+                        <span className={isolated ? "dc-badge dc-badge--ok" : "dc-badge dc-badge--warning"}>
+                            {isolated ? "OS-ISOLATED" : "NOT OS-ISOLATED"}
+                        </span>
+                    </dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>Sandbox backend</dt>
+                    <dd className="dc-monospace">{policy.backend || gate.SANDBOX_BACKEND || "none"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>OpenCode</dt>
+                    <dd className="dc-monospace">{status.OPENCODE_INSTALLED ? `installed ${status.OPENCODE_VERSION}` : "absent"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>Full write isolation</dt>
+                    <dd><span className={statusBadgeClass(isolated)}>{String(isolated)}</span></dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>Paid execution</dt>
+                    <dd><span className="dc-badge dc-badge--warning">APPROVAL_REQUIRED</span></dd>
+                </div>
+            </dl>
+            {blocking.length > 0 && (
+                <div>
+                    <p className="dc-overview__meta">BLOCKING CONDITIONS:</p>
+                    <ul className="dc-empty">
+                        {blocking.map((b, idx) => (
+                            <li key={idx}><span className="dc-badge dc-badge--warning">{b}</span></li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+            {(sandbox.notes || []).map((n, idx) => (
+                <p className="dc-overview__meta" key={idx}>{n}</p>
+            ))}
+        </div>
+    );
+}
+
+function AgentRuntimeStatus() {
+    const [runtime, setRuntime] = useState(null);
+    const [budget, setBudget] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        Promise.all([getAgentRuntimeStatus(), getBudgetStatus()])
+            .then(([r, b]) => {
+                if (!active) return;
+                setRuntime(r);
+                setBudget(b);
+                setError(null);
+            })
+            .catch((err) => {
+                if (active) setError(err?.message || "Runtime/budget status unavailable.");
+            });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!runtime || !budget) return <p className="dc-empty">Loading…</p>;
+
+    const runtimeAcc = runtime.runtime_acceptance || {};
+    const probes = runtime.probes || [];
+    const policy = budget.policy || {};
+    const verdict = budget.verdict || {};
+    const summary = budget.summary || {};
+
+    const totalActual = typeof summary.total_actual_cost_usd === "number"
+        ? `$${summary.total_actual_cost_usd.toFixed(4)}`
+        : "—";
+
+    return (
+        <div>
+            <dl className="dc-kv">
+                <div className="dc-kv__row">
+                    <dt>AGENT RUNTIME STATUS</dt>
+                    <dd><span className={statusBadgeClass(runtimeAcc.runtime_acceptance)}>{runtimeAcc.runtime_acceptance || "UNKNOWN"}</span></dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>CREDENTIAL SCOPE STATUS</dt>
+                    <dd><span className={statusBadgeClass(runtimeAcc.credential_scope_acceptance)}>{runtimeAcc.credential_scope_acceptance || "UNKNOWN"}</span></dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>BUDGET ENFORCEMENT STATUS</dt>
+                    <dd><span className={statusBadgeClass(verdict.budget_enforcement_acceptance)}>{verdict.budget_enforcement_acceptance || "UNKNOWN"}</span></dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>API PROVIDER</dt>
+                    <dd className="dc-monospace">{policy.provider || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>API MODEL</dt>
+                    <dd className="dc-monospace">{policy.model || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>TASK BUDGET (cap)</dt>
+                    <dd className="dc-monospace">{policy.max_cost_usd != null ? `$${policy.max_cost_usd}` : "UNSET"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>ESTIMATED COST</dt>
+                    <dd className="dc-monospace">— (no run yet)</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>ACTUAL COST</dt>
+                    <dd className="dc-monospace">{totalActual}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>REMAINING BUDGET</dt>
+                    <dd className="dc-monospace">{policy.max_cost_usd != null ? `$${policy.max_cost_usd}` : "UNSET"}</dd>
+                </div>
+            </dl>
+            <p className="dc-overview__meta">
+                Enforcement tier: <span className="dc-monospace">{verdict.tier || "NONE"}</span>{" "}
+                (hard-enforced cost: {verdict.cost_hard_enforced ? "YES" : "NO"})
+            </p>
+            <table className="dc-table">
+                <thead>
+                    <tr><th>Runtime probe</th><th>Verdict</th></tr>
+                </thead>
+                <tbody>
+                    {probes.map((p) => (
+                        <tr key={p.name}>
+                            <td className="dc-monospace">{p.name}</td>
+                            <td><span className={statusBadgeClass(p.verdict)}>{p.verdict}</span></td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function WorkstreamCoordination() {
+    const [coord, setCoord] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getWorkstreamCoordination()
+            .then((body) => { if (active) setCoord(body); })
+            .catch((err) => { if (active) setError(err?.message || "Coordination unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!coord) return <p className="dc-empty">Loading…</p>;
+
+    const roles = coord.workstream_roles || [];
+    const handoffs = coord.cc_ff02_handoffs || [];
+    const knowledge = coord.ff02_knowledge;
+    const ff02 = coord.ff02_integration_completion || "UNKNOWN";
+
+    return (
+        <div>
+            <p className="dc-overview__meta">
+                Cross-workstream mutation:{" "}
+                <span className="dc-badge dc-badge--muted">{coord.cross_workstream_mutation_policy || "DENIED_WITHOUT_HANDOFF"}</span>
+                {" "}· FF② integration:{" "}
+                <span className={statusBadgeClass(ff02)}>{ff02}</span>
+            </p>
+            <table className="dc-table">
+                <thead>
+                    <tr><th>Workstream</th><th>Role</th></tr>
+                </thead>
+                <tbody>
+                    {roles.map((r) => (
+                        <tr key={r.workstream_id}>
+                            <td className="dc-monospace">{r.workstream_id}</td>
+                            <td className="dc-monospace">{r.role}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {knowledge && (
+                <>
+                    <p className="dc-overview__meta">{knowledge.reference_id}</p>
+                    <dl className="dc-kv">
+                        {Object.entries(knowledge.evidence_status).map(([label, value]) => (
+                            <div className="dc-kv__row" key={label}>
+                                <dt>{label}</dt>
+                                <dd><span className={statusBadgeClass(value)}>{value}</span></dd>
+                            </div>
+                        ))}
+                    </dl>
+                    <h4 className="dc-subheading">FF② dependencies</h4>
+                    <ul>
+                        {knowledge.dependencies.map(({ owner, scope }) => (
+                            <li key={owner}><strong>{owner}</strong> {scope}</li>
+                        ))}
+                    </ul>
+                    <h4 className="dc-subheading">Unresolved authority and integration</h4>
+                    <ul>
+                        {knowledge.unresolved.map((item) => <li key={item}>{item}</li>)}
+                    </ul>
+                    <h4 className="dc-subheading">Production UI policy</h4>
+                    <dl className="dc-kv">
+                        {Object.entries(knowledge.production_ui_policy).map(([label, value]) => (
+                            <div className="dc-kv__row" key={label}>
+                                <dt>{label}</dt><dd className="dc-monospace">{value}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                </>
+            )}
+            <p className="dc-overview__meta">CC → FF② HANDOFFS:</p>
+            <table className="dc-table">
+                <thead>
+                    <tr><th>Source</th><th>Target</th><th>State</th><th>Note</th></tr>
+                </thead>
+                <tbody>
+                    {handoffs.map((h, idx) => (
+                        <tr key={idx}>
+                            <td className="dc-monospace">{h.source_workstream}</td>
+                            <td className="dc-monospace">{h.target_workstream}</td>
+                            <td><span className={statusBadgeClass(h.state)}>{h.state}</span></td>
+                            <td>{h.note}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function RealAgentAcceptance() {
+    const [status, setStatus] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getRealAgentAcceptance()
+            .then((body) => { if (active) setStatus(body); })
+            .catch((err) => { if (active) setError(err?.message || "Real agent acceptance unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!status) return <p className="dc-empty">Loading…</p>;
+
+    const readiness = status.readiness || {};
+    const budget = status.budget || {};
+    const blocking = status.blocking || [];
+    const realStatus = status.REAL_AGENT_STATUS || "UNKNOWN";
+
+    return (
+        <div>
+            <dl className="dc-kv">
+                <div className="dc-kv__row">
+                    <dt>REAL AGENT STATUS</dt>
+                    <dd>
+                        <span className={realStatus === "ENABLED" ? "dc-badge dc-badge--ok" : "dc-badge dc-badge--warning"}>
+                            {realStatus}
+                        </span>
+                    </dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>REAL AGENT GATE</dt>
+                    <dd className="dc-monospace">{status.REAL_AGENT_GATE || "BLOCKED"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>API PROVIDER</dt>
+                    <dd className="dc-monospace">{budget.provider || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>API MODEL</dt>
+                    <dd className="dc-monospace">{budget.model || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>BUDGET EXECUTION PATH</dt>
+                    <dd className="dc-monospace">{budget.execution_path || "UNVERIFIED"}</dd>
+                </div>
+            </dl>
+            <p className="dc-overview__meta">READINESS:</p>
+            <table className="dc-table">
+                <thead>
+                    <tr><th>Condition</th><th>State</th></tr>
+                </thead>
+                <tbody>
+                    {Object.entries(readiness).map(([k, v]) => (
+                        <tr key={k}>
+                            <td className="dc-monospace">{k}</td>
+                            <td><span className={statusBadgeClass(v)}>{v}</span></td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {blocking.length > 0 && (
+                <div>
+                    <p className="dc-overview__meta">BLOCKING CONDITIONS:</p>
+                    <ul className="dc-empty">
+                        {blocking.map((b, idx) => (
+                            <li key={idx}><span className="dc-badge dc-badge--warning">{b}</span></li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function OperatorApproval() {
+    const [status, setStatus] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getOperatorApprovalStatus()
+            .then((body) => { if (active) setStatus(body); })
+            .catch((err) => { if (active) setError(err?.message || "Operator approval unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!status) return <p className="dc-empty">Loading…</p>;
+
+    const approval = status.APPROVAL || {};
+    const approvalStatus = status.OPERATOR_APPROVAL_STATUS || "NONE";
+    const realStatus = status.REAL_AGENT_STATUS || "UNKNOWN";
+
+    const approvalBadge =
+        approvalStatus === "APPROVAL_GRANTED"
+            ? "dc-badge dc-badge--ok"
+            : approvalStatus === "APPROVAL_CONSUMED"
+                ? "dc-badge dc-badge--muted"
+                : approvalStatus === "APPROVAL_REJECTED"
+                    ? "dc-badge dc-badge--error"
+                    : "dc-badge dc-badge--warning";
+
+    return (
+        <div>
+            <dl className="dc-kv">
+                <div className="dc-kv__row">
+                    <dt>REAL AGENT STATUS</dt>
+                    <dd>
+                        <span className={realStatus === "ENABLED" ? "dc-badge dc-badge--ok" : "dc-badge dc-badge--warning"}>
+                            {realStatus}
+                        </span>
+                    </dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>TASK ID</dt>
+                    <dd className="dc-monospace">{status.TASK_ID || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>OPERATOR APPROVAL</dt>
+                    <dd><span className={approvalBadge}>{approvalStatus}</span></dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>APPROVAL SCOPE</dt>
+                    <dd>{approval.APPROVED_EXECUTION_SCOPE || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>BUDGET ENFORCEMENT</dt>
+                    <dd className="dc-monospace">{status.BUDGET_ENFORCEMENT_STATUS || "BLOCKED"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>CREDENTIAL SCOPE</dt>
+                    <dd className="dc-monospace">{status.CREDENTIAL_SCOPE_STATUS || "BLOCKED"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>AGENT PROVIDER</dt>
+                    <dd className="dc-monospace">{status.AGENT_PROVIDER || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>AGENT MODEL</dt>
+                    <dd className="dc-monospace">{status.AGENT_MODEL || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>EXECUTION STATUS</dt>
+                    <dd className="dc-monospace">{status.EXECUTION_STATUS || "NOT_RUN"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>AUDIT RESULT</dt>
+                    <dd className="dc-monospace">{status.AUDIT_RESULT || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>COST STATUS</dt>
+                    <dd className="dc-monospace">{status.COST_STATUS || "ESTIMATE_UNAVAILABLE"}</dd>
+                </div>
+                {approval.APPROVED_AT && (
+                    <div className="dc-kv__row">
+                        <dt>APPROVED AT</dt>
+                        <dd className="dc-monospace">{approval.APPROVED_AT}</dd>
+                    </div>
+                )}
+                {approval.EXPIRES_AT && (
+                    <div className="dc-kv__row">
+                        <dt>EXPIRES AT</dt>
+                        <dd className="dc-monospace">{approval.EXPIRES_AT}</dd>
+                    </div>
+                )}
+            </dl>
+            {status.BLOCKING_CONDITIONS?.includes("OPERATOR_AUTHORIZATION") && (
+                <p className="dc-overview__meta">
+                    An operator must grant a one-time approval for this task and its execution scope.
+                </p>
+            )}
+            {status.BLOCKING_CONDITIONS?.includes("BUDGET_ENFORCEMENT_ACCEPTANCE") && (
+                <p className="dc-overview__meta">
+                    Configure and verify an enforced request and spending limit before authorizing a paid run.
+                </p>
+            )}
+            {status.BLOCKING_CONDITIONS?.includes("CREDENTIAL_SCOPE_ACCEPTANCE") && (
+                <p className="dc-overview__meta">
+                    Configure a dedicated DC agent credential reference with access limited to the approved provider.
+                </p>
+            )}
+            {status.BLOCKING_REASON && (
+                <p className="dc-overview__meta">
+                    BLOCKING: <span className="dc-badge dc-badge--warning">{status.BLOCKING_REASON}</span>
+                </p>
+            )}
+        </div>
+    );
+}
+
+function SandboxAcceptance() {
+    const [acc, setAcc] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getSandboxAcceptance()
+            .then((body) => { if (active) setAcc(body); })
+            .catch((err) => { if (active) setError(err?.message || "Sandbox acceptance unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!acc) return <p className="dc-empty">Loading…</p>;
+
+    const probes = acc.probes || [];
+    return (
+        <div>
+            <p className="dc-overview__meta">
+                OS isolation:{" "}
+                <span className={statusBadgeClass(acc.os_isolation)}>{acc.os_isolation}</span>
+            </p>
+            <table className="dc-table">
+                <thead>
+                    <tr><th>Probe</th><th>Verdict</th><th>Security boundary</th></tr>
+                </thead>
+                <tbody>
+                    {probes.map((p) => (
+                        <tr key={p.name}>
+                            <td className="dc-monospace">{p.name}</td>
+                            <td><span className={statusBadgeClass(p.verdict)}>{p.verdict}</span></td>
+                            <td>{p.security_boundary ? "OS-enforced" : "not enforced"}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function RuntimeEvidence() {
+    const [ev, setEv] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getRuntimeEvidence()
+            .then((body) => { if (active) setEv(body); })
+            .catch((err) => { if (active) setError(err?.message || "Runtime evidence unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!ev) return <p className="dc-empty">Loading…</p>;
+
+    const items = ev.integrations || [];
+    const inst = ev.runtimeInstance || {};
+
+    return (
+        <div>
+            <p className="dc-overview__meta">
+                Runtime: {inst.runtimeInstanceId ? `${inst.runtimeInstanceId} (${inst.status}, ${inst.execution_mode})` : "UNKNOWN"}
+                {" "}· Auth: {ev.authStatus ?? "UNKNOWN"} · LAST VERIFIED: {ev.generatedAt ?? "UNKNOWN"}
+            </p>
+            <table className="dc-table">
+                <thead>
+                    <tr><th>ID</th><th>Source → Target</th><th>Runtime</th><th>Note</th></tr>
+                </thead>
+                <tbody>
+                    {items.map((i) => (
+                        <tr key={i.INTEGRATION_ID}>
+                            <td className="dc-monospace">{i.INTEGRATION_ID}</td>
+                            <td>{i.SOURCE_TAB} → {i.TARGET_TAB}</td>
+                            <td><span className={statusBadgeClass(i.RUNTIME_STATUS)}>{i.RUNTIME_STATUS}</span></td>
+                            <td>{i.RUNTIME_NOTE}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function RuntimeSweep() {
+    const [sweep, setSweep] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getRuntimeSweep()
+            .then((body) => { if (active) setSweep(body); })
+            .catch((err) => { if (active) setError(err?.message || "Runtime sweep unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!sweep) return <p className="dc-empty">Loading…</p>;
+
+    const items = sweep.integrations || [];
+    const unregistered = sweep.unregisteredPriorityPairings || [];
+    const unknown = items.filter((i) => i.RUNTIME_STATUS === "UNKNOWN");
+
+    return (
+        <div>
+            <p className="dc-overview__meta">
+                LAST VERIFIED: {sweep.verifiedAt ?? "UNKNOWN"} · Runtime UNKNOWN items: {unknown.length}
+            </p>
+            <table className="dc-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Source → Target</th>
+                        <th>Contract</th>
+                        <th>Runtime</th>
+                        <th>Production</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {items.map((i) => (
+                        <tr key={i.INTEGRATION_ID}>
+                            <td className="dc-monospace">{i.INTEGRATION_ID}</td>
+                            <td>{i.SOURCE} → {i.TARGET}</td>
+                            <td><span className={statusBadgeClass(i.SOURCE_CONTRACT_STATUS)}>{i.SOURCE_CONTRACT_STATUS}</span></td>
+                            <td><span className={statusBadgeClass(i.RUNTIME_STATUS)}>{i.RUNTIME_STATUS}</span></td>
+                            <td><span className={statusBadgeClass(i.PRODUCTION_STATUS)}>{i.PRODUCTION_STATUS}</span></td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {unregistered.length > 0 && (
+                <div>
+                    <p className="dc-overview__meta">Unregistered priority pairings (not in DC-01 registry):</p>
+                    <ul className="dc-empty">
+                        {unregistered.map((u, idx) => (
+                            <li key={idx}>{u.source} ↔ {u.target}</li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function RuntimeReconciliation() {
+    const [rec, setRec] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getRuntimeReconciliation()
+            .then((body) => { if (active) setRec(body); })
+            .catch((err) => { if (active) setError(err?.message || "Runtime reconciliation unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!rec) return <p className="dc-empty">Loading…</p>;
+
+    const rows = rec.reconciled || [];
+    const handoffs = rec.handoffCandidates || [];
+    const counts = rec.counts || {};
+
+    return (
+        <div>
+            <p className="dc-overview__meta">
+                PASS {counts.PASS ?? 0} · PARTIAL {counts.PARTIAL ?? 0} · UNKNOWN {counts.UNKNOWN ?? 0} · NOT_APPLIED {counts.NOT_APPLIED ?? 0}
+            </p>
+            <table className="dc-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Source → Target</th>
+                        <th>Runtime</th>
+                        <th>Cause</th>
+                        <th>Owner</th>
+                        <th>Evidence</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map((r) => (
+                        <tr key={r.INTEGRATION_ID}>
+                            <td className="dc-monospace">{r.INTEGRATION_ID}</td>
+                            <td>{r.SOURCE_COMPONENT} → {r.TARGET_COMPONENT}</td>
+                            <td><span className={statusBadgeClass(r.RUNTIME_STATUS)}>{r.RUNTIME_STATUS}</span></td>
+                            <td><span className="dc-badge dc-badge--warning">{r.CAUSE}</span></td>
+                            <td>{r.OWNER_WORKSTREAM}</td>
+                            <td>{r.DETAIL}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {handoffs.length > 0 && (
+                <div>
+                    <h4 className="dc-subheading">HANDOFF CANDIDATES (OWNER WORKSTREAM)</h4>
+                    <table className="dc-table">
+                        <thead>
+                            <tr><th>ID</th><th>Owner</th><th>Priority</th><th>Problem</th><th>Recommended fix</th></tr>
+                        </thead>
+                        <tbody>
+                            {handoffs.map((h) => (
+                                <tr key={h.INTEGRATION_ID}>
+                                    <td className="dc-monospace">{h.INTEGRATION_ID}</td>
+                                    <td>{h.OWNER_WORKSTREAM}</td>
+                                    <td><span className={statusBadgeClass(h.PRIORITY)}>{h.PRIORITY}</span></td>
+                                    <td>{h.PROBLEM}</td>
+                                    <td>{h.RECOMMENDED_FIX}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function BcIngestionStatus() {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getBcIngestionStatus()
+            .then((body) => { if (active) setData(body); })
+            .catch((err) => { if (active) setError(err?.message || "BC ingestion status unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!data) return <p className="dc-empty">Loading…</p>;
+
+    return (
+        <div>
+            <dl className="dc-kv">
+                <div className="dc-kv__row">
+                    <dt>BC TEST INGESTION</dt>
+                    <dd>
+                        <span className={data.exists ? "dc-badge dc-badge--ok" : "dc-badge dc-badge--muted"}>
+                            {data.exists ? `${data.recordCount} record(s) ingested` : "NOT YET RUN"}
+                        </span>
+                    </dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>Test store</dt>
+                    <dd className="dc-monospace">{data.testStorePath ?? "UNKNOWN"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>PRODUCTION IMPORT</dt>
+                    <dd><span className="dc-badge dc-badge--muted">NOT_EXECUTED</span></dd>
+                </div>
+            </dl>
+            <p className="dc-overview__meta">
+                The DC→BC adapter ingests DELIVERED handoff events into this isolated
+                test store only. The Production Knowledge Store is never written.
+            </p>
+        </div>
+    );
+}
+
+function HandoffStatus() {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getHandoff()
+            .then((body) => { if (active) setData(body); })
+            .catch((err) => { if (active) setError(err?.message || "Handoff status unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!data) return <p className="dc-empty">Loading…</p>;
+
+    const counts = data.counts || {};
+    const events = data.events || [];
+    const delivery = data.delivery || {};
+    const failed = (events || []).filter((e) => e.status === "BLOCKED");
+
+    return (
+        <div>
+            <dl className="dc-kv">
+                <div className="dc-kv__row"><dt>KNOWLEDGE HANDOFF STATUS</dt>
+                    <dd>
+                        <span className="dc-badge dc-badge--neutral">
+                            {counts.TOTAL ?? 0} events
+                        </span>
+                    </dd>
+                </div>
+                <div className="dc-kv__row"><dt>PENDING EVENTS</dt><dd>{counts.PENDING ?? 0}</dd></div>
+                <div className="dc-kv__row"><dt>DELIVERED EVENTS</dt><dd>{counts.DELIVERED ?? 0}</dd></div>
+                <div className="dc-kv__row"><dt>BLOCKED EVENTS</dt><dd>{counts.BLOCKED ?? 0}</dd></div>
+                <div className="dc-kv__row">
+                    <dt>DELIVERY STATUS</dt>
+                    <dd>
+                        <span className="dc-badge dc-badge--neutral">
+                            {delivery.deliveredCount ?? 0} delivered to DC staging store
+                        </span>
+                    </dd>
+                </div>
+            </dl>
+            {failed.length > 0 && (
+                <p className="dc-error" role="alert">
+                    FAILED DELIVERY: {failed.length} event(s) BLOCKED (operator retry required).
+                </p>
+            )}
+            {events.length > 0 && (
+                <table className="dc-table">
+                    <thead>
+                        <tr><th>Type</th><th>Task</th><th>Status</th><th>Attempts</th><th>Time</th></tr>
+                    </thead>
+                    <tbody>
+                        {events.map((e) => (
+                            <tr key={e.event_id}>
+                                <td className="dc-monospace">{e.event_type}</td>
+                                <td className="dc-monospace">{e.task_id ? e.task_id.slice(0, 8) : "—"}</td>
+                                <td><span className={statusBadgeClass(e.status)}>{e.status}</span></td>
+                                <td>{e.delivery_attempts ?? 0}</td>
+                                <td>{(e.timestamp || "").slice(11, 19)}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+        </div>
+    );
+}
+
+const CANCELABLE = new Set(["QUEUED", "RUNNING", "CREATED"]);
+
+function phaseBadgeClass(phase) {
+    switch (phase) {
+        case "COMPLETED":
+        case "COMMITTED":
+        case "COMMIT_READY":
+            return "dc-badge dc-badge--ok";
+        case "FAILED":
+        case "BLOCKED":
+            return "dc-badge dc-badge--error";
+        case "APPROVAL_REQUIRED":
+            return "dc-badge dc-badge--warning";
+        case "RUNNING":
+        case "TESTING":
+        case "REPAIRING":
+            return "dc-badge dc-badge--warning";
+        case "CANCELLED":
+            return "dc-badge dc-badge--muted";
+        default:
+            return "dc-badge dc-badge--neutral";
+    }
+}
+
+function DevelopmentTasks() {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        getDevelopmentTasks()
+            .then((body) => { if (active) setData(body); })
+            .catch((err) => { if (active) setError(err?.message || "Development tasks unavailable."); });
+        return () => { active = false; };
+    }, []);
+
+    if (error) return <p className="dc-error" role="alert">{error}</p>;
+    if (!data) return <p className="dc-empty">Loading…</p>;
+
+    const tasks = data.tasks || [];
+    const counts = data.counts || {};
+
+    if (tasks.length === 0) {
+        return (
+            <div>
+                <p className="dc-empty">No development tasks. (Operator may create them via the authenticated API.)</p>
+            </div>
+        );
+    }
+
+    return (
+        <div>
+            <p className="dc-overview__meta">
+                {Object.entries(counts).map(([phase, n]) => `${phase}: ${n}`).join(" · ")}
+            </p>
+            <table className="dc-table">
+                <thead>
+                    <tr>
+                        <th>Task ID</th>
+                        <th>Phase</th>
+                        <th>Workstream</th>
+                        <th>Mode</th>
+                        <th>Repairs</th>
+                        <th>Test</th>
+                        <th>Result</th>
+                        <th>Commit</th>
+                        <th>Goal</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {tasks.map((t) => {
+                        const testResults = t.test_results_json || [];
+                        const lastTest = testResults[testResults.length - 1];
+                        return (
+                            <tr key={t.task_id}>
+                                <td className="dc-monospace">{t.task_id ? t.task_id.slice(0, 8) : "—"}</td>
+                                <td><span className={phaseBadgeClass(t.current_phase)}>{t.current_phase}</span></td>
+                                <td>{t.workstream_id ?? "—"}</td>
+                                <td className="dc-monospace">{t.execution_mode ?? "—"}</td>
+                                <td>{t.repair_attempts ?? 0}</td>
+                                <td><span className={statusBadgeClass(lastTest?.VERDICT)}>{lastTest?.VERDICT ?? "—"}</span></td>
+                                <td><span className={statusBadgeClass(t.result_status)}>{t.result_status ?? "—"}</span></td>
+                                <td className="dc-monospace" title={t.commit_hash ?? undefined}>{t.commit_hash?.slice(0, 8) ?? "—"}</td>
+                                <td>{(t.goal || "").slice(0, 60)}</td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+            <p className="dc-overview__meta">
+                Automatic commit is gated (WORKTREE_AUTHORIZED, BASE_COMMIT_MATCH,
+                DIFF_SCOPE, TEST_ACCEPTANCE, OPERATOR_POLICY). Real OPENCODE_AGENT
+                execution stays BLOCKED until the OS sandbox gate is open.
+            </p>
+        </div>
+    );
+}
+
+function TaskTable({ tasks, onCancel, cancelError, detail, onToggleDetail, expandedId }) {
+    if (!Array.isArray(tasks) || tasks.length === 0) {
+        return <p className="dc-empty">No tasks. (Operator may submit READ-ONLY tasks via API.)</p>;
+    }
+    return (
+        <table className="dc-table">
+            <thead>
+                <tr>
+                    <th>Task ID</th>
+                    <th>Type</th>
+                    <th>Status</th>
+                    <th>Started</th>
+                    <th>Duration</th>
+                    <th>Result / Error</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {tasks.map((t) => (
+                    <FragmentRow
+                        key={t.task_id}
+                        task={t}
+                        onCancel={onCancel}
+                        cancelError={cancelError}
+                        detail={detail}
+                        onToggleDetail={onToggleDetail}
+                        expanded={expandedId === t.task_id}
+                    />
+                ))}
+            </tbody>
+        </table>
+    );
+}
+
+function FragmentRow({ task, onCancel, cancelError, detail, onToggleDetail, expanded }) {
+    const started = task.started_at ? task.started_at.slice(11, 19) : "—";
+    const shortId = task.task_id ? task.task_id.slice(0, 8) : "—";
+    const resultOrError = task.error_class
+        ? task.error_class
+        : task.result_status || (task.result ? "DONE" : "—");
+    return (
+        <>
+            <tr>
+                <td className="dc-monospace">{shortId}</td>
+                <td className="dc-monospace">{task.task_type}</td>
+                <td><span className={taskStatusBadgeClass(task.status)}>{task.status}</span></td>
+                <td>{started}</td>
+                <td>{formatDuration(task.duration_ms)}</td>
+                <td>{resultOrError}</td>
+                <td>
+                    <div className="dc-actions">
+                        <button type="button" className="dc-btn" onClick={() => onToggleDetail(task.task_id)}>
+                            {expanded ? "HIDE" : "VIEW"}
+                        </button>
+                        {CANCELABLE.has(task.status) && (
+                            <button type="button" className="dc-btn dc-btn--danger" onClick={() => onCancel(task.task_id)}>
+                                CANCEL
+                            </button>
+                        )}
+                    </div>
+                </td>
+            </tr>
+            {expanded && (
+                <tr>
+                    <td colSpan={7}>
+                        <TaskDetail task={task} detail={detail} cancelError={cancelError} />
+                    </td>
+                </tr>
+            )}
+        </>
+    );
+}
+
+function TaskDetail({ task, detail, cancelError }) {
+    if (detail === "loading") {
+        return <p className="dc-empty">Loading task detail…</p>;
+    }
+    if (detail === "error") {
+        return <p className="dc-error" role="alert">{cancelError || "Failed to load task detail."}</p>;
+    }
+    if (!detail) {
+        return <p className="dc-empty">No detail available.</p>;
+    }
+    const d = detail;
+    return (
+        <dl className="dc-kv">
+            <div className="dc-kv__row"><dt>Task ID</dt><dd className="dc-monospace">{d.task_id}</dd></div>
+            <div className="dc-kv__row"><dt>Workstream</dt><dd>{d.workstream_id}</dd></div>
+            <div className="dc-kv__row"><dt>Type</dt><dd>{d.task_type}</dd></div>
+            <div className="dc-kv__row"><dt>Target</dt><dd className="dc-monospace">{d.target_worktree}</dd></div>
+            <div className="dc-kv__row"><dt>Agent</dt><dd>{d.agent ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Model</dt><dd>{d.model ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Execution mode</dt><dd>{d.execution_mode ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Created at</dt><dd>{d.created_at ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Started at</dt><dd>{d.started_at ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Finished at</dt><dd>{d.finished_at ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Commit</dt><dd className="dc-monospace">{d.commit_hash ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Status</dt><dd>{d.status}</dd></div>
+            <div className="dc-kv__row"><dt>Exit code</dt><dd>{d.exit_code ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Error class</dt><dd>{d.error_class ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Acceptance</dt><dd>{d.result_status ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Attempt</dt><dd>{d.attempt ?? "—"}</dd></div>
+            {d.error_detail && <div className="dc-kv__row"><dt>{d.status === "BLOCKED" ? "Blocking reason" : "Error detail"}</dt><dd>{d.error_detail}</dd></div>}
+            {d.stdout_summary && <div className="dc-kv__row"><dt>Stdout</dt><dd><pre className="dc-pre">{d.stdout_summary}</pre></dd></div>}
+            {d.stderr_summary && <div className="dc-kv__row"><dt>Stderr</dt><dd><pre className="dc-pre">{d.stderr_summary}</pre></dd></div>}
+        </dl>
+    );
+}
+
+function TaskController() {
+    const [tasks, setTasks] = useState([]);
+    const [error, setError] = useState(null);
+    const [cancelError, setCancelError] = useState(null);
+    const [expandedId, setExpandedId] = useState(null);
+    const [detail, setDetail] = useState(null);
+    const [loading, setLoading] = useState(false);
+
+    const load = async () => {
+        setLoading(true);
+        try {
+            const body = await getTasks();
+            setTasks(body.tasks || []);
+            setError(null);
+        } catch (err) {
+            setError(err?.message || "Failed to load tasks.");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        load();
+    }, []);
+
+    const handleCancel = async (taskId) => {
+        setCancelError(null);
+        try {
+            await cancelTask(taskId);
+            await load();
+        } catch (err) {
+            setCancelError(err?.message || "Cancel failed.");
+        }
+    };
+
+    const handleToggleDetail = (taskId) => {
+        if (expandedId === taskId) {
+            setExpandedId(null);
+            setDetail(null);
+            return;
+        }
+        setExpandedId(taskId);
+        const found = tasks.find((t) => t.task_id === taskId);
+        setDetail(found || "error");
+    };
+
+    return (
+        <div>
+            <div className="dc-actions dc-actions--row">
+                <button type="button" className="dc-btn" onClick={load} disabled={loading}>
+                    {loading ? "LOADING…" : "REFRESH"}
+                </button>
+            </div>
+            {error && <p className="dc-error" role="alert">{error}</p>}
+            {cancelError && <p className="dc-error" role="alert">{cancelError}</p>}
+            <TaskTable
+                tasks={tasks}
+                onCancel={handleCancel}
+                cancelError={cancelError}
+                detail={detail}
+                onToggleDetail={handleToggleDetail}
+                expandedId={expandedId}
+            />
+        </div>
+    );
+}
+
+export default function DevelopmentCommandPanel() {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        const controller = new AbortController();
+        getDevelopmentCommandOverview({ signal: controller.signal })
+            .then((body) => {
+                if (active) {
+                    setData(body);
+                    setError(null);
+                }
+            })
+            .catch((err) => {
+                if (active && err?.name !== "AbortError") {
+                    setError(err?.message || "Development Command status is unavailable.");
+                }
+            });
+        return () => {
+            active = false;
+            controller.abort();
+        };
+    }, []);
+
+    return (
+        <section className="dc-panel" aria-label="Development Command">
+            <div className="supervisor-page__section-heading">
+                <div className="supervisor-page__section-heading-text">
+                    <h2 id="development-command-heading" tabIndex={-1}>DEVELOPMENT COMMAND</h2>
+                </div>
+                <span className="supervisor-page__connection-state">READ ONLY</span>
+            </div>
+
+            {error && <p className="dc-error" role="alert">{error}</p>}
+
+            {!error && !data && <p className="dc-empty">Loading…</p>}
+
+            {data && (
+                <>
+                    <Overview data={data} />
+                    <Section title="OVERVIEW">
+                        <Workstreams workstreams={data.workstreams} />
+                    </Section>
+                    <Section title="INTEGRATION">
+                        <Integrations integrations={data.integrations} />
+                        <h4 className="dc-subheading">WORKSTREAM COORDINATION (CC → FF②)</h4>
+                        <WorkstreamCoordination />
+                        <h4 className="dc-subheading">CROSS-TAB RUNTIME STATUS</h4>
+                        <RuntimeSweep />
+                        <h4 className="dc-subheading">LIVE RUNTIME EVIDENCE</h4>
+                        <RuntimeEvidence />
+                        <h4 className="dc-subheading">RUNTIME RECONCILIATION + HANDOFF</h4>
+                        <RuntimeReconciliation />
+                    </Section>
+                    <Section title="DEVELOPMENT">
+                        <h4 className="dc-subheading">OPERATOR APPROVAL (DC-11)</h4>
+                        <OperatorApproval />
+                        <h4 className="dc-subheading">REAL AGENT ACCEPTANCE</h4>
+                        <RealAgentAcceptance />
+                        <h4 className="dc-subheading">AGENT EXECUTION / SANDBOX</h4>
+                        <AgentExecutionStatus />
+                        <h4 className="dc-subheading">AGENT RUNTIME / BUDGET</h4>
+                        <AgentRuntimeStatus />
+                        <h4 className="dc-subheading">SANDBOX ACCEPTANCE</h4>
+                        <SandboxAcceptance />
+                        <h4 className="dc-subheading">DEVELOPMENT TASK QUEUE</h4>
+                        <DevelopmentTasks />
+                        <h4 className="dc-subheading">ACTIVE TASKS</h4>
+                        <TaskController />
+                    </Section>
+                    <Section title="KNOWLEDGE">
+                        <Knowledge knowledgeHub={data.knowledgeHub} />
+                        <h4 className="dc-subheading">KNOWLEDGE HANDOFF STATUS</h4>
+                        <HandoffStatus />
+                        <h4 className="dc-subheading">BC TEST INGESTION (DC → BC)</h4>
+                        <BcIngestionStatus />
+                    </Section>
+                    <Section title="AI COMMAND CHAT">
+                        <ChatgptBridge chatgptBridge={data.chatgptBridge} />
+                    </Section>
+                </>
+            )}
+        </section>
+    );
+}

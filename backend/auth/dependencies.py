@@ -6,7 +6,11 @@ valid, non-expired operator session is present. It never trusts a cookie
 presence, client IP, origin, or frontend state. Failure is closed (denied).
 """
 
+import secrets
+
 from fastapi import HTTPException, Request
+
+from backend.auth.csrf import CSRF_TOKEN_COOKIE, CSRF_TOKEN_HEADER
 
 
 def operator_session_identity(request: Request) -> str | None:
@@ -39,3 +43,25 @@ def require_operator_session(request: Request) -> str:
             detail={"status": "UNAUTHENTICATED"},
         )
     return identity
+
+
+def require_csrf(request: Request) -> None:
+    """Enforce the CSRF double-submit contract for a mutating route.
+
+    The token must be present both as the CSRF cookie and in the
+    ``X-TradingAI-CSRF`` header, and both values must match. This complements
+    the ASGI CSRF middleware and keeps the guarantee even if a route is mounted
+    without the middleware's path allowlist.
+    """
+    cookie_value = request.cookies.get(CSRF_TOKEN_COOKIE)
+    header_value = request.headers.get(CSRF_TOKEN_HEADER)
+    if not cookie_value or not header_value:
+        raise HTTPException(
+            status_code=403,
+            detail={"status": "UNAUTHENTICATED", "code": "CSRF_REQUIRED"},
+        )
+    if not secrets.compare_digest(cookie_value, header_value):
+        raise HTTPException(
+            status_code=403,
+            detail={"status": "UNAUTHENTICATED", "code": "CSRF_INVALID"},
+        )

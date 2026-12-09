@@ -103,6 +103,8 @@ from backend.api.recorder_proxy import (
 )
 from backend.api.trading_trace import router as trading_trace_router
 from backend.api.supervisor import router as supervisor_router
+from backend.development_command.api import router as development_command_router
+from backend.development_command.task_api import router as development_command_task_router
 
 # ============================================================
 # GOVERNANCE ROUTER
@@ -585,6 +587,11 @@ async def startup_event():
         get_control_plane().start()
     except Exception as exc:
         logger.error("SUPERVISOR_MONITORING_START_FAILED: %s", exc)
+    try:
+        from backend.development_command.executor import get_task_controller
+        get_task_controller().start()
+    except Exception as exc:
+        logger.error("DEVELOPMENT_COMMAND_WORKER_START_FAILED: %s", exc)
 
 
 @app.on_event("shutdown")
@@ -594,6 +601,11 @@ async def shutdown_event():
         get_control_plane().stop()
     except Exception as exc:
         logger.error("SUPERVISOR_MONITORING_STOP_FAILED: %s", exc)
+    try:
+        from backend.development_command.executor import get_task_controller
+        get_task_controller().stop()
+    except Exception as exc:
+        logger.error("DEVELOPMENT_COMMAND_WORKER_STOP_FAILED: %s", exc)
     unregister_money_management_execution_entry_gate(app)
     unregister_money_management_http_boundary(app)
     unregister_money_management_runtime_hook(app, logger=logger)
@@ -700,6 +712,9 @@ if _auth_configured:
     )
 
     _csrf_protected = frozenset({
+        "/api/development-command/tasks",
+        "/api/development-command/bc-ingestion/run",
+        "/api/development-command/development-tasks",
         # Supervisor monitoring manual trigger (default OFF; CSRF required).
         "/api/supervisor/monitoring/run-once",
         "/api/auth/logout",
@@ -834,6 +849,8 @@ app.include_router(create_prop_synthetic_router())
 app.include_router(trading_trace_router)
 
 app.include_router(supervisor_router)
+app.include_router(development_command_router)
+app.include_router(development_command_task_router)
 
 _ai_advisor_production = build_ai_advisor_production_composition(
     provider_interaction_policy=ProviderInteractionPolicy.INTERACTIVE,
