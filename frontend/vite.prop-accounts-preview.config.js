@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const frontendDirectory = fileURLToPath(new URL(".", import.meta.url));
+// Vite configs execute under Node, so `process` is available here.
+// eslint-disable-next-line no-undef
 const dependencyRoot = process.env.TRADINGAI_FRONTEND_NODE_MODULES
     || resolve(frontendDirectory, "node_modules");
 
