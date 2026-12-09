@@ -493,3 +493,19 @@ Production was not restarted, not bound, and not deployed. Observed symlinks at 
 
 `REAL_ORDER_EXECUTED=NO`
 
+## Final reconciliation 2026-12-09
+
+`TASK_ID=TRADINGAI-DD-FINAL-RECONCILIATION-RELEASE-1`
+
+`94031b8` is the Work DD late-binding commit. Its parent is `fb8d05d`. It exists only on local `feature/dd-mm-ui-restructuring`. `origin/main` remains `7658a23`, which is an ancestor, so the branch is three commits ahead and can fast-forward. The commit is not on the remote. Canonical `main` `f3c6e37` does not contain it.
+
+This documentation commit names that implementation as the release candidate and does not change the engine or UI.
+
+Measured production symlinks are backend and frontend `dc13a-dddb8f9-20261209`. Local `/health` returned ok. This candidate was not deployed, the service was not restarted, and paper protection was not bound. The production dedup file was absent. The checked runtime knowledge-store path was absent and was not written.
+
+`ORIGIN_MAIN_PUSH=NOT_DONE`
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+`REAL_ORDER_EXECUTED=NO`
+
