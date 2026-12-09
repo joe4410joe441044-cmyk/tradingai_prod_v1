@@ -382,3 +382,33 @@ Production release remains `dd-prop-205f2ec-20261207`. This commit is local to `
 `PER_TRADE_PAPER=IMPLEMENTED`
 
 Max Loss per Trade uses a confirmed PAPER close: positive net loss, fees included, closed at or after the protection was applied. The same trade id is judged once. A zero band or OFF does not block. A stop uses PROP_PROTECTION_STOP and releases only through operator review. Restart does not judge that same close again. Hyro paid connection remains UNVERIFIED. Live protection remains NOT_APPLIED.
+
+## Final integration release candidate
+
+`TASK_ID=TRADINGAI-DD-MM-PROP-FINAL-INTEGRATION-RC-1`
+
+`RC_NAME=DD-MM-PROP-FINAL-RC`
+
+`RC_SCOPE=NORMAL_MM_AND_PROP_PAPER`
+
+`CANONICAL_BASE=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+`ORIGIN_MAIN_RELATION=FAST_FORWARD`
+
+`PRODUCTION_BASELINE=dd-prop-205f2ec-20261207`
+
+`PRODUCTION_HEALTH=ok`
+
+`BOT_STATE=STOPPED`
+
+The DD branch contains origin/main and does not rewrite other worktrees. Canonical checkout `3e66363` and Work AA remain untouched. Production was read only.
+
+Judged PAPER close ids can be stored in an explicit dedup file supplied to `PaperPropProtection`. A new process with that file does not stop again on the same close. Profit and an open position inside the contract limits do not create a per-trade stop. Hyro paid connection stays UNVERIFIED. PROP live protection stays NOT_APPLIED.
+
+Rollback of this candidate is reverting the DD branch to `205f2ec`. The running production symlinks stay on `dd-prop-205f2ec-20261207` until a separate deploy approval.
+
+`READY_FOR_INTEGRATION=YES`
+
+`READY_FOR_PRODUCTION=NO`
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`

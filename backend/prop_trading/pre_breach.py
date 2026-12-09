@@ -1,4 +1,6 @@
 """Opt-in PAPER protection. Inputs come from server-owned account authorities."""
+import json
+from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -131,7 +133,7 @@ class PaperPropProtection:
     Ordinary BotManager engines have no binding.
     """
 
-    def __init__(self, engine, account: PaperPropAccount, read_loss: Callable, *, clock=None):
+    def __init__(self, engine, account: PaperPropAccount, read_loss: Callable, *, clock=None, dedup_path=None):
         if not _paper_context(engine) or getattr(engine, "paper_prop_protection", None) is not None:
             raise ValueError("PAPER_ENGINE_REQUIRED")
         if (engine.actual_position or engine.pending_order or engine.paper_orders or engine.paper_fills
@@ -156,6 +158,8 @@ class PaperPropProtection:
         self.latest = None
         self.judged_trade_ids = set()
         self.per_trade_loss = None
+        self.dedup_path = dedup_path
+        self._load_judged_trades()
         engine.paper_prop_protection = self
 
     def apply(self, *, account_id, contract_version, expected_revision, daily, maximum, exit_on_stop, per_trade=None):
@@ -319,6 +323,35 @@ class PaperPropProtection:
         return {key: value for key, value in self.latest.items() if key != "_states"}
 
 
+
+    def _load_judged_trades(self):
+        if not self.dedup_path:
+            return
+        path = Path(self.dedup_path)
+        if not path.is_file():
+            return
+        try:
+            payload = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return
+        if payload.get("accountId") != self.account.account_id:
+            return
+        ids = payload.get("judgedTradeIds")
+        if isinstance(ids, list) and all(isinstance(item, str) and item.strip() for item in ids):
+            self.judged_trade_ids.update(ids)
+
+    def _store_judged_trades(self):
+        if not self.dedup_path:
+            return
+        path = Path(self.dedup_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(json.dumps({
+            "accountId": self.account.account_id,
+            "judgedTradeIds": sorted(self.judged_trade_ids),
+        }))
+        temporary.replace(path)
+
     def _per_trade_status(self):
         if not _paper_context(self.engine) or "PER_TRADE" not in self.bands:
             return "NOT_APPLIED"
@@ -364,6 +397,7 @@ class PaperPropProtection:
             if percent is None:
                 continue
             self.judged_trade_ids.add(trade.trade_id)
+            self._store_judged_trades()
             worst = percent if worst is None else max(worst, percent)
             if percent >= band.stop:
                 self.stop_periods["PER_TRADE"] = trade.trade_id

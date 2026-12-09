@@ -355,3 +355,31 @@ def test_per_trade_api_rejects_active_zero_and_accepts_a_validated_band(pilot):
     applied = client.post("/api/prop/paper-protection/apply", json=payload)
     assert applied.status_code == 200
     assert applied.json()["runtime"]["perTradeProtectionStatus"] == "ACTIVE"
+
+
+def test_profit_and_open_position_do_not_trip_per_trade(pilot):
+    _, _, service, observe, clock = pilot
+    _apply_per_trade(service, ProtectionBand(D("4.50"), D("4.05"), D("0.50"), True, True))
+    profit = PaperPropClosedTrade("close-profit", "isolated-paper", clock[0], D("-25"), True)
+    observe("1025", closed_trades=(profit,))
+    assert service.evaluate()["stopRules"] == ()
+    observe("960")
+    state = service.evaluate()
+    assert state["stopRules"] == ()
+    assert state["entryBlockState"] == "INACTIVE"
+
+
+def test_judged_close_is_not_stopped_again_after_process_restart(pilot, tmp_path):
+    engine, _, service, observe, clock = pilot
+    service.dedup_path = tmp_path / "judged-closes.json"
+    _apply_per_trade(service, ProtectionBand(D("4.50"), D("4.05"), D("0.50"), True, False))
+    hit = PaperPropClosedTrade("close-once", "isolated-paper", clock[0], D("45"), True)
+    observe("1000", closed_trades=(hit,))
+    assert service.evaluate()["stopRules"] == ("PER_TRADE",)
+    engine.paper_prop_protection = None
+    restored = PaperPropProtection(engine, service.account, service.read_loss, clock=lambda: clock[0], dedup_path=service.dedup_path)
+    state = _apply_per_trade(restored, ProtectionBand(D("4.50"), D("4.05"), D("0.50"), True, False))
+    assert "PER_TRADE" not in state["stopRules"]
+    nxt = PaperPropClosedTrade("close-after-restart", "isolated-paper", clock[0], D("45"), True)
+    observe("1000", closed_trades=(hit, nxt))
+    assert restored.evaluate()["stopRules"] == ("PER_TRADE",)
