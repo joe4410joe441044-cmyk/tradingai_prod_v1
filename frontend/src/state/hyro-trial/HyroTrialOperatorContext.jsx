@@ -12,9 +12,12 @@ import {
 import {
     EMPTY_HYRO_SETTINGS,
     HYRO_TRIAL_OPERATOR_ENABLED,
-    SAMPLE_ACCOUNT_STATUS,
+    deriveHyroCoreReference,
+    deriveHyroSettingsRevision,
+    deriveHyroTrialAccountStatus,
     deriveHyroTrialReadiness,
-    syntheticHyroTrialClient,
+    DEFAULT_HYRO_TRIAL_CLIENT,
+    isHyroPretradeReadyState,
     validateHyroTrialSettings,
 } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
 import {
@@ -32,9 +35,16 @@ const initialSimulation = Object.freeze({
     stoppedAt: null,
 });
 
+const staleRefreshState = () => ({
+    state: "SNAPSHOT_STALE",
+    previousAt: null,
+    updatedAt: null,
+    error: null,
+});
+
 export function HyroTrialOperatorProvider({
     children,
-    client = syntheticHyroTrialClient,
+    client = DEFAULT_HYRO_TRIAL_CLIENT,
     enabled = HYRO_TRIAL_OPERATOR_ENABLED,
     now = () => new Date().toISOString(),
 }) {
@@ -47,15 +57,23 @@ export function HyroTrialOperatorProvider({
     const [simulation, setSimulation] = useState(initialSimulation);
     const [actionError, setActionError] = useState(null);
     const [counts, setCounts] = useState({ externalNetworkCalls: 0, orderCalls: 0 });
+    const [refreshState, setRefreshState] = useState({ state: "SNAPSHOT_STALE", previousAt: null, updatedAt: null, error: null });
+    const [automation, setAutomation] = useState({ state: "NOT_CHECKED", status: null, error: null });
+    const [pretrade, setPretrade] = useState({ state: "NOT_CHECKED", result: null, error: null });
     const modeRef = useRef(accountMode);
     const requestGeneration = useRef(0);
     const automationGeneration = useRef(0);
     const lifecycleToken = useRef(null);
+    const refreshToken = useRef(null);
+    const pretradeToken = useRef(null);
 
     const selectAccountMode = useCallback((mode) => {
         if (!enabled || !["KUCOIN", "HYRO"].includes(mode)) return;
         requestGeneration.current += 1;
+        automationGeneration.current += 1;
+        refreshToken.current = null;
         modeRef.current = mode;
+        setRefreshState(staleRefreshState());
         setAccountMode(mode);
         setConnection((current) => current.state === "CHECKING"
             ? { state: "NOT_CHECKED", error: null }
@@ -97,6 +115,8 @@ export function HyroTrialOperatorProvider({
     const loadChallenges = useCallback(async () => {
         if (!enabled || modeRef.current !== "HYRO" || challengeList.state === "LOADING") return;
         const generation = ++requestGeneration.current;
+        refreshToken.current = null;
+        setRefreshState(staleRefreshState());
         setChallengeList({ state: "LOADING", quality: "UNKNOWN", items: [], error: null });
         try {
             const result = await client.listChallenges();
@@ -133,6 +153,9 @@ export function HyroTrialOperatorProvider({
 
     const selectChallenge = useCallback((challengeId) => {
         const exists = challengeList.items.some(({ id }) => id === challengeId);
+        requestGeneration.current += 1;
+        refreshToken.current = null;
+        setRefreshState(staleRefreshState());
         setSelectedChallengeId(exists ? challengeId : "");
         setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setActionError(null);
@@ -231,6 +254,158 @@ export function HyroTrialOperatorProvider({
         }
     }, [client, now, simulation]);
 
+    const runReadOnlyPretrade = useCallback(async () => {
+        if (
+            selectedChallenge?.readKind !== "ISSUED_READ_ONLY"
+            || !selectedSavedSettings
+            || pretradeToken.current
+            || typeof client.runReadOnlyPretrade !== "function"
+        ) return false;
+        const token = {};
+        pretradeToken.current = token;
+        const generation = requestGeneration.current;
+        const challengeId = selectedChallenge.id;
+        setPretrade({ state: "CHECKING", result: null, error: null });
+        try {
+            const result = await client.runReadOnlyPretrade();
+            if (generation !== requestGeneration.current || selectedChallengeId !== challengeId) return false;
+            const blockers = Array.isArray(result?.blockers) ? result.blockers : ["PREFLIGHT_RESULT_INVALID"];
+            const readStatus = result?.readStatus
+                || (isHyroPretradeReadyState(result?.state) ? "SUCCESS" : result?.state === "PARTIAL" ? "PARTIAL" : "FAILED");
+            const expiryStatus = result?.expiryStatus || result?.target?.expiryStatus || "UNCONFIRMED";
+            const validityStatus = result?.preOrderValidity?.status
+                || (result?.state === "READY" ? "PASS" : "BLOCKED");
+            const fresh = hyroPretradeFreshness(result).fresh;
+            const expired = !fresh || expiryStatus === "EXPIRED";
+            const failed = readStatus === "FAILED" || result?.state === "BLOCKED";
+            // Pre-order readiness comes from official-response validity, not
+            // from a manually confirmed expiry.  Unknown expiry alone does not
+            // invalidate the view.
+            const confirmed = readStatus === "SUCCESS" && result?.state === "READY" && validityStatus === "PASS";
+            setCounts((current) => ({
+                externalNetworkCalls: current.externalNetworkCalls + Number(result?.externalNetworkCalls || 0),
+                orderCalls: current.orderCalls + Number(result?.orderCalls || 0),
+            }));
+            setPretrade({
+                state: expired ? "EXPIRED" : failed ? "BLOCKED" : confirmed ? "READY" : "PARTIAL",
+                result,
+                error: blockers.length
+                    ? blockers.join(" / ")
+                    : expired ? "PRETRADE_STATE_EXPIRED" : null,
+                settingsRevision: deriveHyroSettingsRevision(selectedSavedSettings),
+            });
+            return confirmed && !expired;
+        } catch {
+            if (generation === requestGeneration.current && selectedChallengeId === challengeId) {
+                setPretrade({ state: "FAILED", result: null, error: "READ_ONLY_PREFLIGHT_FAILED" });
+            }
+            return false;
+        } finally {
+            if (pretradeToken.current === token) pretradeToken.current = null;
+        }
+    }, [client, selectedChallenge, selectedChallengeId, selectedSavedSettings]);
+
+    useEffect(() => {
+        if (!["READY", "PARTIAL"].includes(pretrade.state) || !pretrade.result) return undefined;
+        const observedAt = Date.parse(pretrade.result.observedAt);
+        if (!Number.isFinite(observedAt)) {
+            setPretrade((current) => ["READY", "PARTIAL"].includes(current.state)
+                ? { ...current, state: "EXPIRED", error: "PRETRADE_STATE_EXPIRED" }
+                : current);
+            return undefined;
+        }
+        const remaining = observedAt + HYRO_PRETRADE_MAX_AGE_MS - Date.now();
+        const timer = globalThis.setTimeout(() => {
+            setPretrade((current) => ["READY", "PARTIAL"].includes(current.state)
+                ? { ...current, state: "EXPIRED", error: "PRETRADE_STATE_EXPIRED" }
+                : current);
+        }, Math.max(0, remaining) + 1);
+        return () => globalThis.clearTimeout(timer);
+    }, [pretrade]);
+
+    const startAutomation = useCallback(async () => {
+        if (automation.state !== "READY" || automation.status?.runtimeState !== "STOPPED" || typeof client.startAutomation !== "function") return false;
+        setAutomation((current) => ({ ...current, state: "STARTING", error: null }));
+        const result = await client.startAutomation();
+        setAutomation(result?.ok
+            ? { state: "READY", status: result.automation, error: null }
+            : { state: "FAILED", status: automation.status, error: result?.code || "HYRO_AUTOMATION_START_FAILED" });
+        return result?.ok === true;
+    }, [automation, client]);
+
+    const stopAutomation = useCallback(async () => {
+        if (!automation.status || typeof client.stopAutomation !== "function") return false;
+        setAutomation((current) => ({ ...current, state: "STOPPING", error: null }));
+        const result = await client.stopAutomation();
+        setAutomation(result?.ok
+            ? { state: "READY", status: result.automation, error: null }
+            : { state: "FAILED", status: automation.status, error: result?.code || "HYRO_AUTOMATION_STOP_FAILED" });
+        return result?.ok === true;
+    }, [automation, client]);
+
+    const refreshIssuedProgress = useCallback(async () => {
+        if (
+            selectedChallenge?.readKind !== "ISSUED_READ_ONLY"
+            || refreshToken.current
+            || typeof client.refreshIssuedProgress !== "function"
+        ) return false;
+        const token = {};
+        const generation = requestGeneration.current;
+        const challengeId = selectedChallenge.id;
+        const previousAt = selectedChallenge.updatedAt;
+        let settled = false;
+        refreshToken.current = token;
+        setRefreshState({ state: "REFRESHING", previousAt, updatedAt: null, error: null });
+        try {
+            const result = await client.refreshIssuedProgress();
+            if (
+                refreshToken.current !== token
+                || generation !== requestGeneration.current
+                || modeRef.current !== "HYRO"
+                || selectedChallengeId !== challengeId
+            ) return false;
+            if (!result?.ok || result.challenge?.id !== challengeId) {
+                settled = true;
+                setRefreshState({
+                    state: "FAILED_STALE",
+                    previousAt,
+                    updatedAt: null,
+                    error: result?.code || "HYRO_TRIAL_REFRESH_FAILED",
+                });
+                return false;
+            }
+            settled = true;
+            setChallengeList((current) => ({
+                ...current,
+                quality: result.challenge.dataQuality,
+                items: current.items.map((item) => item.id === challengeId ? result.challenge : item),
+            }));
+            setRefreshState({
+                state: result.challenge.dataQuality === "PARTIAL" ? "PARTIAL" : "SUCCESS",
+                previousAt,
+                updatedAt: result.challenge.updatedAt,
+                error: null,
+            });
+            return true;
+        } catch {
+            if (refreshToken.current === token) {
+                settled = true;
+                setRefreshState({
+                    state: "FAILED_STALE",
+                    previousAt,
+                    updatedAt: null,
+                    error: "HYRO_TRIAL_REFRESH_FAILED",
+                });
+            }
+            return false;
+        } finally {
+            if (refreshToken.current === token) {
+                refreshToken.current = null;
+                if (!settled) setRefreshState(staleRefreshState());
+            }
+        }
+    }, [client, selectedChallenge, selectedChallengeId]);
+
     const value = useMemo(() => ({
         enabled,
         accountMode,
@@ -247,6 +422,8 @@ export function HyroTrialOperatorProvider({
         updateDraft,
         saveSelectedSettings,
         readiness,
+        refreshState,
+        refreshIssuedProgress,
         simulation,
         startSimulation,
         stopSimulation,
@@ -258,10 +435,12 @@ export function HyroTrialOperatorProvider({
         stopAutomation,
         actionError,
         counts,
-        accountStatus: SAMPLE_ACCOUNT_STATUS,
+        accountStatus: deriveHyroTrialAccountStatus(selectedChallenge),
+        coreReference: deriveHyroCoreReference(selectedChallenge),
         realHyroExecutionEnabled: false,
     }), [
         accountMode, actionError, challengeList, checkConnection, connection, counts,
+        refreshIssuedProgress, refreshState,
         enabled, loadChallenges, readiness, saveSelectedSettings, selectAccountMode,
         selectChallenge, selectedChallenge, selectedChallengeId, selectedDraft,
         selectedSavedSettings, effectivePretrade, selectedSettingsRevision, simulation, startSimulation, stopSimulation, automation, runReadOnlyPretrade, startAutomation, stopAutomation, updateDraft,

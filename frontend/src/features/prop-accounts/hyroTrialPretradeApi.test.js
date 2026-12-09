@@ -7,6 +7,7 @@ import {
     hasHyroPretradeProjection,
     hyroPretradeFreshness,
     isHyroPretradeReadyState,
+    pretradeReadItemStatuses,
     validateHyroPretrade,
 } from "./hyroTrialPretradeApi.js";
 import { deriveHyroSettingsRevision } from "./hyroTrialOperatorFeature.js";
@@ -87,12 +88,38 @@ test("pretrade projection is bounded to the accepted order and termination scope
     assert.equal(isHyroPretradeReadyState("BLOCKED"), false);
 });
 
-test("freshness expires after five minutes and invalid timestamps fail closed", () => {
+test("freshness: stale projection stays displayable but is never order-ready", () => {
     assert.equal(hyroPretradeFreshness(projection(), now).fresh, true);
     const old = projection({ observedAt: new Date(now - HYRO_PRETRADE_MAX_AGE_MS - 1_000).toISOString() });
     assert.equal(hyroPretradeFreshness(old, now).fresh, false);
     assert.equal(hyroPretradeFreshness({ observedAt: "not-a-date" }, now).fresh, false);
-    assert.equal(validateHyroPretrade(old), null);
+    // An unparseable timestamp still fails closed.
+    assert.equal(validateHyroPretrade(projection({ observedAt: "not-a-date" })), null);
+    // A stale but valid projection is shown with its original observedAt and a
+    // truthful stale flag; order authority stays closed.
+    const stale = validateHyroPretrade(old);
+    assert.notEqual(stale, null);
+    assert.equal(stale.stale, true);
+    assert.equal(stale.observedAt, old.observedAt);
+    assert.equal(stale.target.key, "0123456789abcdef0123456789abcdef");
+    assert.equal(stale.order.symbol, "BTCUSDT");
+    assert.equal(stale.orderAuthority, "BLOCKED");
+});
+
+test("per-item connection status never implies order readiness", () => {
+    const fresh = pretradeReadItemStatuses(validateHyroPretrade(projection()).read);
+    assert.deepEqual(
+        fresh.map((item) => [item.name, item.status]),
+        [
+            ["challenge", "SUCCESS"], ["stage", "SUCCESS"], ["metrics", "SUCCESS"],
+            ["positions", "SUCCESS"], ["openOrders", "SUCCESS"],
+            ["instrument", "SUCCESS"], ["preview", "SUCCESS"],
+        ],
+    );
+    const partial = pretradeReadItemStatuses({ challenge: { status: "expired" }, stage: { type: "evaluation" } });
+    assert.equal(partial.find((item) => item.name === "challenge").status, "SUCCESS");
+    assert.equal(partial.find((item) => item.name === "metrics").status, "UNAVAILABLE");
+    assert.equal(partial.find((item) => item.name === "preview").status, "UNAVAILABLE");
 });
 
 test("partial read with unknown expiry stays displayable and orders stay blocked", () => {

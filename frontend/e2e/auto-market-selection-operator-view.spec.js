@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 const HARNESS = "/e2e/support/ams-operator-view-harness.html";
-const EVIDENCE_DIR = process.env.G5_EVIDENCE_DIR || "/tmp/opencode";
+const EVIDENCE_DIR = globalThis.process?.env?.G5_EVIDENCE_DIR || "/tmp/opencode";
 
 const overflowedCriticalValues = (page) => page.evaluate(() => (
     Array.from(document.querySelectorAll(".ams-field--wrap .ams-field-value"))

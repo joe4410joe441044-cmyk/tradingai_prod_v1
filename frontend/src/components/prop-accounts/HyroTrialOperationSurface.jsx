@@ -2,14 +2,16 @@ import { useState } from "react";
 
 import { useHyroTrialOperator } from "../../state/hyro-trial/HyroTrialOperatorContext.jsx";
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
+import { hasHyroPretradeProjection, pretradeReadItemStatuses } from "../../features/prop-accounts/hyroTrialPretradeApi.js";
+import { HYRO_DASHBOARD_URL } from "../../features/prop-accounts/hyroTrialReadModel.js";
 import { useProviderMarketSelection } from "../../hooks/useProviderMarketSelection.js";
 import ProviderMarketSelectionSummary from "../market-selection/ProviderMarketSelectionSummary.jsx";
 import { navigateTo } from "../../utils/appNavigation.js";
 import AccountSwitch from "./AccountSwitch.jsx";
 import HyroObservationSnapshotPanel from "./HyroObservationSnapshotPanel.jsx";
 import PropOperationalSurface from "./PropOperationalSurface.jsx";
-import "../../styles/prop-operational.css";
 import "./prop-accounts.css";
+import "../../styles/prop-operational.css";
 
 const ACCOUNT_STATUS_PATH = "/account-status";
 
@@ -18,7 +20,7 @@ const shown = (value) => value || "未確認";
 const connectionLabel = (state) => ({
     NOT_CHECKED: "未確認",
     CHECKING: "確認中…",
-    CONNECTED_SAMPLE: "サンプル接続確認済み",
+    CONNECTED_SAMPLE: "隔離カタログ確認済み（実更新なし）",
     FAILED: "確認失敗",
 }[state] || "未確認");
 
@@ -36,7 +38,7 @@ function ChallengeSelection({ operator }) {
     return (
         <section className="hyro-trial-section" data-testid="hyro-connection-challenge-section">
             <header><span>1</span><h3>接続確認 / チャレンジ選択</h3></header>
-            <p className="hyro-trial-warning">サンプル / シミュレーション / 実Hyro未接続 / 外部通信なし</p>
+            <p className="hyro-trial-warning">発行済みTrialはCC-6Qの前回MCP証跡、サンプルはメモリ内fixtureです。この操作自体は外部通信しません。</p>
             <div className="hyro-trial-actions">
                 <button
                     disabled={operator.connection.state === "CHECKING"}
@@ -50,17 +52,14 @@ function ChallengeSelection({ operator }) {
             <dl className="hyro-trial-definition-grid">
                 <div><dt>Connection</dt><dd data-testid="hyro-connection-state">{connectionLabel(operator.connection.state)}</dd></div>
                 <div><dt>Challenge list</dt><dd data-testid="hyro-challenge-list-state">{listLabel(operator.challengeList.state)}</dd></div>
-                <div><dt>Source</dt><dd>IN-MEMORY SAMPLE</dd></div>
+                <div><dt>Source</dt><dd>CC-6Q REDACTED EVIDENCE / IN-MEMORY SAMPLE</dd></div>
                 <div><dt>Trading</dt><dd>OFF / 注文不可</dd></div>
-                <div><dt>Paper Protection</dt><dd>UNKNOWN</dd></div>
-                <div><dt>Hyro Connection</dt><dd>UNAVAILABLE</dd></div>
-                <div><dt>PROP Live Protection</dt><dd>NOT_APPLIED</dd></div>
             </dl>
             {operator.connection.error && <p className="hyro-trial-error" role="alert">{operator.connection.error}</p>}
             {operator.challengeList.error && <p className="hyro-trial-error" role="alert">{operator.challengeList.error}</p>}
             {operator.challengeList.state === "READY" && (
                 <label className="hyro-trial-field">
-                    <span>サンプル無料トライアル</span>
+                    <span>発行済みTrial（読み取り専用）/ サンプル</span>
                     <select
                         data-testid="hyro-challenge-select"
                         onChange={(event) => operator.selectChallenge(event.target.value)}
@@ -80,9 +79,68 @@ function ChallengeSelection({ operator }) {
                     <div><dt>段階</dt><dd>{operator.selectedChallenge.stage}</dd></div>
                     <div><dt>期間</dt><dd>{operator.selectedChallenge.period}</dd></div>
                     <div><dt>最終更新</dt><dd>{operator.selectedChallenge.updatedAt}</dd></div>
-                    <div><dt>表示区分</dt><dd>SAMPLE / SIMULATION</dd></div>
+                    <div><dt>取得元</dt><dd>{shown(operator.selectedChallenge.source)}</dd></div>
+                    <div><dt>取得品質</dt><dd>{shown(operator.selectedChallenge.dataQuality)}</dd></div>
+                    <div><dt>チャレンジ状態</dt><dd>{shown(operator.selectedChallenge.status)}</dd></div>
+                    <div><dt>表示区分</dt><dd>{operator.selectedChallenge.readKind === "ISSUED_READ_ONLY" ? "ISSUED TRIAL / READ ONLY / 注文不可" : "SAMPLE / SIMULATION"}</dd></div>
                 </dl>
             )}
+            {operator.selectedChallenge?.readKind === "ISSUED_READ_ONLY" && (
+                <div className="hyro-trial-refresh" data-testid="hyro-progress-refresh">
+                    <button
+                        disabled={operator.refreshState.state === "REFRESHING"}
+                        onClick={operator.refreshIssuedProgress}
+                        type="button"
+                    >{operator.refreshState.state === "REFRESHING" ? "更新中…" : "進捗を更新"}</button>
+                    <strong data-testid="hyro-refresh-state">{operator.refreshState.state}</strong>
+                    {operator.refreshState.state === "FAILED_STALE" && (
+                        <small role="alert">更新失敗 — 前回値（{shown(operator.refreshState.previousAt)}）を表示中です。</small>
+                    )}
+                    {operator.refreshState.state === "SNAPSHOT_STALE" && (
+                        <small>前回取得済みスナップショットです。「進捗を更新」で最新値を取得してください。</small>
+                    )}
+                    {operator.refreshState.state === "PARTIAL" && (
+                        <small>部分取得 — 未取得項目は未確認のままです。</small>
+                    )}
+                </div>
+            )}
+            {operator.selectedChallenge?.readKind === "ISSUED_READ_ONLY" && (
+                <div className="hyro-trial-terminal-link" data-testid="hyro-terminal-link">
+                    <a href={HYRO_DASHBOARD_URL} target="_blank" rel="noreferrer noopener">Hyro Terminalを開く</a>
+                    <small>HyroTraderのマイチャレンジを開き、25,000 USDT / swing の無料Trialを選択してください。個別URLは未確認です。</small>
+                </div>
+            )}
+        </section>
+    );
+}
+
+const referenceText = (result) => {
+    if (!result || result.state === "UNKNOWN") return `判定不能 — ${result?.reason || "必要データ未取得"}`;
+    if (Object.hasOwn(result, "used")) return `${result.state} — ${result.used.toLocaleString()} / ${result.limit.toLocaleString()} USDT`;
+    if (Object.hasOwn(result, "actual")) return `${result.state} — ${result.actual} / ${result.required}日`;
+    if (Object.hasOwn(result, "countedProfit")) return `${result.state} — ${result.countedProfit.toLocaleString()} / ${result.target.toLocaleString()} USDT`;
+    return result.state;
+};
+
+function CoreReferencePanel({ operator }) {
+    const reference = operator.coreReference;
+    if (!reference) return null;
+    return (
+        <section className="hyro-trial-section hyro-core-reference" data-testid="hyro-core-reference">
+            <header><span>R</span><h3>Hyro Core 25K 参考評価</h3></header>
+            <p className="hyro-trial-warning">無料Trialの公式判定とは別の参考計算です。Trialのdrawdown値をCoreの日次損失へ流用しません。</p>
+            <dl className="hyro-trial-definition-grid">
+                <div><dt>総合</dt><dd data-testid="hyro-core-overall">{reference.overall}</dd></div>
+                <div><dt>評価期間</dt><dd>{reference.period}</dd></div>
+                <div><dt>利益目標</dt><dd>2,500 USDT</dd></div>
+                <div><dt>日次損失</dt><dd>{referenceText(reference.dailyLoss)}</dd></div>
+                <div><dt>最大損失</dt><dd>{referenceText(reference.maximumLoss)}</dd></div>
+                <div><dt>適格取引日</dt><dd>{referenceText(reference.tradingDays)}</dd></div>
+                <div><dt>日次利益算入</dt><dd>{referenceText(reference.profitProgress)}</dd></div>
+                <div><dt>基準日</dt><dd>UTC</dd></div>
+            </dl>
+            <p>利益日は1日1,000 USDTまで算入し、損失日は全額算入します。必要なequity・決済履歴が欠ける項目は判定不能です。</p>
+            <a href={reference.rules.sourceUrl} target="_blank" rel="noreferrer noopener">Core基準の公式出典</a>
         </section>
     );
 }
@@ -102,7 +160,7 @@ function Settings({ operator }) {
                 <button disabled={!operator.selectedChallenge} onClick={operator.saveSelectedSettings} type="button">設定を保存</button>
                 <strong data-testid="hyro-settings-state">{operator.selectedSavedSettings ? dirty ? "UNSAVED CHANGES" : "SAVED FOR THIS ACCOUNT" : "NOT SAVED"}</strong>
             </div>
-            <small>設定は選択中のサンプルだけに保存され、KuCoinや別チャレンジへ自動適用しません。</small>
+            <small>設定は選択中の表示口座だけに保存され、KuCoinや別チャレンジへ自動適用しません。発行済みTrialは読み取り専用でSTARTできません。</small>
         </section>
     );
 }
@@ -124,13 +182,15 @@ function PretradeConfirmation({ operator }) {
     const expiryLabel = EXPIRY_LABEL[expiryStatus] || "未確認";
     const validity = result?.preOrderValidity || null;
     const validityStatus = validity?.status || (result?.state === "READY" ? "PASS" : "BLOCKED");
-    const confirmed = readStatus === "SUCCESS" && result?.state === "READY" && validityStatus === "PASS";
+    const stale = result?.stale === true || operator.pretrade.state === "STALE";
+    const confirmed = !stale && readStatus === "SUCCESS" && result?.state === "READY" && validityStatus === "PASS";
     const settings = operator.selectedSavedSettings;
     const hasProjection = hasHyroPretradeProjection(result);
     const missing = result
         ? hasProjection ? [] : ["事前照会結果の詳細が不完全です。再取得してください"]
         : ["事前照会結果が未取得です"];
     const read = result?.read || {};
+    const readItems = pretradeReadItemStatuses(read);
     const readBlockers = result?.individualBlockers && typeof result.individualBlockers === "object"
         ? Object.entries(result.individualBlockers)
         : [];
@@ -159,6 +219,18 @@ function PretradeConfirmation({ operator }) {
             </dl>
             {operator.pretrade.error && <p className="hyro-trial-error" role="alert">阻害理由: {operator.pretrade.error}</p>}
             {missing.map((reason) => <p className="hyro-trial-error" key={reason} role="status">{reason}</p>)}
+            {stale && (
+                <p className="hyro-trial-error" data-testid="hyro-pretrade-stale" role="status">
+                    STALE — 観測から5分超。表示は観測時点の実取得結果であり、注文準備は実行直前の再確認まで不可です。
+                </p>
+            )}
+            {hasProjection && (
+                <dl className="hyro-trial-definition-grid" data-testid="hyro-pretrade-connection-items">
+                    <div><dt>接続結果（項目別・注文準備とは別）</dt><dd>
+                        {readItems.map((item) => `${item.name}:${item.status === "SUCCESS" ? "成功" : "取得不能"}`).join(" / ")}
+                    </dd></div>
+                </dl>
+            )}
             {hasProjection && <>
                 <dl className="hyro-trial-definition-grid" data-testid="hyro-pretrade-details">
                     <div><dt>対象Trial</dt><dd>{shown(result.target.account)}</dd></div><div><dt>Stage</dt><dd>{shown(result.target.stage)}</dd></div>
@@ -254,8 +326,8 @@ function FinalPreparation({ operator }) {
                 {!running && <button disabled={pending || operator.readiness.state !== "READY"} onClick={() => setConfirmation("START")} type="button">{operator.simulation.state === "STARTING" ? "STARTING…" : "シミュレーション START"}</button>}
                 {running && <button disabled={pending} onClick={() => setConfirmation("STOP")} type="button">シミュレーション STOP</button>}
                 {!automationRunning && <button disabled={!automationStartReady} onClick={operator.startAutomation} type="button">Hyro BOT START（新規発注権限を有効化）</button>}
-                {automationRunning && <button onClick={operator.stopAutomation} type="button">Hyro BOT STOP（新規発注遮断）</button>}
-                <button disabled type="button">実注文 START（明示承認前のため無効）</button>
+                {automationRunning && <button onClick={operator.stopAutomation} type="button">Hyro BOT STOP（新規送信遮断）</button>}
+                <button disabled type="button">実Hyro START（未確認のため無効）</button>
             </div>
             {operator.automation?.error && <p className="hyro-trial-error" role="alert">{operator.automation.error}</p>}
             {operator.actionError && <p className="hyro-trial-error" role="alert">{operator.actionError}</p>}
@@ -308,7 +380,9 @@ function HyroTrialPanel() {
                     <HyroObservationSnapshotPanel />
                     <div className="hyro-trial-grid" data-testid="hyro-sample-preview">
                         <ChallengeSelection operator={operator} />
+                        <CoreReferencePanel operator={operator} />
                         <Settings operator={operator} />
+                        <PretradeConfirmation operator={operator} />
                         <FinalPreparation operator={operator} />
                     </div>
                 </>

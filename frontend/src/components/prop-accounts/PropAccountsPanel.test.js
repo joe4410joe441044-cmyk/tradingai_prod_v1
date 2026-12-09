@@ -22,7 +22,7 @@ const offlineWorkflowStub = moduleUrl([
 ].join(""));
 
 async function loadComponent() {
-    const dependencyRoot = process.env.TRADINGAI_FRONTEND_NODE_MODULES;
+    const dependencyRoot = globalThis.process?.env?.TRADINGAI_FRONTEND_NODE_MODULES;
     assert.ok(dependencyRoot, "TRADINGAI_FRONTEND_NODE_MODULES is required for JSX transformation");
     const vite = await import(pathToFileURL(join(dependencyRoot, "vite/dist/node/index.js")).href);
     const sourceUrl = new URL("./PropAccountsPanel.jsx", import.meta.url);

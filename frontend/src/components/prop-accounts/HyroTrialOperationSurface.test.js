@@ -19,6 +19,8 @@ const providerSummaryStub = moduleUrl("export default function ProviderMarketSel
 const accountSwitchStub = moduleUrl("export default function AccountSwitch(){return 'ACCOUNT_SWITCH_STUB';}");
 const operationalStub = moduleUrl("export default function PropOperationalSurface(){return 'PROP_OPERATIONAL_SURFACE_STUB';}");
 const navigationStub = moduleUrl("export const navigateTo=(path)=>{globalThis.__navCalls=(globalThis.__navCalls||[]).concat(path);};");
+const pretradeStub = moduleUrl("export const hasHyroPretradeProjection=()=>false;export const pretradeReadItemStatuses=()=>[];export const HYRO_PRETRADE_MAX_AGE_MS=300000;");
+const readModelStub = moduleUrl("export const HYRO_DASHBOARD_URL='https://example.invalid/dashboard';");
 
 const surfaceUrl = new URL("./HyroTrialOperationSurface.jsx", import.meta.url);
 
@@ -28,6 +30,8 @@ async function loadSurface(preview) {
     const code = transformed.code
         .replace('from "../../state/hyro-trial/HyroTrialOperatorContext.jsx"', `from "${operatorStub}"`)
         .replace('from "../../features/prop-accounts/hyroTrialOperatorFeature.js"', `from "${featureStub(preview)}"`)
+        .replace('from "../../features/prop-accounts/hyroTrialPretradeApi.js"', `from "${pretradeStub}"`)
+        .replace('from "../../features/prop-accounts/hyroTrialReadModel.js"', `from "${readModelStub}"`)
         .replace('from "../../hooks/useProviderMarketSelection.js"', `from "${providerSelectionStub}"`)
         .replace('from "../market-selection/ProviderMarketSelectionSummary.jsx"', `from "${providerSummaryStub}"`)
         .replace('from "./AccountSwitch.jsx"', `from "${accountSwitchStub}"`)

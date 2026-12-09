@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
+    HYRO_OPERATOR_CHALLENGES,
     HYRO_SAMPLE_CHALLENGES,
     deriveHyroTrialReadiness,
     isHyroTrialOperatorEnabled,
@@ -42,7 +43,9 @@ test("sample connector stays in memory and reports zero external/order calls", a
     assert.equal(listing.orderCalls, 0);
     assert.equal(started.orderCalls, 0);
     assert.equal(stopped.orderCalls, 0);
-    assert.equal(listing.challenges, HYRO_SAMPLE_CHALLENGES);
+    assert.equal(listing.challenges, HYRO_OPERATOR_CHALLENGES);
+    assert.ok(HYRO_OPERATOR_CHALLENGES.includes(HYRO_SAMPLE_CHALLENGES[0]));
+    assert.ok(HYRO_OPERATOR_CHALLENGES.length > HYRO_SAMPLE_CHALLENGES.length);
 });
 
 test("readiness requires selected account and account-scoped valid saved settings", () => {

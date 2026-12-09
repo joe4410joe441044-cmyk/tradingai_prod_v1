@@ -1,3 +1,20 @@
+import {
+    ISSUED_HYRO_TRIAL_EVIDENCE,
+    accountStatusForChallenge,
+    evaluateHyroCore25kReference,
+} from "./hyroTrialReadModel.js";
+import { refreshHyroTrialProgress } from "./hyroTrialRefreshApi.js";
+import {
+    getHyroAutomationStatus,
+    startHyroAutomation,
+    stopHyroAutomation,
+} from "./hyroAutomationApi.js";
+import {
+    fetchHyroPretrade,
+    isHyroPretradeReadyState,
+    validateHyroPretrade,
+} from "./hyroTrialPretradeApi.js";
+
 export const HYRO_TRIAL_OPERATOR_FLAG = "VITE_HYRO_TRIAL_OPERATOR_ENABLED";
 export const HYRO_TRIAL_OPERATOR_PREVIEW_FLAG = "VITE_HYRO_TRIAL_OPERATOR_PREVIEW_ENABLED";
 
@@ -32,6 +49,11 @@ export const HYRO_SAMPLE_CHALLENGES = Object.freeze([
         platform: "HYRO PLATFORM SAMPLE",
         updatedAt: "2026-11-15T00:00:00+09:00",
     }),
+]);
+
+export const HYRO_OPERATOR_CHALLENGES = Object.freeze([
+    ISSUED_HYRO_TRIAL_EVIDENCE,
+    ...HYRO_SAMPLE_CHALLENGES,
 ]);
 
 export const EMPTY_HYRO_SETTINGS = Object.freeze({
@@ -91,7 +113,7 @@ export const syntheticHyroTrialClient = Object.freeze({
         return Object.freeze({
             quality: "COMPLETE_SAMPLE",
             source: "IN_MEMORY_FIXTURE",
-            challenges: HYRO_SAMPLE_CHALLENGES,
+            challenges: HYRO_OPERATOR_CHALLENGES,
             externalNetworkCalls: 0,
             orderCalls: 0,
         });
@@ -134,6 +156,47 @@ export const syntheticHyroTrialClient = Object.freeze({
     },
 });
 
+export const authenticatedHyroTrialClient = Object.freeze({
+    ...syntheticHyroTrialClient,
+    refreshIssuedProgress: refreshHyroTrialProgress,
+    getAutomationStatus: getHyroAutomationStatus,
+    startAutomation: startHyroAutomation,
+    stopAutomation: stopHyroAutomation,
+    async runReadOnlyPretrade() {
+        const result = await fetchHyroPretrade();
+        if (!result.ok) {
+            return Object.freeze({
+                state: "BLOCKED",
+                blockers: Object.freeze([result.code]),
+                externalNetworkCalls: 0,
+                orderCalls: 0,
+            });
+        }
+        return Object.freeze({
+            ...result.pretrade,
+            externalNetworkCalls: 0,
+            orderCalls: 0,
+        });
+    },
+});
+
+export const DEFAULT_HYRO_TRIAL_CLIENT = HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW
+    ? syntheticHyroTrialClient
+    : authenticatedHyroTrialClient;
+
+
+export function deriveHyroTrialAccountStatus(challenge) {
+    return accountStatusForChallenge(challenge) ?? SAMPLE_ACCOUNT_STATUS;
+}
+
+export function deriveHyroCoreReference(challenge) {
+    return challenge?.readKind === "ISSUED_READ_ONLY"
+        ? evaluateHyroCore25kReference(challenge.metrics)
+        : null;
+}
+
+export { isHyroPretradeReadyState, validateHyroPretrade };
+
 export function validateHyroTrialSettings(settings) {
     const errors = [];
     if (!String(settings?.strategy || "").trim()) errors.push("戦略を選択してください");
@@ -168,6 +231,7 @@ export function deriveHyroSettingsRevision(settings) {
 export function deriveHyroTrialReadiness({ selectedChallenge, savedSettings, simulation }) {
     const reasons = [];
     if (!selectedChallenge) reasons.push("チャレンジ未選択");
+    if (selectedChallenge?.readKind === "ISSUED_READ_ONLY") reasons.push("発行済みTrialは読み取り専用です。シミュレーションSTARTはサンプル口座でのみ利用できます");
     const validation = validateHyroTrialSettings(savedSettings);
     if (!savedSettings) reasons.push("戦略・リスク設定未保存");
     else if (!validation.valid) reasons.push(...validation.errors);

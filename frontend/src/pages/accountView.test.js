@@ -38,6 +38,7 @@ const loadModule = async () => {
     );
     const hyroStatusStub = moduleUrl("export default()=>null;");
     const propAccountStatusStub = moduleUrl("export default()=>null;");
+    const paperAuthorityStub = moduleUrl("export default()=>null;");
     const hyroFeatureStub = moduleUrl("export const HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW=false;");
     const hyroContextStub = moduleUrl("export const useHyroTrialOperator=()=>({enabled:false,accountMode:'KUCOIN'});");
     try {
@@ -48,6 +49,7 @@ const loadModule = async () => {
             .replace('from "../hooks/usePolling";', `from "${usePollingStub}";`)
             .replace('from "../components/prop-accounts/HyroTrialAccountStatus.jsx";', `from "${hyroStatusStub}";`)
             .replace('from "../components/prop-accounts/PropAccountStatusView.jsx";', `from "${propAccountStatusStub}";`)
+            .replace('from "../components/prop-accounts/InternalPaperAuthorityStrip.jsx";', `from "${paperAuthorityStub}";`)
             .replace('from "../features/prop-accounts/hyroTrialOperatorFeature.js";', `from "${hyroFeatureStub}";`)
             .replace('from "../state/hyro-trial/HyroTrialOperatorContext.jsx";', `from "${hyroContextStub}";`)
             .replace('from "../features/prop-accounts/propIsolatedDemoFeature.js";', `from "${featureUrl}";`)

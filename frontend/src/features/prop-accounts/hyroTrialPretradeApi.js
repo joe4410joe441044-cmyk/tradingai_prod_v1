@@ -101,6 +101,29 @@ export function hasHyroPretradeProjection(value) {
     );
 }
 
+export const HYRO_PRETRADE_READ_ITEMS = Object.freeze([
+    "challenge", "stage", "metrics", "positions", "openOrders", "instrument", "preview",
+]);
+
+// Per-item connection outcome only.  It never asserts order readiness; a
+// projection may be displayed while stale without becoming order-eligible.
+export function pretradeReadItemStatuses(read) {
+    const source = object(read) || {};
+    const present = {
+        challenge: object(source.challenge) !== null && text(source.challenge?.status) !== null,
+        stage: object(source.stage) !== null && text(source.stage?.type) !== null,
+        metrics: object(source.metrics) !== null,
+        positions: Array.isArray(source.positions),
+        openOrders: Array.isArray(source.openOrders),
+        instrument: object(source.instrument) !== null,
+        preview: object(source.preview) !== null,
+    };
+    return Object.freeze(HYRO_PRETRADE_READ_ITEMS.map((name) => Object.freeze({
+        name,
+        status: present[name] ? "SUCCESS" : "UNAVAILABLE",
+    })));
+}
+
 export function hyroPretradeFreshness(value, now = Date.now()) {
     const observedAt = Date.parse(value?.observedAt);
     if (!Number.isFinite(observedAt)) return Object.freeze({ fresh: false, ageSeconds: null });
@@ -135,7 +158,7 @@ export function validateHyroPretrade(value) {
         || !["BOUND", "UNBOUND"].includes(targetBinding)
         || !text(value.source)
         || !text(value.observedAt)
-        || !freshness.fresh
+        || freshness.ageSeconds === null
         || !target
         || typeof target.accountVerified !== "boolean"
         || !text(target.account)
@@ -168,7 +191,7 @@ export function validateHyroPretrade(value) {
         source: value.source,
         observedAt: value.observedAt,
         ageSeconds: freshness.ageSeconds,
-        stale: false,
+        stale: freshness.ageSeconds > HYRO_PRETRADE_MAX_AGE_MS / 1000,
         target: Object.freeze({
             account: target.account,
             accountVerified: target.accountVerified,
