@@ -8,6 +8,23 @@ function formatReferenceLimit(points) {
     return points == null ? null : `${formatProtectionRate(points)} · PUBLIC REFERENCE`;
 }
 
+function paperRelease(context) {
+    if (context?.runtimeEffectiveContext?.scope !== "PAPER") return "LIVE保護は未適用。PAPERの解除条件は未取得。";
+    return context.releaseCondition ?? "PAPER保護に解除条件の報告なし。LIVE保護は未適用。";
+}
+
+function paperRestart(context) {
+    if (context?.runtimeEffectiveContext?.scope !== "PAPER") return "LIVE PROTECTION NOT_APPLIED";
+    return context.restartEligibility ?? "NOT_REQUIRED";
+}
+
+function runtimeAppliedLabel(context) {
+    if (context?.runtimeEffectiveContext?.scope !== "PAPER") return "NOT RUNTIME APPLIED";
+    if (context.runtimeApplicationStatus === "RUNTIME_BLOCKED") return "PAPER RUNTIME BLOCKED · NOT HYRO LIVE";
+    if (context.runtimeApplied) return "PAPER RUNTIME APPLIED · NOT HYRO LIVE";
+    return "NOT RUNTIME APPLIED";
+}
+
 function Facts({ values }) {
     return <dl className="mm-prop-catalog__grid">
         {values.map(([label, value]) => (
@@ -40,13 +57,16 @@ export function PropAccountScope({ context, onChange }) {
                 ["Phase", selection.phaseId],
                 ["Account ID", selection.propAccountId],
                 ["Account Connection", context.connectionStatus],
+                ["Paper Protection", context.paperProtectionStatus],
+                ["Hyro Connection", context.hyroConnectionStatus],
+                ["PROP Live Protection", context.propLiveProtectionStatus],
                 ["Data Quality", context.dataQuality],
                 ["Contract Rules", context.contractRuleStatus],
                 ["Configuration Status", context.configurationStatus],
                 ["Validation", context.validationStatus],
                 ["Saved Locally", context.savedLocally ? "SAVED LOCALLY" : "NOT SAVED LOCALLY"],
                 ["Validated", context.validated ? "VALIDATED" : "NOT VALIDATED"],
-                ["Runtime Applied", "NOT RUNTIME APPLIED"],
+                ["Runtime Applied", runtimeAppliedLabel(context)],
                 ["Runtime Application", context.runtimeApplicationStatus],
             ]} />
             <p>選択中の参照契約です。Hyro Terminalの読取にはサーバー側のAgent Tokenと対象口座の照合が必要です。</p>
@@ -77,6 +97,9 @@ export function PropMonitoringEvidence({ context }) {
             <Facts values={[
                 ["Current Account Identity", context.selection.propAccountId],
                 ["Connection Status", context.connectionStatus],
+                ["Paper Protection", context.paperProtectionStatus],
+                ["Hyro Connection", context.hyroConnectionStatus],
+                ["PROP Live Protection", context.propLiveProtectionStatus],
                 ["Last Successful Read", context.lastSuccessfulRead ? formatObservedAtJst(context.lastSuccessfulRead) : null],
                 ["Data Freshness", context.accountDataStatus],
                 ["Balance", context.currentAccountData.balance], ["Current Equity", context.currentAccountData.equity],
@@ -174,10 +197,11 @@ export function PropOverviewProtection({ context, controller }) {
                 ["Saved Locally", context.savedLocally ? "SAVED LOCALLY" : "NOT SAVED LOCALLY"],
                 ["Validated", context.validated ? "VALIDATED" : context.validationStatus],
                 ["Verification", controller.rulesChanged ? "REVIEW REQUIRED" : controller.protection.validation],
-                ["Runtime Applied", "NOT RUNTIME APPLIED"],
+                ["Runtime Applied", runtimeAppliedLabel(context)],
                 ["Runtime Application", context.runtimeApplicationStatus],
-                ["Release Condition", "日次は00:00 UTCの基準更新後。最大損失は個別再評価。Runtime未適用。"],
-                ["Restart Condition", "RUNTIME NOT APPLIED"],
+                ["Release Condition", paperRelease(context)],
+                ["Restart Condition", paperRestart(context)],
+                ["Per Trade Protection", context.perTradeProtectionStatus ?? "NOT_APPLIED"],
             ]} />
             {Object.entries(controller.protection.rows).map(([id, row]) => <p key={id}>
                 {id === "dailyLoss" ? "日次損失" : id === "maximumLoss" ? "最大損失" : "1取引損失"}
@@ -203,7 +227,7 @@ export function PropTrialWorkspace({ tab, context, onScenarioChange }) {
                         ["Configuration Status", context.configurationStatus],
                         ["Saved Locally", "NOT SAVED LOCALLY"],
                         ["Validated", "UNVERIFIABLE"],
-                        ["Runtime Applied", "NOT RUNTIME APPLIED"],
+                        ["Runtime Applied", runtimeAppliedLabel(context)],
                         ["Optional Protection", "OFF"],
                         ["Release Condition", null],
                         ["Restart Condition", null],

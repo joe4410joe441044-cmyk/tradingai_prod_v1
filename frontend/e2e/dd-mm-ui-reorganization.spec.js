@@ -32,7 +32,9 @@ test("NORMAL and PROP expose ten isolated Money Management screens", async ({ pa
     await page.locator('[data-tab="configuration"]').click();
     await expect(page.locator('.mm-prop-workspace')).toBeVisible();
     await expect(page.getByRole("heading", { name: "MM STATUS SUMMARY" })).toBeVisible();
-    await expect(page.locator(".mm-prop-runtime-status")).toContainText("NOT CONNECTED");
+    await expect(page.locator(".mm-prop-runtime-status")).toContainText("PAPER PROTECTION");
+    await expect(page.locator("[data-hyro-connection]")).toHaveAttribute("data-hyro-connection", "UNVERIFIED");
+    await expect(page.locator("[data-prop-live-protection]")).toHaveAttribute("data-prop-live-protection", "NOT_APPLIED");
     await expect(page.getByRole("heading", { name: "RISK IMPACT PREVIEW" })).toHaveCount(0);
     const risk = page.getByRole("textbox", { name: /Risk Per Trade/i }).first();
     await risk.fill("0.45");

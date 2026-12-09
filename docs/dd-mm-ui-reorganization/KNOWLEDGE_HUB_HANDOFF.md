@@ -297,3 +297,126 @@ Work AA ownership stays on the canonical checkout. No stash, reset, commit, or m
 
 `tests/test_prop_paper_protection.py`: 14 passed. No live order and no runtime activation.
 
+
+## Task 8 canonical main integration
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK8-CANONICAL-INTEGRATION`
+
+`TASK8_INTEGRATION_RESULT=PASS`
+
+`INTEGRATION_SOURCE=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+`REMOTE_MAIN_BEFORE=1447170e2a3ac0a89922276af111387acdde1feb`
+
+`REMOTE_MAIN_AFTER=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+Fast-forward push to `git@github.com:joe4410joe441044-cmyk/tradingai_prod_v1.git` `refs/heads/main`. No force. The dirty canonical checkout stayed at `3e66363ef43f1926a633e971be24d1d5414e82f5`. Work AA uncommitted files were not staged, stashed, reset, or deleted.
+
+Tests reused because the integrated code is unchanged from the prior acceptance: 27 PROP view unit tests, 4 Playwright PROP tests, and 14 paper-protection backend tests. `dd-mm-ui-visual-acceptance.spec.js:185` remains the pre-existing hidden `.mm-before-after-primary` failure.
+
+`PRODUCTION_STATUS=NOT_CHANGED`
+
+`PROP_RUNTIME_APPLICATION=NOT_APPLIED`
+
+`NEXT_ACTION=Do not reset or checkout the dirty canonical working tree. This handoff note is on the feature branch and was not pushed.`
+
+
+## Task 9 production readiness
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK9-PRODUCTION-READINESS`
+
+`TASK9_PRE_DEPLOY_VERDICT=PASS`
+
+`REMOTE_MAIN_HEAD=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+Production backend is the release symlink `/home/joe4410joe/tradingai_prod_v1.backend-current`, currently the 2026-11-29 tree `dd-dda-ff02-full-ui-802790a-20261129`. It is not `origin/main`. nginx serves `/home/joe4410joe/tradingai_prod_v1/frontend/dist` from the dirty canonical checkout. `tradingbot.service` was active and was not restarted.
+
+The isolated frontend build of the origin/main source passed at `/tmp/tradingai-dd-prop-task9-build`. `f1f4539` changes only this handoff. This readiness note is also docs-only and is not pushed. The production Knowledge Store was not written.
+
+Deploy must use a new release directory and switch the backend symlink and nginx root. Do not reset the canonical checkout and do not copy its uncommitted Work AA files into the release. Rollback is the previous symlink target plus the previous nginx root. Runtime activation remains not applied.
+
+
+## Task 10 production deployment
+
+`TASK_ID=TRADINGAI-DD-PROP-TASK10-PRODUCTION-DEPLOYMENT`
+
+`SOURCE_COMMIT=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+Isolated release `/home/joe4410joe/tradingai_prod_v1.releases/dd-prop-205f2ec-20261207` is now the backend and frontend symlink target. The previous backend release `dd-dda-ff02-full-ui-802790a-20261129` and previous frontend release `73b35fb-ff02-final-production` remain on disk for rollback. The canonical checkout and Work AA uncommitted files were not modified. This note was not pushed. The production Knowledge Store was not written.
+
+`PROP_RUNTIME_APPLICATION=NOT_APPLIED`
+
+`REAL_ORDER_EXECUTED=NO`
+
+## Autonomous final completion
+
+`TASK_ID=TRADINGAI-DD-MM-PROP-AUTONOMOUS-FINAL-COMPLETION`
+
+`PROTOCOL_ID=TRADINGAI-KNOWLEDGE-HUB-HANDOFF-NOTIFICATION-V1`
+
+The NORMAL overview comparison was hidden because `.mm-before-after-primary` sat inside the closed `details.mm-overview-secondary`. It is now in the primary overview. The Basic MM card was also inside the closed survival group; that group is open so the card summary is visible. `dd-mm-ui-visual-acceptance.spec.js` priority overview passed after the change.
+
+PAPER protection, Hyro connection, and PROP live protection are separate fields. Paper status is ACTIVE, INACTIVE, BLOCKED, NOT_APPLIED, or UNKNOWN, and only a PAPER PROP payload can make it ACTIVE or BLOCKED. A saved Trial snapshot is HISTORICAL_ONLY. Paid Hyro connection stays UNVERIFIED. The sample dashboard and Account Status surfaces say Hyro connection UNAVAILABLE. PROP live protection stays NOT_APPLIED. No field implies another. No new external authorization was requested or performed.
+
+`RESUME_ID=TRADINGAI-DD-MM-PROP-FINAL-RESUME-1`
+
+`CURRENT_PHASE=LOCAL_ACCEPTANCE_CONTINUED`
+
+The paid PROP overview now shows Paper Protection, Hyro Connection, and PROP Live Protection from the same projection as the status banner. Release and restart text follow the PAPER payload and still say live protection is not applied. Max Loss per Trade remains NOT_APPLIED because the PAPER apply contract only binds daily and maximum bands.
+`CURRENT_PHASE=LOCAL_ACCEPTANCE`
+
+`PRODUCTION_RELEASE=dd-prop-205f2ec-20261207`
+
+`PRODUCTION_CHANGED=NO`
+
+Account Status keeps the Hyro sample on a separate read-only surface, and the isolated PROP demo is not part of the normal account switch. Dashboard trade settings were not changed.
+
+Production release remains `dd-prop-205f2ec-20261207`. This commit is local to `feature/dd-mm-ui-restructuring` and is not pushed. The production Knowledge Store was not written.
+
+`PROP_LIVE_RUNTIME=NOT_AUTHORIZED`
+
+`REAL_ORDER_EXECUTED=NO`
+
+`NEXT_ACTION=Approve a push, a production release, or a Hyro read-only authorization only as separate decisions.`
+
+`PER_TRADE_PAPER=IMPLEMENTED`
+
+Max Loss per Trade uses a confirmed PAPER close: positive net loss, fees included, closed at or after the protection was applied. The same trade id is judged once. A zero band or OFF does not block. A stop uses PROP_PROTECTION_STOP and releases only through operator review. Restart does not judge that same close again. Hyro paid connection remains UNVERIFIED. Live protection remains NOT_APPLIED.
+
+## Final integration release candidate
+
+`TASK_ID=TRADINGAI-DD-MM-PROP-FINAL-INTEGRATION-RC-1`
+
+`RC_NAME=DD-MM-PROP-FINAL-RC`
+
+`RC_SCOPE=NORMAL_MM_AND_PROP_PAPER`
+
+`CANONICAL_BASE=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+`ORIGIN_MAIN_RELATION=FAST_FORWARD`
+
+`PRODUCTION_BASELINE=dd-prop-205f2ec-20261207`
+
+`PRODUCTION_HEALTH=ok`
+
+`BOT_STATE=STOPPED`
+
+The DD branch contains origin/main and does not rewrite other worktrees. Canonical checkout `3e66363` and Work AA remain untouched. Production was read only.
+
+Judged PAPER close ids can be stored in an explicit dedup file supplied to `PaperPropProtection`. A new process with that file does not stop again on the same close. Profit and an open position inside the contract limits do not create a per-trade stop. Hyro paid connection stays UNVERIFIED. PROP live protection stays NOT_APPLIED.
+
+Rollback of this candidate is reverting the DD branch to `205f2ec`. The running production symlinks stay on `dd-prop-205f2ec-20261207` until a separate deploy approval.
+
+`READY_FOR_INTEGRATION=YES`
+
+`READY_FOR_PRODUCTION=NO`
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+## Production integration binding
+
+`TASK_ID=TRADINGAI-DD-FINAL-PRODUCTION-INTEGRATION-1`
+
+Startup records the PAPER dedup path and does not create a Hyro account. A protection service is bound only when one already exists. Live mode stays unbound.
+
+`DEDUP_PATH=/home/joe4410joe/tradingai_prod_v1.runtime/prop-paper/judged-closes.json`

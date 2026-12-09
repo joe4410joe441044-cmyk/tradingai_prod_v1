@@ -16,6 +16,11 @@ export default function HyroTrialAccountStatus() {
                 <span className="as-page-badge">NO ORDERS</span>
             </header>
             <p className="hyro-trial-warning">仮データによる発行前プレビューです。公式の無料トライアル、有料One-Step、実口座の判定ではありません。</p>
+            <dl className="hyro-trial-definition-grid" data-testid="prop-authority-separation">
+                <div><dt>Paper Protection</dt><dd>UNKNOWN</dd></div>
+                <div><dt>Hyro Connection</dt><dd>UNAVAILABLE</dd></div>
+                <div><dt>PROP Live Protection</dt><dd>NOT_APPLIED</dd></div>
+            </dl>
             <article className="semantic-card as-primary-card clear">
                 <header className="as-account-summary">
                     <div className="as-account-summary-identity"><span className="semantic-card-kicker">SELECTED CHALLENGE</span><h2>{shown(challenge?.accountName)}</h2></div>

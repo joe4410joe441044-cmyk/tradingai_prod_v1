@@ -106,8 +106,10 @@ export default function MoneyManagementPage() {
                 <MoneyManagementMasterControlStatusPanel displayState={viewModel.state} isProp={isProp} moneyManagement={moneyManagement} />
             </details>
             {isProp && <p className="mm-prop-runtime-status" role="status">
-                <strong>PROP RUNTIME · NOT CONNECTED</strong>
-                <span>実際の損失・契約遵守・保護の適用状態は未確認です。</span>
+                <strong data-paper-protection={propContext.paperProtectionStatus}>PAPER PROTECTION · {propContext.paperProtectionStatus}</strong>
+                <strong data-hyro-connection={propContext.hyroConnectionStatus}>HYRO CONNECTION · {propContext.hyroConnectionStatus}</strong>
+                <strong data-prop-live-protection={propContext.propLiveProtectionStatus}>PROP LIVE PROTECTION · {propContext.propLiveProtectionStatus}</strong>
+                <span>PAPER保護の表示はHyro接続を証明しません。Hyro接続はLIVE保護の適用を証明しません。</span>
             </p>}
             {isProp && <PropAccountScope context={propContext} onChange={setPropAccountType} />}
             <nav aria-label="Money Management sections" className="mm-tabs" role="tablist">
@@ -116,7 +118,7 @@ export default function MoneyManagementPage() {
             <section aria-label={`${tab} panel`} aria-labelledby={`mm-tab-${tab.toLowerCase()}`} className="mm-tab-panel" id={`mm-panel-${tab.toLowerCase()}`} role="tabpanel">
                 {isProp && tab === "OVERVIEW" && !isTrial && <PropOverviewProtection context={propContext} controller={propProtection} />}
                 {isTrial && <PropTrialWorkspace tab={tab} context={propContext} onScenarioChange={selectPropScenario} />}
-                {tab === "OVERVIEW" && !isTrial && <MoneyManagementOverviewWorkspace propContract={contract} applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} monitoring={monitoring} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} viewAuthority={viewAuthority} />}
+                {tab === "OVERVIEW" && !isTrial && <MoneyManagementOverviewWorkspace authority={propContext} propContract={contract} applicationProjection={applicationProjection} current={isProp ? { rootBlocker: "PROP_RUNTIME_NOT_CONNECTED", freshness: "UNKNOWN" } : current} gauges={gauges} isProp={isProp} moneyManagement={moneyManagement} monitoring={monitoring} onOpenAnalysis={() => selectTab("ANALYSIS")} onOpenConfiguration={() => selectTab("CONFIGURATION")} reconciliation={reconciliation} viewAuthority={viewAuthority} />}
                 {isProp && tab !== "OVERVIEW" && !isTrial && <MoneyManagementPropTabWorkspace
                     contract={contract} propProtection={propProtection} survival={survival} tab={tab}
                     context={propContext} onScenarioChange={selectPropScenario} />}

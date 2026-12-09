@@ -32,9 +32,9 @@ function AccordionCard({ cardId, children, icon = "MM", meta = null, open = fals
     );
 }
 
-function ConfigGroup({ children, groupId, note, status, summary, title }) {
+function ConfigGroup({ children, groupId, note, open = false, status, summary, title }) {
     return (
-        <details className="mm-config-group" data-config-group={groupId}>
+        <details className="mm-config-group" data-config-group={groupId} open={open}>
             <summary>
                 <span className="mm-config-group__header">
                     <span className="mm-config-group__title">{title}</span>
@@ -186,6 +186,7 @@ export default function MoneyManagementConfigurationWorkspace({
 
             <div className="mm-config-groups">
             <ConfigGroup
+                open
                 groupId="survival"
                 note="月次・日次・最大ドローダウン・1取引あたり損失は、既存の数値フィールドで編集します。個別ON/OFFはBackend契約にないため追加しません。保存済みの0は0のまま扱い、このUIで無効スイッチへ変換しません。Kelly / Balsara は将来拡張であり、未実装です。"
                 status={headerState.mode}
