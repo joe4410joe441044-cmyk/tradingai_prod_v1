@@ -420,3 +420,28 @@ Rollback of this candidate is reverting the DD branch to `205f2ec`. The running 
 Startup records the PAPER dedup path and does not create a Hyro account. A protection service is bound only when one already exists. Live mode stays unbound.
 
 `DEDUP_PATH=/home/joe4410joe/tradingai_prod_v1.runtime/prop-paper/judged-closes.json`
+
+
+## Production acceptance 2026-12-09
+
+`TASK_ID=TRADINGAI-DD-FINAL-PRODUCTION-INTEGRATION-1`
+
+`RC_COMMIT=193acb5` is contained in deployed `7658a23f13bcce9b8bca46bab81829ef30a26ff0`.
+
+`ORIGIN_MAIN_BEFORE=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+`ORIGIN_MAIN_AFTER=7658a23f13bcce9b8bca46bab81829ef30a26ff0`
+
+`PRODUCTION_RELEASE_BEFORE=dd-prop-205f2ec-20261207`
+
+`PRODUCTION_RELEASE_AFTER=dd-prop-7658a23-20261209`
+
+Fast-forward push only. Canonical checkout remains `3e66363` with Work AA dirty. Rollback paths point at the previous release.
+
+Health returned ok after restart. Public index serves `index-Be6XRnLU.js`. Bot stayed STOPPED. Prop paper status without a session is 401. No real order was sent.
+
+Production UI: NORMAL overview, configuration, and monitoring rendered. PROP five tabs rendered. Paper protection UNKNOWN, Hyro connection UNVERIFIED, live protection NOT_APPLIED. Account Status shows PAPER mode and LIVE inactive. Dashboard shows STOPPED and PAPER, and asks for operator login before operation control. The Hyro sample authority rows are in the release bundle and were not mounted on Dashboard or Account Status.
+
+Dedup file was not created. The running process has no bound paper protection service, so restart persistence of judged closes was not measured. Unit tests of the engine remain the code evidence. Do not treat this as a running dedup connection.
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
