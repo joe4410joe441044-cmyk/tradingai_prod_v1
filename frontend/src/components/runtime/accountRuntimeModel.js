@@ -878,7 +878,7 @@ export const initialAccountView = (selectedMode) => (
 );
 
 export const resolveAccountView = (selectedMode, manualView) => (
-    manualView === "PAPER" || manualView === "LIVE"
+    manualView === "PAPER" || manualView === "LIVE" || manualView === "PROP"
         ? manualView
         : initialAccountView(selectedMode)
 );

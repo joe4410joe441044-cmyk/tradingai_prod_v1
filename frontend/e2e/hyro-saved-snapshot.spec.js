@@ -14,7 +14,7 @@ const snapshot = () => ({
     schemaVersion: "hyro-saved-snapshot-projection/v1",
     dataSource: "SAVED_SNAPSHOT",
     notLiveObservation: true,
-    snapshotSha256: "fc92370a6d3e2a9d0eff6a83670782a7777d615e217660ac49f82b2108fff513",
+    snapshotSha256: "8d8f209e902316c647d9b8e82aa3e75747fa71c0e2e490640bdde47b36edfa70",
     observedAtUtc: "2026-11-28T07:02:20.883765+00:00",
     provider: "HYROTRADER",
     providerLabel: "HyroTrader",
@@ -192,11 +192,30 @@ test.describe("Hyro saved snapshot read-only UI", () => {
         await expect(panel.getByTestId("hyro-snapshot-selection-codes")).toContainText("NO_EXECUTABLE_SYMBOL");
         await expect(panel.getByTestId("hyro-snapshot-safety")).toContainText("ORDER AUTHORITY NONE");
         await expect(panel.getByTestId("hyro-snapshot-safety")).toContainText("EXECUTION AUTHORITY: NONE");
-        await expect(page.getByTestId("ams-saved-snapshot-badge")).toContainText("SAVED_SNAPSHOT · NOT LIVE");
+        // ACCOUNT STATUS retains only a compact historical selection summary.
+        await expect(panel.getByTestId("hyro-snapshot-market-selection-summary")).toBeVisible();
+        await expect(panel.getByTestId("hyro-snapshot-selection-provider")).toHaveText("HyroTrader");
+        await expect(panel.getByTestId("hyro-snapshot-selection-symbol")).toHaveText("NO_EXECUTABLE_SYMBOL");
+        await expect(panel.getByTestId("hyro-snapshot-market-intelligence-link")).toHaveAttribute("href", "/market-intelligence");
+        await expect(panel.getByTestId("auto-market-selection-card")).toHaveCount(0);
+        await expect(panel.getByRole("button", { name: /START|STOP|ORDER|CANCEL|CLOSE|注文|発注/i })).toHaveCount(0);
+
+        // The single common provider-aware card now lives in MARKET INTELLIGENCE.
+        await page.getByRole("button", { name: "MARKET INTELLIGENCE" }).click();
+        const miCard = page.getByTestId("auto-market-selection-card");
+        await expect(miCard).toBeVisible();
+        await expect(page.getByTestId("ams-account-context")).toContainText("PROP / HyroTrader");
+        // KuCoin market analysis is not presented as PROP information.
+        await expect(page.getByTestId("prop-market-analysis-unavailable")).toBeVisible();
+        await expect(miCard.getByTestId("ams-provider-selection")).toHaveCount(0);
+        await miCard.getByTestId("auto-market-selection-provider-toggle").click();
+        await expect(page.getByTestId("ams-provider-selection")).toContainText("HYROTRADER");
         await expect(page.getByTestId("ams-provider-selection")).toContainText("UNIVERSE COMPLETENESS");
         await expect(page.getByTestId("ams-provider-selection")).toContainText("NO — READ ONLY");
-        await expect(panel.getByTestId("auto-market-selection-reselect")).toBeDisabled();
-        await expect(panel.getByRole("button", { name: /START|STOP|ORDER|CANCEL|CLOSE|注文|発注/i })).toHaveCount(0);
+        await expect(miCard.getByTestId("auto-market-selection-reselect")).toBeDisabled();
+        await expect(miCard.getByTestId("ams-saved-snapshot-badge")).toContainText("SAVED_SNAPSHOT · NOT LIVE");
+        await expect(miCard.getByRole("button", { name: /START|STOP|ORDER|CANCEL|CLOSE|注文|発注/i })).toHaveCount(0);
+        await expect(page.getByTestId("mi-provider-scope-notice")).toBeVisible();
 
         await page.screenshot({ path: screenshotPath.pathname, fullPage: true });
 
@@ -204,7 +223,7 @@ test.describe("Hyro saved snapshot read-only UI", () => {
 
         evidence.externalRequests.push(...emergency.getExternalRequests());
         evidence.unexpectedApiRequests = emergency.getUnexpectedApiRequests();
-        const pass = evidence.snapshotRequests === 1
+        const pass = evidence.snapshotRequests === 3
             && evidence.nonGetRequests.length === 0
             && evidence.externalRequests.length === 0
             && evidence.mutationRequests.length === 0
@@ -213,7 +232,7 @@ test.describe("Hyro saved snapshot read-only UI", () => {
         evidence.result = pass ? "PASS" : "FAIL";
         fs.writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
 
-        expect(evidence.snapshotRequests).toBe(1);
+        expect(evidence.snapshotRequests).toBe(3);
         expect(evidence.nonGetRequests).toEqual([]);
         expect(evidence.externalRequests).toEqual([]);
         expect(evidence.mutationRequests).toEqual([]);

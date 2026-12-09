@@ -325,6 +325,8 @@ export default function BotControl({
 
     savedConfig,
 
+    autoMarketSelection = null,
+
     settingsDirty = false,
 
     settingsRevision = 0,
@@ -473,7 +475,6 @@ export default function BotControl({
         configurationError: mmConfigurationError,
         updateError: mmUpdateError,
         configurationConflict: mmConflict,
-        saveConfiguration,
     } = moneyManagement;
     const lifecycleState = mmStatus?.lifecycleState;
     const capitalAuthorityStatus = mmStatus?.capitalAuthorityStatus;
@@ -482,8 +483,6 @@ export default function BotControl({
     const riskState = mmStatus?.riskState;
     const mmBlockReasons = mmStatus?.blockReasons ?? [];
     const mmRecoveryRequired = mmStatus?.recoveryRequired === true;
-
-    const handleMmSave = () => saveConfiguration();
 
     /* =======================================================
        STATUS
@@ -1734,6 +1733,7 @@ export default function BotControl({
                 botRunning={botRunning}
                 config={config}
                 savedConfig={savedConfig ?? config}
+                autoMarketSelection={autoMarketSelection}
                 settingsDirty={settingsDirty}
                 settingsRevision={settingsRevision}
                 onSaveSettings={onSaveSettings}

@@ -7,6 +7,7 @@ import {
     PROP_ISOLATED_DEMO_PATH,
 } from "../features/prop-accounts/propIsolatedDemoFeature.js";
 import HyroTrialAccountStatus from "../components/prop-accounts/HyroTrialAccountStatus.jsx";
+import PropAccountStatusView from "../components/prop-accounts/PropAccountStatusView.jsx";
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../features/prop-accounts/hyroTrialOperatorFeature.js";
 import { useHyroTrialOperator } from "../state/hyro-trial/HyroTrialOperatorContext.jsx";
 import { navigateTo } from "../utils/appNavigation.js";
@@ -222,10 +223,11 @@ function FinancialMetricCard({ metric }) {
 }
 
 /* Compact segmented selector — display only. */
-function AccountViewSwitch({ accountView, onAccountViewChange }) {
+export function AccountViewSwitch({ accountView, onAccountViewChange }) {
     const options = [
         { value: "PAPER", label: "PAPER" },
         { value: "LIVE", label: "REAL" },
+        { value: "PROP", label: "PROP" },
     ];
     return (
         <div
@@ -678,6 +680,24 @@ export default function AccountStatusPage() {
     const botStatus = data?.data;
     const [detailsExpanded, setDetailsExpanded] = useState(false);
     const [manualAccountView, setManualAccountView] = useState(null);
+
+    if (manualAccountView === "PROP") {
+        return (
+            <section className="account-status-page account-runtime-overview" data-testid="account-status-page">
+                <header className="as-page-header">
+                    <div>
+                        <span className="as-page-kicker">Read-only PROP hierarchy（参照専用）</span>
+                        <h1>Account Status（アカウント状況）</h1>
+                    </div>
+                    <span className="as-page-badge">READ ONLY</span>
+                </header>
+                <AccountViewSwitch accountView="PROP" onAccountViewChange={setManualAccountView} />
+                <PropAccountStatusView
+                    accountManagement={{ isolatedPreview: HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW }}
+                />
+            </section>
+        );
+    }
 
     if (hyroTrial.enabled && hyroTrial.accountMode === "HYRO") {
         return <HyroTrialAccountStatus />;

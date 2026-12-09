@@ -393,6 +393,8 @@ useEffect(() => {
 
                             config={buildBotConfig(tradeSettings, botStatus, runtimeHealth.running)}
 
+                            autoMarketSelection={botStatus?.autoMarketSelection || null}
+
                             savedConfig={buildBotConfig(
                                 canonicalSavedMode
                                     ? { ...savedSettings, mode: canonicalSavedMode }

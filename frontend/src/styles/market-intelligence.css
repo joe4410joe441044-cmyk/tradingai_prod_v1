@@ -2088,3 +2088,222 @@
 .market-intelligence .mi-order-book__toolbar label,
 .market-intelligence .mi-recent-trades__toolbar label { white-space: normal; line-height: 1.2; }
 .market-intelligence .mi-market-view__fields dt { line-height: 1.25; overflow-wrap: anywhere; }
+
+/* WORK-FF-02 Option A: unified provider-aware market selection presentation. */
+.market-selection-summary {
+    display: grid;
+    gap: 8px;
+    margin: 10px 0;
+    padding: 10px;
+    border: 1px solid #243149;
+    border-radius: 6px;
+    background: #0d1320;
+    color: #e7edf7;
+    font-family: "Inter", "Noto Sans JP", "Yu Gothic", "Segoe UI", system-ui, sans-serif;
+}
+.market-selection-summary > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+.market-selection-summary > header span {
+    display: block;
+    color: #9badc6;
+    font: 600 10px/1.2 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    letter-spacing: 0.06em;
+}
+.market-selection-summary > header h3 {
+    margin: 2px 0 0;
+    color: #e7edf7;
+    font-size: 13px;
+    line-height: 1.3;
+}
+.market-selection-summary__context {
+    padding: 3px 7px;
+    border: 1px solid rgba(87, 184, 255, 0.35);
+    border-radius: 999px;
+    color: #66e3ff;
+    font: 600 10px/1.2 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+}
+.market-selection-summary__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 6px;
+    margin: 0;
+}
+.market-selection-summary__grid > div {
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid #1c2740;
+    border-radius: 4px;
+    background: #111a29;
+}
+.market-selection-summary__grid dt {
+    margin: 0 0 3px;
+    color: #9badc6;
+    font: 600 9px/1.2 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    letter-spacing: 0.05em;
+}
+.market-selection-summary__grid dd {
+    margin: 0;
+    color: #e7edf7;
+    font: 600 11px/1.3 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    overflow-wrap: anywhere;
+}
+.market-selection-summary__note {
+    margin: 0;
+    color: #9badc6;
+    font-size: 11px;
+    line-height: 1.4;
+}
+.market-selection-summary__notice {
+    margin: 0;
+    padding: 6px 8px;
+    border-left: 3px solid #e8b45f;
+    background: rgba(232, 180, 95, 0.08);
+    color: #e8b45f;
+    font-size: 11px;
+    line-height: 1.4;
+}
+.market-selection-summary__link {
+    justify-self: start;
+    color: #57b8ff;
+    font: 600 11px/1.2 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    text-decoration: none;
+}
+.market-selection-summary__link:hover,
+.market-selection-summary__link:focus-visible {
+    text-decoration: underline;
+    outline: none;
+}
+.ams-account-context {
+    margin-left: 8px;
+    padding: 2px 7px;
+    border: 1px solid rgba(87, 184, 255, 0.35);
+    border-radius: 999px;
+    color: #66e3ff;
+    font: 600 10px/1.2 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    white-space: nowrap;
+}
+.mi-provider-scope-notice {
+    display: grid;
+    gap: 3px;
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border-left: 3px solid #e8b45f;
+    border-radius: 4px;
+    background: rgba(232, 180, 95, 0.07);
+    color: #e8b45f;
+    font-size: 12px;
+    line-height: 1.4;
+}
+.mi-provider-scope-notice strong {
+    color: #f5d79a;
+    font: 600 11px/1.2 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    letter-spacing: 0.04em;
+}
+.mi-provider-market-selection {
+    display: grid;
+    gap: 8px;
+}
+.mi-provider-market-selection__notice {
+    margin: 0;
+    padding: 6px 8px;
+    border-left: 3px solid #e8b45f;
+    background: rgba(232, 180, 95, 0.08);
+    color: #e8b45f;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.mi-provider-market-selection .ams-card-header {
+    flex-wrap: wrap;
+}
+.mi-provider-market-selection .ams-card-heading,
+.mi-provider-market-selection .ams-card-header-status {
+    min-width: 0;
+    max-width: 100%;
+}
+.mi-provider-market-selection .ams-card-header-status {
+    flex-wrap: wrap;
+}
+
+/* WORK-FF-02 PROP isolation: the shared selection card is primary and full width;
+   KuCoin analysis/replay/AI are replaced with a compact unavailable state. */
+.market-intelligence .mi-workspace--prop {
+    grid-template-columns: minmax(0, 1fr);
+}
+.market-intelligence .mi-workspace__prop-primary {
+    min-width: 0;
+}
+.market-intelligence .mi-workspace__prop-primary .ams-card {
+    margin-top: 0;
+}
+.mi-prop-analysis-unavailable {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid #243149;
+    border-radius: 8px;
+    background: #0d1320;
+    color: #e7edf7;
+    min-width: 0;
+}
+.mi-prop-analysis-unavailable > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+.mi-prop-analysis-unavailable > header span {
+    color: #9badc6;
+    font: 600 10px/1.2 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    letter-spacing: 0.06em;
+}
+.mi-prop-analysis-unavailable h2 {
+    margin: 3px 0 0;
+    color: #e7edf7;
+    font-size: 14px;
+    line-height: 1.3;
+}
+.mi-prop-analysis-unavailable__badge {
+    padding: 3px 8px;
+    border: 1px solid rgba(232, 180, 95, 0.5);
+    border-radius: 999px;
+    color: #e8b45f !important;
+    white-space: nowrap;
+}
+.mi-prop-analysis-unavailable__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 8px;
+    margin: 0;
+}
+.mi-prop-analysis-unavailable__grid > div {
+    min-width: 0;
+    padding: 8px 9px;
+    border: 1px solid #1c2740;
+    border-radius: 4px;
+    background: #111a29;
+}
+.mi-prop-analysis-unavailable__grid dt {
+    margin: 0 0 3px;
+    color: #9badc6;
+    font: 600 9px/1.2 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    letter-spacing: 0.05em;
+}
+.mi-prop-analysis-unavailable__grid dd {
+    margin: 0;
+    color: #e7edf7;
+    font: 600 11px/1.3 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    overflow-wrap: anywhere;
+}
+.mi-prop-analysis-unavailable p {
+    margin: 0;
+    color: #9badc6;
+    font-size: 12px;
+    line-height: 1.5;
+}

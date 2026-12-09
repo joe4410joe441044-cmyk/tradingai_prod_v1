@@ -7199,3 +7199,28 @@ collapsed accordions (capital details / ranking / diagnostics).
         grid-column: auto;
     }
 }
+
+/* WORK-FF-02 information architecture: provider details and snapshot provenance. */
+.ams-section-grid--provider {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ams-section--provenance {
+    grid-column: 1 / -1;
+}
+.ams-provenance-grid {
+    display: grid;
+    gap: 8px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 1100px) {
+    .ams-section-grid--provider,
+    .ams-provenance-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 760px) {
+    .ams-section-grid--provider,
+    .ams-provenance-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

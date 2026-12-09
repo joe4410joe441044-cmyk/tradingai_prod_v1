@@ -467,3 +467,77 @@ test("diagnostics expose REAL/PAPER account context and evidence freshness prove
         await state.cleanup();
     }
 });
+
+test("execution eligibility is rendered exactly once in the primary card", async () => {
+    const html = await renderStatic({ status: criticalStatus, collapsible: true });
+    const occurrences = (html.match(/EXECUTION ELIGIBILITY \/ 実行適格性/g) || []).length;
+    assert.equal(occurrences, 1, "execution eligibility must not be duplicated");
+    assert.match(html, /ORDER AUTHORITY \/ 注文権限/);
+    assert.match(html, /READ-ONLY — ELIGIBILITY ONLY/);
+});
+
+test("provider and market details are collapsed and expand independently", async () => {
+    const snapshotStatus = {
+        ...criticalStatus,
+        availability: "SAVED_SNAPSHOT",
+        activeSymbol: null,
+        providerSelection: {
+            provider: "HYROTRADER",
+            dataSource: "SAVED_SNAPSHOT",
+            notLiveObservation: true,
+            observedAtUtc: "2026-11-28T07:02:20.883Z",
+            status: "NO_EXECUTABLE_SYMBOL",
+            selectedSymbol: null,
+            universeCompleteness: "UNKNOWN",
+            universeStatus: "UNKNOWN_UNIVERSE",
+            universeInstrumentCount: 0,
+            universeCountIsVerifiedEmpty: false,
+            accountScope: "CURRENT_TRIAL_ONLY",
+            propPhase: "CHALLENGE",
+            stageType: "evaluation",
+            challengeStatus: "active",
+            executionVenue: "BYBIT_DEMO",
+            officialReadVenue: "HYRO_MCP",
+            snapshotSha256: "8d8f209e902316c647d9b8e82aa3e75747fa71c0e2e490640bdde47b36edfa70",
+            accountInstrumentAuthority: "UNAVAILABLE",
+            propRuleAuthority: "UNAVAILABLE",
+            marketDataSource: "BYBIT_DEMO_PUBLIC",
+            marketDataAvailable: false,
+            liquidityStatus: "NOT_EVALUATED",
+            mmEntryLocked: true,
+            orderAuthority: false,
+            requiresExecutionTimeRevalidation: true,
+            reasonCodes: ["UNIVERSE_COMPLETENESS_UNKNOWN"],
+        },
+        reasons: ["UNIVERSE_COMPLETENESS_UNKNOWN"],
+    };
+    const state = await renderStateful(snapshotStatus);
+    try {
+        let tree = state.render();
+        assert.equal(findByTestId(tree, "ams-provider-selection"), null);
+        const toggle = findByTestId(tree, "auto-market-selection-provider-toggle");
+        assert.ok(toggle, "provider disclosure must exist");
+        assert.equal(toggle.props["aria-expanded"], false);
+        toggle.props.onClick();
+        tree = state.render();
+        const provider = findByTestId(tree, "ams-provider-selection");
+        assert.ok(provider, "provider details must expand");
+        const html = renderToStaticMarkup(createElement(({ children }) => children, null, provider.props.children));
+        for (const expected of ["ACCOUNT &amp; VENUE", "OFFICIAL READ VENUE", "HYRO_MCP", "UNIVERSE STATUS",
+            "UNIVERSE VERIFIED EMPTY", "PROP RULE AUTHORITY", "ORDER AUTHORITY", "NO — READ ONLY"]) {
+            assert.ok(html.includes(expected), `provider details must include ${expected}`);
+        }
+        // Provenance remains in the separate diagnostics disclosure.
+        assert.equal(findByTestId(tree, "ams-snapshot-provenance"), null);
+        findByTestId(tree, "auto-market-selection-diagnostics-toggle").props.onClick();
+        tree = state.render();
+        const provenance = findByTestId(tree, "ams-snapshot-provenance");
+        assert.ok(provenance, "snapshot provenance must expand under diagnostics");
+        const provenanceHtml = renderToStaticMarkup(createElement(({ children }) => children, null, provenance.props.children));
+        assert.match(provenanceHtml, /OBSERVED AT \(UTC\)/);
+        assert.match(provenanceHtml, /SNAPSHOT SHA256/);
+        assert.match(provenanceHtml, /8d8f209e902316c647d9b8e82aa3e75747fa71c0e2e490640bdde47b36edfa70/);
+    } finally {
+        await state.cleanup();
+    }
+});

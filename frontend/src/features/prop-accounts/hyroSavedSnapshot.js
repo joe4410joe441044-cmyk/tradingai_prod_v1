@@ -7,6 +7,15 @@ const text = (value, fallback = "UNKNOWN") => (
     typeof value === "string" && value.trim() ? value.trim() : fallback
 );
 const integerOrNull = (value) => (Number.isInteger(value) ? value : null);
+// Immutable account identity contract (WORK_DD/WORK_CC `AccountIdentity`):
+// `acc_<32 lowercase hex>`. The saved snapshot MAY carry this sanitized id in
+// `accountContext`; it is the only account identity token that may survive
+// projection, and it is accepted ONLY when it matches the immutable pattern.
+// Credentials, fingerprints, opaque keys and non-pattern ids are dropped.
+const ACCOUNT_ID_PATTERN = /^acc_[0-9a-f]{32}$/;
+const sanitizedAccountId = (value) => (
+    typeof value === "string" && ACCOUNT_ID_PATTERN.test(value) ? value : null
+);
 const reasonList = (value) => (
     Array.isArray(value) ? value.filter((item) => typeof item === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(item)) : []
 );
@@ -85,6 +94,7 @@ export function buildHyroSavedSnapshotModel(snapshot) {
         observedAtUtc,
         snapshotSha256: text(snapshot.snapshotSha256, null),
         accountContext: Object.freeze({
+            accountId: sanitizedAccountId(accountContext.accountId),
             accountType: text(accountContext.accountType),
             accountScope: text(accountContext.accountScope),
             propProgram: text(accountContext.propProgram),
@@ -177,7 +187,10 @@ export function buildHyroSavedSnapshotModel(snapshot) {
 
 export function formatSnapshotValue(metric) {
     if (!metric || typeof metric !== "object" || typeof metric.value !== "string") return "未確認";
-    return `${metric.value} ${metric.currency && metric.currency !== "UNKNOWN" ? metric.currency : ""}`.trim();
+    const currency = metric.currency && metric.currency !== "UNKNOWN" ? metric.currency : null;
+    // Never invent a currency: the source contract must provide it. When the
+    // currency is unknown, omit the unit and state that explicitly.
+    return currency ? `${metric.value} ${currency}` : `${metric.value} (CURRENCY UNKNOWN)`;
 }
 
 export function snapshotToAmsStatus(model) {
@@ -209,6 +222,16 @@ export function snapshotToAmsStatus(model) {
             universeCompleteness: selection.universeCompleteness,
             universeStatus: selection.universeStatus,
             universeInstrumentCount: selection.universeInstrumentCount,
+            universeCountIsVerifiedEmpty: selection.universeCountIsVerifiedEmpty === true,
+            accountScope: model.accountContext.accountScope,
+            propPhase: model.accountContext.propPhase,
+            stageType: model.accountContext.stageType,
+            challengeStatus: model.accountContext.challengeStatus,
+            executionVenue: model.accountContext.executionVenue,
+            officialReadVenue: model.accountContext.officialReadVenue,
+            snapshotSha256: model.snapshotSha256,
+            freshnessStatus: model.freshness.status,
+            freshnessAgeSeconds: model.freshness.ageSeconds,
             accountInstrumentAuthority: selection.accountInstrumentAuthority,
             propRuleAuthority: selection.propRuleAuthority,
             marketDataSource: selection.marketDataSource,

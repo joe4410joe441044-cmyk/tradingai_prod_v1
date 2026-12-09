@@ -133,6 +133,13 @@ test("unknown completeness and unavailable authorities are preserved, not zeroed
     assert.equal(model.safety.executionAuthority, "NONE");
 });
 
+test("currency units come only from the source contract; unknown currency is explicit", () => {
+    assert.equal(formatSnapshotValue({ value: "10", currency: "USDT", currencyAuthority: "HYROTRADER_PROP_PROGRAM" }), "10 USDT");
+    assert.equal(formatSnapshotValue({ value: "10", currency: "UNKNOWN" }), "10 (CURRENCY UNKNOWN)");
+    assert.equal(formatSnapshotValue({ value: "10" }), "10 (CURRENCY UNKNOWN)");
+    assert.equal(formatSnapshotValue(null), "未確認");
+});
+
 test("invalid or cross-provider snapshots are rejected without fallback", () => {
     for (const [overrides, reason] of [
         [{ dataSource: "LIVE" }, "SNAPSHOT_SOURCE_REJECTED"],
@@ -165,6 +172,10 @@ test("saved snapshots never carry execution authority", () => {
 test("model does not leak raw identifiers present in a hostile payload", () => {
     const hostile = projection({
         accountId: "acc_FIXTURE000000000000000000000000",
+        accountContext: {
+            ...projection().accountContext,
+            accountId: "acc_FIXTURE000000000000000000000000",
+        },
         trialFingerprint: "0123456789abcdef",
         token: "secret-token",
     });
@@ -172,6 +183,32 @@ test("model does not leak raw identifiers present in a hostile payload", () => {
     assert.doesNotMatch(rendered, /acc_FIXTURE000000000000000000000000/);
     assert.doesNotMatch(rendered, /0123456789abcdef/);
     assert.doesNotMatch(rendered, /secret-token/);
+});
+
+test("a valid immutable acc_ account id in accountContext is preserved", () => {
+    const model = buildHyroSavedSnapshotModel(projection({
+        accountContext: {
+            ...projection().accountContext,
+            accountId: "acc_30000000000040008000000000000006",
+        },
+    }));
+    assert.equal(model.accountContext.accountId, "acc_30000000000040008000000000000006");
+});
+
+test("a non-pattern account id in accountContext is dropped (fail-closed)", () => {
+    for (const bad of [
+        "acc_FIXTURE000000000000000000000000",
+        "acc_3000000000004000800000000000000G", // non-hex char
+        "acct_30000000000040008000000000000006",
+        "ACC_30000000000040008000000000000006",
+        "",
+        null,
+    ]) {
+        const model = buildHyroSavedSnapshotModel(projection({
+            accountContext: { ...projection().accountContext, accountId: bad },
+        }));
+        assert.equal(model.accountContext.accountId, null, `dropped: ${String(bad)}`);
+    }
 });
 
 test("snapshot-to-AMS projection keeps selection blocked and read-only", () => {
@@ -184,6 +221,15 @@ test("snapshot-to-AMS projection keeps selection blocked and read-only", () => {
     assert.equal(status.providerSelection.selectedSymbol, null);
     assert.equal(status.providerSelection.orderAuthority, false);
     assert.equal(status.providerSelection.mmEntryLocked, true);
+    assert.equal(status.providerSelection.executionVenue, "BYBIT_DEMO");
+    assert.equal(status.providerSelection.officialReadVenue, "HYRO_MCP");
+    assert.equal(status.providerSelection.propPhase, "CHALLENGE");
+    assert.equal(status.providerSelection.stageType, "evaluation");
+    assert.equal(status.providerSelection.universeStatus, "UNKNOWN_UNIVERSE");
+    assert.equal(status.providerSelection.universeInstrumentCount, 0);
+    assert.equal(status.providerSelection.universeCountIsVerifiedEmpty, false);
+    assert.equal(status.providerSelection.freshnessStatus, "HISTORICAL_FRESH");
+    assert.equal(status.providerSelection.snapshotSha256, "fc92370a6d3e2a9d0eff6a83670782a7777d615e217660ac49f82b2108fff513");
     assert.equal(status.switch.state, "UNAVAILABLE");
     assert.ok(status.switch.reasonCodes.includes("MM_ENTRY_LOCKED"));
     assert.equal(snapshotToAmsStatus({ availability: "UNAVAILABLE" }), null);

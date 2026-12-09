@@ -26,6 +26,7 @@ import {
 
 const moduleUrl = (source) => "data:text/javascript," + encodeURIComponent(source);
 const statusCardSource = 'export default function MoneyManagementStatusCard(){return null}';
+const providerSummarySource = 'export default function ProviderMarketSelectionSummary(){return null}';
 
 let botControlPromise;
 
@@ -111,6 +112,9 @@ const loadBotControl = async () => {
             ).replace(
                 'from "../money-management/MoneyManagementStatusCard.jsx";',
                 "from \"" + moduleUrl(statusCardSource) + "\";",
+            ).replace(
+                'from "../market-selection/ProviderMarketSelectionSummary.jsx";',
+                "from \"" + moduleUrl(providerSummarySource) + "\";",
             ),
         );
 

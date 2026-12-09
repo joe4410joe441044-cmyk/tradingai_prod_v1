@@ -210,8 +210,9 @@
 .hyro-trial-hero p { color: #b8cad7; margin: 0; }
 .hyro-trial-grid { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .hyro-trial-section { background: rgba(7, 20, 34, .82); border: 1px solid rgba(117, 180, 220, .3); border-radius: 10px; padding: 14px; }
-.hyro-trial-section > header { align-items: center; display: flex; gap: 9px; margin-bottom: 12px; }
-.hyro-trial-section > header > span { align-items: center; background: #176f98; border-radius: 50%; display: inline-flex; height: 26px; justify-content: center; width: 26px; }
+.hyro-trial-section > header { align-items: center; display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 12px; }
+.hyro-trial-section > header > span:first-child { align-items: center; background: #176f98; border-radius: 50%; display: inline-flex; flex: 0 0 auto; height: 26px; justify-content: center; width: 26px; }
+.hyro-trial-section > header > h3 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .hyro-trial-section h3 { font-size: 15px; margin: 0; }
 .hyro-trial-final { grid-column: 1 / -1; }
 .hyro-trial-warning { background: rgba(246, 174, 54, .1); border: 1px solid rgba(246, 174, 54, .35); color: #ffd68b; padding: 10px; }
@@ -314,78 +315,714 @@
     margin: 8px 0 0;
 }
 
-/* CC read-only PROP observation organization. Kept separate from the
-   saved-snapshot panel styles above so the newer SAVED_SNAPSHOT UI is preserved. */
-.hyro-prop-hero__scope {
-    background: rgba(255, 255, 255, .04);
-    border-left: 3px solid #7fd4ff;
-    color: #cfe7f5;
-    margin-top: 10px;
-    padding: 8px 10px;
+/* WORK-FF-02: fix saved-snapshot heading/badge collision and collapse
+   technical evidence by default while keeping primary status visible. */
+.hyro-saved-snapshot > header {
+    align-items: flex-start;
+    row-gap: 6px;
 }
-.hyro-prop-hero__operations {
-    background: rgba(38, 176, 120, .12);
-    border: 1px solid rgba(72, 214, 150, .4);
-    color: #baf5df;
-    margin-top: 10px;
-    padding: 8px 10px;
+.hyro-saved-snapshot .hyro-snapshot-badge {
+    flex: 0 0 auto;
+    margin-left: auto;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
 }
-.hyro-observation__summary {
-    background: rgba(255, 255, 255, .035);
-    border: 1px solid rgba(135, 178, 205, .22);
-    margin: 14px 0;
-    padding: 12px 14px;
+.hyro-snapshot-age-note {
+    display: block;
+    margin: 8px 0 0;
+    color: #9fc3d8;
+    font-size: 11px;
+    line-height: 1.4;
 }
-.hyro-observation__summary h4 { color: #bfe2f5; font-size: 13px; margin: 0 0 8px; }
-.hyro-observation__summary ul { color: #ffd68b; font-size: 12px; margin: 0; padding-left: 18px; }
-.hyro-observation__summary li + li { margin-top: 4px; }
-.hyro-readonly-grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.hyro-readonly-section {
+.hyro-details {
+    margin-top: 14px;
+    border: 1px solid rgba(117, 180, 220, .28);
+    border-radius: 8px;
     background: rgba(16, 40, 59, .45);
-    border: 1px solid rgba(117, 180, 220, .24);
-    border-radius: 10px;
-    display: grid;
-    gap: 10px;
-    min-width: 0;
-    padding: 14px;
 }
-.hyro-readonly-section__header { align-items: flex-start; display: flex; gap: 10px; justify-content: space-between; }
-.hyro-readonly-section__header h4 { color: #e7f5ff; font-size: 14px; margin: 0; }
-.hyro-readonly-section__state { color: #9bf0c6; font-size: 12px; overflow-wrap: anywhere; text-align: right; }
-.hyro-readonly-section__meta { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.hyro-readonly-section__meta div { background: rgba(255, 255, 255, .035); border: 1px solid rgba(135, 178, 205, .16); padding: 8px; }
-.hyro-readonly-section__meta dt { color: #8eaabc; font-size: 11px; margin-bottom: 3px; }
-.hyro-readonly-section__meta dd { color: #e7f5ff; margin: 0; overflow-wrap: anywhere; }
-.hyro-readonly-section__metrics { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.hyro-readonly-section__metrics > div { background: rgba(255, 255, 255, .035); border: 1px solid rgba(135, 178, 205, .16); min-width: 0; padding: 8px; }
-.hyro-readonly-section__metrics span { color: #8eaabc; display: block; font-size: 11px; margin-bottom: 3px; }
-.hyro-readonly-section__metrics strong { color: #e7f5ff; overflow-wrap: anywhere; }
-.hyro-readonly-section__missing { color: #ffc77a; font-size: 12px; margin: 0; padding-left: 18px; }
-.hyro-readonly-section__missing li + li { margin-top: 3px; }
-.hyro-observation__technical { background: rgba(7, 20, 34, .55); border: 1px solid rgba(117, 180, 220, .24); border-radius: 8px; margin-top: 14px; padding: 10px 12px; }
-.hyro-observation__technical summary { color: #9fc3d8; cursor: pointer; font-size: 12px; font-weight: 700; }
-.hyro-observation__technical .hyro-trial-definition-grid { margin-top: 10px; }
-.hyro-observation__technical code { overflow-wrap: anywhere; }
-.hyro-sample-preview {
-    background: rgba(255, 120, 120, .05);
-    border: 2px dashed rgba(255, 160, 120, .6);
-    border-radius: 12px;
-    display: grid;
-    gap: 14px;
-    margin-top: 18px;
-    padding: 16px;
+.hyro-details > summary {
+    cursor: pointer;
+    padding: 10px 14px;
+    color: #bfe2f5;
+    font: 700 12px/1.3 "Consolas", monospace;
+    letter-spacing: .5px;
+    list-style: none;
 }
-.hyro-sample-preview__header { display: grid; gap: 4px; }
-.hyro-sample-preview__header span { color: #ffb38a; font-size: 11px; font-weight: 800; letter-spacing: .1em; }
-.hyro-sample-preview__header h3 { color: #ffe3d1; font-size: 15px; margin: 0; }
-.hyro-sample-preview__header p { color: #d9b9a9; font-size: 12px; margin: 0; }
+.hyro-details > summary::-webkit-details-marker { display: none; }
+.hyro-details > summary::before { content: "▸ "; color: #66cfff; }
+.hyro-details[open] > summary::before { content: "▾ "; }
+.hyro-details > summary:focus-visible { outline: 2px solid #57b8ff; outline-offset: -2px; }
+.hyro-details > .hyro-trial-rules,
+.hyro-details > .hyro-trial-block-reasons {
+    margin-top: 0;
+    border: 0;
+    background: transparent;
+}
+.hyro-details > .hyro-trial-block-reasons { padding: 0 14px 12px 32px; }
+@media (max-width: 760px) {
+    .hyro-saved-snapshot .hyro-snapshot-badge { margin-left: 0; }
+}
 
-@media (max-width: 900px) {
-    .hyro-readonly-grid { grid-template-columns: 1fr; }
+/* =================================================
+   PROP ACCOUNT STATUS (Work FF02) — compact controls,
+   financial-unavailable treatment, and challenge grid.
+   These styles only augment the canonical ACCOUNT STATUS
+   (`.account-status-page .as-*`) tokens in dashboard.css.
+================================================= */
+
+/* Phase B: one compact account-selection panel holding the
+   provider selector and the identity-bound challenge entry. */
+.account-status-page .prop-account-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--as-gap, 10px);
+}
+.account-status-page .prop-account-controls .as-account-view {
+    margin: 0;
 }
 @media (max-width: 760px) {
-    .hyro-readonly-section__meta,
-    .hyro-readonly-section__metrics { grid-template-columns: 1fr; }
-    .hyro-readonly-section__header { flex-direction: column; }
-    .hyro-readonly-section__state { text-align: left; }
+    .account-status-page .prop-account-controls {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* =================================================
+   REFINED: single compact PROP ACCOUNT SELECTION panel.
+   Replaces the oversized provider/challenge two-card
+   arrangement with one semantic card of labelled rows.
+================================================= */
+.account-status-page .prop-account-selection {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+    padding: 14px 16px 16px;
+}
+.account-status-page .prop-account-selection-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 2px;
+}
+.account-status-page .prop-selection-row {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+.account-status-page .prop-selection-row--primary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.account-status-page .prop-selection-row--contract {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.account-status-page .prop-selection-row--account {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    border-top: 1px solid var(--semantic-card-separator);
+    padding-top: 12px;
+}
+.account-status-page .prop-selection-field {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.account-status-page .prop-select-control-label {
+    color: #93a2b8;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.account-status-page .prop-select-control-label small {
+    display: block;
+    color: #6c7f97;
+    font-size: 9px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: normal;
+}
+
+/* Dark-theme native select replacement: consistent height/width/border/
+   typography and no white native-control appearance in the closed control. */
+.account-status-page .prop-select-control-input {
+    appearance: none;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 30px 7px 10px;
+    border: 1px solid #2d405e;
+    border-radius: 8px;
+    background-color: #0b101a;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%237fa3c4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    color: #eaf3ff;
+    font: 700 12px "Consolas", ui-monospace, monospace;
+    letter-spacing: 0.2px;
+    cursor: pointer;
+}
+.account-status-page .prop-select-control-input:focus-visible {
+    outline: 2px solid #57b8ff;
+    outline-offset: 2px;
+    border-color: rgba(87, 184, 255, 0.55);
+}
+.account-status-page .prop-select-control-input option {
+    background-color: #0d1b2d;
+    color: #eaf3ff;
+}
+.account-status-page .prop-account-association-unavailable {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    padding: 7px 10px;
+    border: 1px dashed rgba(142, 160, 184, 0.35);
+    border-radius: 8px;
+    background: rgba(142, 160, 184, 0.06);
+    color: #9fb2c8;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.account-status-page .prop-free-trial-note {
+    padding: 8px 10px;
+    border: 1px solid rgba(142, 160, 184, 0.22);
+    border-radius: 8px;
+    background: rgba(142, 160, 184, 0.05);
+    color: #aab8ca;
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+/* Compact connection / identity status chips (row 3). */
+.account-status-page .prop-connection-status-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+}
+.account-status-page .prop-connection-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 2px 9px;
+    border: 1px solid rgba(142, 160, 184, 0.35);
+    border-radius: 999px;
+    background: rgba(142, 160, 184, 0.08);
+    color: #9fb2c8;
+    font: 700 10px "Consolas", ui-monospace, monospace;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+.account-status-page .prop-connection-chip--account-id {
+    font-weight: 500;
+    letter-spacing: 0.2px;
+}
+
+/* Selected-contract reference rules (authority A). */
+.account-status-page .prop-contract-reference {
+    border-top: 1px solid var(--semantic-card-separator);
+    padding: 10px 12px 4px;
+}
+.account-status-page .prop-contract-reference-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+.account-status-page .prop-contract-reference .semantic-metric-grid.four-columns {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.account-status-page .prop-contract-rule {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border: 1px solid rgba(117, 180, 220, 0.18);
+    border-radius: 6px;
+    background: rgba(117, 180, 220, 0.04);
+}
+.account-status-page .prop-contract-rule-label {
+    color: #93a2b8;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    line-height: 1.2;
+}
+.account-status-page .prop-contract-rule-value {
+    color: #eaf3ff;
+    font: 700 16px/1.1 "Consolas", ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.account-status-page .prop-contract-rule-status {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+}
+
+/* Protection primary summary + expandable diagnostics. */
+.account-status-page .prop-protection-primary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border: 1px solid var(--semantic-grid-line);
+    border-radius: 6px;
+    overflow: hidden;
+}
+.account-status-page .prop-protection-primary .semantic-metric {
+    min-height: 51px;
+}
+.account-status-page .prop-protection-details {
+    border-top: 1px solid var(--semantic-card-separator);
+    padding: 8px 0 2px;
+}
+.account-status-page .prop-protection-details .as-financial-details {
+    margin-top: 8px;
+}
+
+/* Semantic tone colors (extended beyond dashboard.css base tones). */
+.account-status-page .tone-neutral,
+.account-status-page .semantic-metric-value.tone-neutral {
+    color: #9fb2c8;
+}
+.account-status-page .tone-historical,
+.account-status-page .semantic-metric-value.tone-historical {
+    color: #c9b98a;
+}
+.account-status-page .tone-safe,
+.account-status-page .semantic-metric-value.tone-safe {
+    color: var(--semantic-success, #65c987);
+}
+.account-status-page .tone-warning,
+.account-status-page .semantic-metric-value.tone-warning {
+    color: var(--semantic-warning, #e8b45f);
+}
+.account-status-page .tone-danger,
+.account-status-page .semantic-metric-value.tone-danger {
+    color: var(--semantic-danger, #ff737a);
+}
+.account-status-page .semantic-badge.tone-safe {
+    border-color: rgba(101, 201, 135, 0.45);
+    background: rgba(101, 201, 135, 0.08);
+    color: var(--semantic-success, #65c987);
+}
+.account-status-page .semantic-badge.tone-warning {
+    border-color: rgba(232, 180, 95, 0.42);
+    background: rgba(232, 180, 95, 0.08);
+    color: var(--semantic-warning, #e8b45f);
+}
+.account-status-page .semantic-badge.tone-danger {
+    border-color: rgba(255, 115, 122, 0.42);
+    background: rgba(255, 115, 122, 0.08);
+    color: var(--semantic-danger, #ff737a);
+}
+.account-status-page .semantic-badge.tone-neutral {
+    border-color: rgba(142, 160, 184, 0.38);
+    background: rgba(142, 160, 184, 0.08);
+    color: #9fb2c8;
+}
+.account-status-page .semantic-badge.tone-historical {
+    border-color: rgba(201, 185, 138, 0.4);
+    background: rgba(201, 185, 138, 0.08);
+    color: #c9b98a;
+}
+
+@media (max-width: 900px) {
+    .account-status-page .prop-selection-row--contract {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .account-status-page .prop-selection-row--account {
+        grid-template-columns: 1fr;
+    }
+    .account-status-page .prop-contract-reference .semantic-metric-grid.four-columns {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .account-status-page .prop-protection-primary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 560px) {
+    .account-status-page .prop-selection-row--primary,
+    .account-status-page .prop-selection-row--contract {
+        grid-template-columns: 1fr;
+    }
+    .account-status-page .prop-contract-reference .semantic-metric-grid.four-columns {
+        grid-template-columns: 1fr;
+    }
+    .account-status-page .prop-protection-primary {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Phase A: dim an unavailable financial card and keep its
+   em-dash value visually subordinate to the compact state badge. */
+.account-status-page .as-fin-card--unavailable {
+    opacity: .72;
+}
+.account-status-page .as-fin-card--unavailable .as-fin-card-number {
+    color: #8ea0b8;
+    font-size: 22px;
+}
+.account-status-page .as-fin-card--unavailable .as-fin-icon {
+    opacity: .55;
+}
+
+/* Phase C: challenge status as a responsive metric grid. */
+.account-status-page .prop-challenge-status {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 10px 12px 12px;
+}
+.account-status-page .prop-rule-violations {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    padding: 8px 12px;
+    border: 1px solid rgba(255, 115, 122, 0.32);
+    border-radius: 6px;
+    background: rgba(255, 115, 122, 0.08);
+}
+.account-status-page .prop-rule-violations-label {
+    color: #ff737a;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+}
+.account-status-page .prop-rule-violations strong {
+    color: #ff9ba0;
+    font: 700 18px/1 "Consolas", monospace;
+    font-variant-numeric: tabular-nums;
+}
+.account-status-page .prop-rule-violations small {
+    margin-left: auto;
+    color: #b08a8d;
+    font-size: 8px;
+    line-height: 1.25;
+}
+.account-status-page .prop-challenge-group {
+    min-width: 0;
+}
+.account-status-page .prop-challenge-group-title {
+    display: block;
+    margin: 0 0 4px;
+    color: #93a2b8;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+}
+/* Three columns on desktop (explicit override of the shared .three-columns
+   helper so this grid alone is allowed to collapse independently). */
+.account-status-page .prop-challenge-status .semantic-metric-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border: 1px solid var(--semantic-grid-line);
+    border-radius: 6px;
+    overflow: hidden;
+}
+.account-status-page .prop-challenge-details {
+    border-top: 1px solid var(--semantic-card-separator);
+    padding: 8px 12px 10px;
+}
+.account-status-page .prop-challenge-details .as-financial-details {
+    margin-top: 8px;
+}
+@media (max-width: 900px) {
+    .account-status-page .prop-challenge-status .semantic-metric-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 560px) {
+    .account-status-page .prop-rule-violations {
+        flex-wrap: wrap;
+    }
+    .account-status-page .prop-rule-violations small {
+        flex: 1 1 100%;
+        margin-left: 0;
+    }
+    .account-status-page .prop-challenge-status .semantic-metric-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* =================================================
+   ACCOUNT MANAGEMENT (WORK FF02) — compact drawer
+   inside the PROP ACCOUNT SELECTION panel.
+================================================= */
+.account-status-page .prop-account-selection-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.account-status-page .am-toggle {
+    margin-left: auto;
+    background: rgba(45, 120, 255, 0.14);
+    border: 1px solid rgba(96, 165, 250, 0.4);
+    color: #cfe3ff;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+}
+.account-status-page .am-toggle:hover {
+    background: rgba(45, 120, 255, 0.24);
+}
+.account-status-page #prop-account-management-body {
+    margin-top: 12px;
+}
+.am-panel {
+    border: 1px solid var(--semantic-card-separator);
+    border-radius: 8px;
+    background: rgba(10, 14, 22, 0.6);
+    padding: 12px;
+}
+.am-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+.am-filters {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.am-filter,
+.am-refresh {
+    background: rgba(30, 40, 58, 0.7);
+    border: 1px solid var(--semantic-card-separator);
+    color: #93a2b8;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 11px;
+    cursor: pointer;
+}
+.am-filter--selected {
+    background: rgba(45, 120, 255, 0.18);
+    border-color: rgba(96, 165, 250, 0.5);
+    color: #dbeafe;
+}
+.am-refresh:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.am-body {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr 1.2fr;
+    gap: 12px;
+}
+@media (max-width: 900px) {
+    .am-body {
+        grid-template-columns: 1fr;
+    }
+}
+.am-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 280px;
+    overflow-y: auto;
+}
+.am-account-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 8px;
+    text-align: left;
+    background: rgba(20, 26, 38, 0.7);
+    border: 1px solid var(--semantic-card-separator);
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: #cbd5e1;
+    cursor: pointer;
+}
+.am-account-row--selected {
+    border-color: rgba(96, 165, 250, 0.7);
+    background: rgba(45, 120, 255, 0.12);
+}
+.am-account-row-id {
+    grid-column: 1 / -1;
+    font-family: var(--mono, monospace);
+    font-size: 9px;
+    color: #7c8aa0;
+    word-break: break-all;
+}
+.am-account-row-label {
+    font-size: 12px;
+    font-weight: 600;
+}
+.am-account-row-verified {
+    font-size: 9px;
+    color: #7c8aa0;
+    align-self: center;
+}
+.am-lifecycle-badge {
+    justify-self: start;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+}
+.am-lifecycle-badge--active { color: #34d399; }
+.am-lifecycle-badge--expired,
+.am-lifecycle-badge--archived,
+.am-lifecycle-badge--stale { color: #d4a653; }
+.am-lifecycle-badge--passed { color: #34d399; }
+.am-lifecycle-badge--failed,
+.am-lifecycle-badge--disconnected { color: #f87171; }
+.am-lifecycle-badge--unknown { color: #93a2b8; }
+.am-account-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11px;
+}
+.am-detail-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 2px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    padding-bottom: 6px;
+    color: #93a2b8;
+}
+.am-detail-row span:last-child {
+    color: #cbd5e1;
+    word-break: break-all;
+}
+.am-detail-row code {
+    font-family: var(--mono, monospace);
+    font-size: 9px;
+    color: #9db2cd;
+    word-break: break-all;
+}
+.am-registration-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.am-form-mode {
+    display: flex;
+    gap: 6px;
+}
+.am-mode-option {
+    flex: 1;
+    background: rgba(20, 26, 38, 0.7);
+    border: 1px solid var(--semantic-card-separator);
+    color: #93a2b8;
+    border-radius: 6px;
+    padding: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.am-mode-option--selected {
+    background: rgba(45, 120, 255, 0.18);
+    border-color: rgba(96, 165, 250, 0.5);
+    color: #dbeafe;
+}
+.am-form-catalog {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+.am-form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 10px;
+    color: #93a2b8;
+}
+.am-form-field span {
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+}
+.am-form-field select,
+.am-form-field input {
+    background: rgba(10, 14, 22, 0.8);
+    border: 1px solid var(--semantic-card-separator);
+    color: #cbd5e1;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+    width: 100%;
+}
+.am-form-note {
+    font-size: 10px;
+    color: #d4a653;
+    line-height: 1.4;
+}
+.am-submit {
+    background: rgba(45, 120, 255, 0.16);
+    border: 1px solid rgba(96, 165, 250, 0.5);
+    color: #dbeafe;
+    border-radius: 6px;
+    padding: 7px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.am-submit:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    background: rgba(30, 40, 58, 0.7);
+    border-color: var(--semantic-card-separator);
+    color: #7c8aa0;
+}
+.am-result {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.am-result-status {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+}
+.am-result-status--verified { color: #34d399; }
+.am-result-status--unverified { color: #d4a653; }
+.am-result-status--registration_failed,
+.am-result-status--identity_mismatch,
+.am-result-status--duplicate_account,
+.am-result-status--connection_unavailable { color: #f87171; }
+.am-result-clear {
+    background: transparent;
+    border: none;
+    color: #7c8aa0;
+    cursor: pointer;
+    font-size: 14px;
+}
+.am-busy {
+    font-size: 11px;
+    color: #93a2b8;
+}
+.am-discovery-note,
+.am-empty {
+    font-size: 10px;
+    color: #7c8aa0;
+    margin: 8px 0 0;
 }
