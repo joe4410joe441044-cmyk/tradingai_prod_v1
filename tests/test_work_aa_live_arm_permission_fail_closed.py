@@ -35,7 +35,19 @@ from Bot.engine.execution_engine import ExecutionEngine
 
 
 FP = "sha256:work-aa-permission-test"
+# Frozen reference used only for injecting a *deterministic* "now" into the
+# pure authority projection and for relative offsets (expired/stale/future).
+# It is intentionally NOT used as the "verified at" timestamp for fresh
+# evidence: the engine path evaluates permission authority against the real
+# wall clock (time.time()), so a snapshot stamped with an import-time constant
+# ages past the 300s TTL during a long full-suite run and turns every
+# "fresh" fixture into TRADING_PERMISSION_EVIDENCE_STALE.
 NOW = time.time()
+
+
+def _fresh_now():
+    """Fresh wall-clock timestamp for evidence that must look current."""
+    return time.time()
 
 
 def permission_snapshot(**overrides):
@@ -45,7 +57,7 @@ def permission_snapshot(**overrides):
         "permissionClaimed": "READ_ONLY",
         "permissionVerifiedPermission": "TRADE",
         "permissionVerificationSource": "KUCOIN_ACCOUNT_RESPONSE:permission",
-        "permissionVerifiedAt": NOW,
+        "permissionVerifiedAt": _fresh_now(),
         "permissionVenue": "KUCOIN_FUTURES",
         "credentialFingerprint": FP,
     }
@@ -58,7 +70,7 @@ def verified_contract(**overrides):
         "permissionStatus": "VERIFIED",
         "verifiedPermission": "TRADE",
         "verificationSource": "KUCOIN_ACCOUNT_RESPONSE:permission",
-        "verifiedAt": NOW,
+        "verifiedAt": _fresh_now(),
         "credentialFingerprint": FP,
         "venue": "KUCOIN_FUTURES",
     }
@@ -421,7 +433,12 @@ def test_arm_disarm_race_blocks_entry_when_permission_invalid():
 
 
 def test_permission_expiry_during_execution_is_denied_with_fake_clock():
-    engine = make_engine(permission_snapshot(permissionExpiresAt=NOW + 60))
+    # Pin verifiedAt to the frozen reference so the injected now=NOW+1 /
+    # now=NOW+120 clocks stay internally consistent with the evidence.
+    engine = make_engine(permission_snapshot(
+        permissionVerifiedAt=NOW,
+        permissionExpiresAt=NOW + 60,
+    ))
     engine.config.update({
         "liveOrderEntryAllowed": True,
         "realOrderAllowed": True,
