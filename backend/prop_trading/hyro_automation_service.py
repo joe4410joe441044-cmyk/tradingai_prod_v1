@@ -28,13 +28,15 @@ from backend.execution.hyro_mcp_trading_adapter import (
     HyroTradingConfig,
     HyroTradingError,
 )
+from backend.prop_trading.hyro_state_paths import hyro_state_root
 
 
 HYRO_AUTOMATION_ACCOUNT_ID = "acc_20000000000040008000000000000002"
 # Durable pre-send journal directory shared with the bounded trial runner and
 # the coordinator.  The API /start ingress must fail closed on an unresolved
-# prior execution just like the coordinator does.
-_HYRO_JOURNAL_DIR = Path(__file__).resolve().parents[2] / "tmp" / "chatgpt_reviews"
+# prior execution just like the coordinator does.  The location is resolved
+# through the shared Hyro state root so a release switch cannot reset it.
+_HYRO_JOURNAL_DIR = hyro_state_root()
 
 
 class HyroAutomationService:

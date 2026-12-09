@@ -34,6 +34,7 @@ import uuid
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from backend.execution.hyro_read_payload import rows as _payload_rows
+from backend.prop_trading.hyro_state_paths import hyro_state_root
 from backend.money_management.loss_execution_guard_models import (
     LossExecutionEntryDecision,
     LossExecutionOperation,
@@ -61,7 +62,7 @@ from backend.prop_trading.hyro_bounded_trial_runner import (
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SESSION_ROOT = REPO_ROOT / "tmp" / "chatgpt_reviews" / "hyro_sessions"
+SESSION_ROOT = hyro_state_root() / "hyro_sessions"
 CURRENT_SESSION_PATH = SESSION_ROOT / "current_session.json"
 SESSION_LOCK_PATH = SESSION_ROOT / ".session.lock"
 
@@ -442,14 +443,14 @@ def execution_id_for(session_id: str, cycle_id: str) -> str:
 
 def send_journal_path(execution_id: str) -> Path:
     return (
-        REPO_ROOT / "tmp" / "chatgpt_reviews"
+        hyro_state_root()
         / f"cc_hyro_exec_{execution_id}_send_attempt.json"
     )
 
 
 def close_journal_path(execution_id: str) -> Path:
     return (
-        REPO_ROOT / "tmp" / "chatgpt_reviews"
+        hyro_state_root()
         / f"cc_hyro_exec_{execution_id}_close_attempt.json"
     )
 

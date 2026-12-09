@@ -64,7 +64,8 @@ def _state_directory() -> Path:
     override = os.environ.get(STATE_DIR_ENV)
     if override:
         return Path(override)
-    return Path(__file__).resolve().parents[2] / "tmp" / "chatgpt_reviews"
+    from backend.prop_trading.hyro_state_paths import hyro_state_root
+    return hyro_state_root()
 
 
 def _contains_forbidden_key(value: object) -> bool:
