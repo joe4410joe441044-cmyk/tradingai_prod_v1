@@ -412,3 +412,11 @@ Rollback of this candidate is reverting the DD branch to `205f2ec`. The running 
 `READY_FOR_PRODUCTION=NO`
 
 `PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+## Production integration binding
+
+`TASK_ID=TRADINGAI-DD-FINAL-PRODUCTION-INTEGRATION-1`
+
+Startup records the PAPER dedup path and does not create a Hyro account. A protection service is bound only when one already exists. Live mode stays unbound.
+
+`DEDUP_PATH=/home/joe4410joe/tradingai_prod_v1.runtime/prop-paper/judged-closes.json`

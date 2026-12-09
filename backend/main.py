@@ -572,6 +572,16 @@ async def startup_event():
         attach_production_paper_auto_selection,
     )
     attach_production_paper_auto_selection(get_bot_manager())
+    try:
+        from pathlib import Path
+        from backend.prop_trading.runtime_binding import prepare_prop_paper_runtime
+        prepare_prop_paper_runtime(
+            app,
+            getattr(get_bot_manager(), "engine", None),
+            base_dir=Path("/home/joe4410joe/tradingai_prod_v1.runtime"),
+        )
+    except Exception as exc:
+        logger.error("PROP_PAPER_RUNTIME_BIND_FAILED: %s", exc)
     register_money_management_runtime_hook(
         app,
         get_bot_manager,
