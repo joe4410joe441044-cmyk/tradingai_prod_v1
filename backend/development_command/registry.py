@@ -42,6 +42,8 @@ def load_registry() -> Dict[str, Any]:
 
 
 def git_metadata() -> Dict[str, str]:
+    if not (_REPO_ROOT / ".git").exists():
+        return {"worktreeHead": "UNKNOWN", "branch": "UNKNOWN", "dirty": "false"}
     return {
         "worktreeHead": _git("rev-parse", "--short", "HEAD") or "UNKNOWN",
         "branch": _git("rev-parse", "--abbrev-ref", "HEAD") or "UNKNOWN",

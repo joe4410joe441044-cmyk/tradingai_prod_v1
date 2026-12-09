@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from backend.development_command import agent_runtime_policy, registry, task_types
-from backend.development_command import runtime_evidence
+from backend.development_command import production_observation, runtime_evidence
 from backend.development_command import runtime_reconciliation
 from backend.development_command import runtime_sweep
 from backend.development_command import sandbox_probe
@@ -24,6 +24,15 @@ router = APIRouter(prefix="/api/development-command", tags=["development-command
 @router.get("/overview")
 def overview():
     data = registry.build_overview()
+    observation = production_observation.production_observation()
+    declared = {item["workstreamId"]: item.get("productionStatus", "UNKNOWN") for item in data["workstreams"]}
+    dc, = observation["workstreams"]
+    if data["knowledgeHub"].get("store"):
+        data["knowledgeHub"]["store"] = "CONFIGURED"
+    data["productionObservation"] = {
+        **observation,
+        "workstreams": [{**dc, "declared_status": declared.get("DC", "UNKNOWN")}],
+    }
     counts = get_task_controller().store.count_by_status()
     data["taskCounts"] = {
         "active": counts.get(task_types.STATUS_RUNNING, 0),

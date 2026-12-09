@@ -71,6 +71,9 @@ function Overview({ data }) {
     const git = data?.git || {};
     const taskCounts = data?.taskCounts;
     const runtime = data?.agentRuntimeStatus ?? "UNKNOWN";
+    const observation = data?.productionObservation;
+    const dc = observation?.workstreams?.find((item) => item.workstream_id === "DC");
+    const verification = dc?.verification_evidence;
     return (
         <div className="dc-overview">
             <div className="dc-overview__chips">
@@ -83,9 +86,11 @@ function Overview({ data }) {
                 <span className="dc-badge dc-badge--neutral">
                     Integrations: {data?.counts?.integrations ?? 0}
                 </span>
-                <span className="dc-badge dc-badge--neutral">
-                    Git: {git.branch ?? "UNKNOWN"} @ {git.worktreeHead ?? "UNKNOWN"}
-                </span>
+                {git.worktreeHead && git.worktreeHead !== "UNKNOWN" && (
+                    <span className="dc-badge dc-badge--neutral">
+                        Local Git: {git.branch ?? "UNKNOWN"} @ {git.worktreeHead}
+                    </span>
+                )}
             </div>
             <dl className="dc-kv">
                 <div className="dc-kv__row"><dt>Active tasks</dt><dd>{taskCounts?.active ?? "UNKNOWN"}</dd></div>
@@ -94,10 +99,22 @@ function Overview({ data }) {
                 <div className="dc-kv__row"><dt>Blocked tasks</dt><dd>{taskCounts?.blocked ?? "UNKNOWN"}</dd></div>
                 <div className="dc-kv__row"><dt>Agent runtime</dt><dd><span className={statusBadgeClass(runtime)}>{runtime}</span></dd></div>
             </dl>
-            <p className="dc-overview__meta">
-                Generated: {data?.generatedAt ?? "UNKNOWN"} · Production verified:{" "}
-                {data?.productionVerified === true ? "YES" : "NO"}
-            </p>
+            <dl className="dc-kv">
+                <div className="dc-kv__row"><dt>DC deployment</dt><dd>{dc?.deployment_observation?.status ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Backend deployment</dt><dd>{dc?.deployment_observation?.backend ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Frontend deployment</dt><dd>{dc?.deployment_observation?.frontend ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Backend runtime</dt><dd>{dc?.runtime_observation?.status ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>API verification</dt><dd>{verification?.status ?? "UNKNOWN"}{verification?.freshness === "STALE" && " (STALE)"}</dd></div>
+                <div className="dc-kv__row"><dt>Operator UI acceptance</dt><dd>{dc?.operator_acceptance?.status ?? "NOT_PERFORMED"}</dd></div>
+                <div className="dc-kv__row"><dt>Backend release</dt><dd>{observation?.active_backend_release ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Backend integration commit</dt><dd>{observation?.backend_release_commit ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Frontend release</dt><dd>{observation?.active_frontend_release ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Frontend build</dt><dd>{observation?.frontend_build_id ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Service state</dt><dd>{observation?.service_state ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Evidence</dt><dd>{dc?.evidence_source ?? "UNKNOWN"}</dd></div>
+                <div className="dc-kv__row"><dt>Observed at</dt><dd>{observation?.last_observed_at ?? "—"}</dd></div>
+                <div className="dc-kv__row"><dt>Last API verification</dt><dd>{verification?.last_verified_at ?? "—"}</dd></div>
+            </dl>
         </div>
     );
 }
@@ -114,7 +131,7 @@ function Workstreams({ workstreams }) {
                     <th>Responsibility</th>
                     <th>Branch</th>
                     <th>Impl</th>
-                    <th>Production</th>
+                    <th>Registry declaration</th>
                 </tr>
             </thead>
             <tbody>
@@ -507,7 +524,7 @@ function RealAgentAcceptance() {
         <div>
             <dl className="dc-kv">
                 <div className="dc-kv__row">
-                    <dt>REAL AGENT STATUS</dt>
+                    <dt>AGENT EXECUTION READINESS</dt>
                     <dd>
                         <span className={realStatus === "ENABLED" ? "dc-badge dc-badge--ok" : "dc-badge dc-badge--warning"}>
                             {realStatus}
