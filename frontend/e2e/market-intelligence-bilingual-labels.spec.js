@@ -38,33 +38,56 @@ test.describe("Market Intelligence bilingual labels", () => {
         const card = page.getByTestId("auto-market-selection-card");
         for (const label of [
             "AUTO MARKET SELECTION / 自動市場選定",
+            "SELECTION CONTROL / 選定コントロール",
+            "MARKET MODE / 市場モード",
+            "CAPITAL SAFETY / 資金安全",
+            "ORDER AUTHORITY / 注文権限",
             "ACTIVE SYMBOL / 現在銘柄",
             "TOP CANDIDATE / 最有力候補 · PREVIEW",
-            "LAST EVALUATED / 最終評価",
-            "CAPITAL / 資金", "AVAILABLE CAPITAL / 利用可能資金", "RISK BUDGET / リスク予算",
-            "CURRENT REASONS / 現在の理由",
-            "DETAILS / DIAGNOSTICS / 詳細・診断",
+            "AVAILABLE CAPITAL / 利用可能資金", "RISK BUDGET / リスク予算",
+            "CURRENT REASON / 現在の理由",
         ]) {
             await expect(card.getByText(label, { exact: false }).first()).toBeVisible();
         }
-        await expect(page.getByTestId("auto-market-selection-details")).toHaveCount(0);
+        await expect(page.getByTestId("auto-market-selection-capital-toggle-panel")).toHaveCount(0);
+        await expect(page.getByTestId("auto-market-selection-ranking-toggle-panel")).toHaveCount(0);
+        await expect(page.getByTestId("auto-market-selection-diagnostics-toggle-panel")).toHaveCount(0);
         expect(await overflowedCriticalValues(page)).toEqual([]);
         await page.screenshot({ path: `${EVIDENCE_DIR}/g6-ams-collapsed.png`, fullPage: true });
 
-        await page.getByTestId("auto-market-selection-details-toggle").click();
-        const details = page.getByTestId("auto-market-selection-details");
-        await expect(details).toBeVisible();
+        // Capital disclosure (bilingual labels + full wrapped values).
+        await page.getByTestId("auto-market-selection-capital-toggle").click();
+        const capital = page.getByTestId("auto-market-selection-capital-toggle-panel");
+        await expect(capital).toBeVisible();
         for (const label of [
-            "SELECTION MODE / 選定モード", "NEXT REQUESTED SYMBOL / 次回要求銘柄",
-            "AUTO RUNTIME MODE / 自動実行モード", "CYCLE STATUS / サイクル状態",
-            "SCANNER / スキャナー", "RANKING / ランキング", "CAPITAL DETAILS / 資金詳細",
-            "SYMBOL SWITCH / 銘柄切替", "LAST CYCLE REASONS / 前回サイクルの理由",
+            "CAPITAL DETAILS / 資金詳細", "CAPITAL EVIDENCE / 資金証跡",
             "REMAINING EXPOSURE / 残り許容エクスポージャー", "MM REGIME / MM運用状態",
+            "CONTRACT CONSTRAINTS / 契約制約",
         ]) {
-            await expect(details.getByText(label, { exact: false }).first()).toBeVisible();
+            await expect(card.getByText(label, { exact: false }).first()).toBeVisible();
         }
-        await expect(details).toContainText("CAPITAL_PROTECTION_STANDARD");
-        await expect(details).toContainText("MM_STALE");
+        await expect(capital).toContainText("CAPITAL_PROTECTION_STANDARD");
+
+        // Ranking disclosure.
+        await page.getByTestId("auto-market-selection-ranking-toggle").click();
+        const ranking = page.getByTestId("auto-market-selection-ranking-toggle-panel");
+        await expect(ranking).toBeVisible();
+        await expect(ranking.getByText("RANKED CANDIDATES / 候補ランキング").first()).toBeVisible();
+        await expect(ranking.getByText("SELECTION RESULT / 選定結果").first()).toBeVisible();
+
+        // Diagnostics disclosure.
+        await page.getByTestId("auto-market-selection-diagnostics-toggle").click();
+        const diagnostics = page.getByTestId("auto-market-selection-diagnostics-toggle-panel");
+        await expect(diagnostics).toBeVisible();
+        for (const label of [
+            "LAST EVALUATED / 最終評価", "SELECTION MODE / 選定モード", "NEXT REQUESTED SYMBOL / 次回要求銘柄",
+            "AUTO RUNTIME MODE / 自動実行モード", "CYCLE STATUS / サイクル状態",
+            "SCANNER / スキャナー", "DIAGNOSTICS / 詳細診断",
+            "SYMBOL SWITCH / 銘柄切替", "LAST CYCLE REASONS / 前回サイクルの理由",
+        ]) {
+            await expect(card.getByText(label, { exact: false }).first()).toBeVisible();
+        }
+        await expect(diagnostics).toContainText("MM_STALE");
         expect(await overflowedCriticalValues(page)).toEqual([]);
         const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         expect(pageOverflow).toBeLessThanOrEqual(1);

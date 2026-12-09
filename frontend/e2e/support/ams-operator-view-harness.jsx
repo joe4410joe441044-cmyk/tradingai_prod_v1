@@ -7,13 +7,17 @@ import "../../src/index.css";
 import "../../src/styles/dashboard.css";
 import "../../src/styles/market-intelligence.css";
 
+// Canonical full-availability fixture. Mirrors the operator-view unit test's
+// `criticalStatus` so the E2E harness exercises the complete operator view:
+// selection control, essential primary values, ranked candidates and the three
+// independent disclosures (capital / ranking / diagnostics).
 const status = {
     selectionMode: "AUTO",
-    activeSymbol: "DYMUSDT",
-    requestedSymbol: "XRPUSDTM",
+    activeSymbol: "XRPUSDTM",
+    requestedSymbol: "MEWUSDT",
     topCandidate: {
-        symbol: "MEWUSDT",
-        score: "0.91", spreadScore: "0.84", liquidityScore: "0.77", activityScore: "0.66",
+        symbol: "DYMUSDT",
+        score: "0.91", spreadScore: "0.8", liquidityScore: "0.7", activityScore: "0.6",
     },
     autoRuntime: {
         mode: "LIVE_READ_ONLY",
@@ -31,7 +35,7 @@ const status = {
     },
     ranking: { status: "RANKED_CANDIDATES_AVAILABLE", rankedCount: 7 },
     switch: {
-        state: "IDLE", previousSymbol: "DYMUSDT", proposedSymbol: "MEWUSDT",
+        state: "IDLE", previousSymbol: "XRPUSDTM", proposedSymbol: "DYMUSDT",
         committedSymbol: "DYMUSDT", transactionId: "txn-0123456789abcdef", reasonCodes: [],
     },
     reasons: [],
@@ -39,6 +43,31 @@ const status = {
         status: "ELIGIBLE", availableCapital: "7.9184", riskBudget: "0.0396",
         remainingExposure: "0.0000", remainingPositionCapacity: "1",
         mmRegime: "CAPITAL_PROTECTION_STANDARD",
+    },
+    executionEligibility: {
+        availability: "AVAILABLE", status: "ELIGIBLE", marketStatus: "ELIGIBLE",
+        marketTopSymbol: "DYMUSDT", selectedSymbol: "DYMUSDT", fallbackApplied: false,
+        marketEligibleCount: 7, marketRejectedCount: 113,
+        executionEligibleCount: 1, executionRejectedCount: 6,
+        capitalEligibleCount: 1, capitalRejectedCount: 6,
+        equity: "7.9184", availableCapital: "7.9184", riskPercent: "0.5",
+        riskBudget: "0.0396", effectiveLeverage: "1",
+        selectedCandidate: {
+            symbol: "DYMUSDT", minimumQuantity: "1", minimumOrderNotional: "0.6",
+            estimatedLoss: "0.006", requiredMargin: "0.6", availableMargin: "7.9184",
+            marginSufficient: true, riskBudgetSufficient: true, liquidityStatus: "SUFFICIENT",
+            rejectionReason: null,
+        },
+        candidates: [
+            { symbol: "DYMUSDT", rank: 1, marketEligible: true, executionEligible: true,
+                eligibility: "ELIGIBLE", minimumQuantity: "1", minimumOrderNotional: "0.6",
+                estimatedLoss: "0.006", requiredMargin: "0.6", marginSufficient: true,
+                riskBudgetSufficient: true, liquidityStatus: "SUFFICIENT", rejectionReason: null },
+            { symbol: "ETHUSDT", rank: 2, marketEligible: true, executionEligible: false,
+                minimumOrderNotional: "60", requiredMargin: "60", liquidityStatus: "SUFFICIENT",
+                rejectionReason: "MINIMUM_NOTIONAL_EXCEEDS_CAPITAL" },
+        ],
+        reasonCodes: [], orderAuthority: false,
     },
     freshness: { universe: "FRESH", scanner: "FRESH", ranking: "FRESH", mm: "FRESH" },
 };
