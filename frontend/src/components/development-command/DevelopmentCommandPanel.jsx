@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
     cancelTask,
@@ -13,11 +13,15 @@ import {
     getRuntimeReconciliation,
     getRuntimeSweep,
     getSandboxAcceptance,
+    getTask,
     getTasks,
+    submitTask,
+    rejectOperatorApproval,
     getWorkstreamCoordination,
     getRealAgentAcceptance,
     getOperatorApprovalStatus,
 } from "../../api/developmentCommandClient";
+import { readCsrfToken } from "../../features/auth/operatorAuth.js";
 
 const STATUS_LABEL = {
     READ_ONLY: "READ ONLY",
@@ -579,21 +583,44 @@ function RealAgentAcceptance() {
 function OperatorApproval() {
     const [status, setStatus] = useState(null);
     const [error, setError] = useState(null);
+    const [actionError, setActionError] = useState(null);
+    const [taskInput, setTaskInput] = useState("");
+    const [taskId, setTaskId] = useState("");
+    const [revision, setRevision] = useState(0);
+    const [rejecting, setRejecting] = useState(false);
 
     useEffect(() => {
         let active = true;
-        getOperatorApprovalStatus()
+        const request = new AbortController();
+        setStatus(null);
+        setError(null);
+        getOperatorApprovalStatus({ taskId, signal: request.signal })
             .then((body) => { if (active) setStatus(body); })
             .catch((err) => { if (active) setError(err?.message || "Operator approval unavailable."); });
-        return () => { active = false; };
-    }, []);
+        return () => { active = false; request.abort(); };
+    }, [taskId, revision]);
 
-    if (error) return <p className="dc-error" role="alert">{error}</p>;
-    if (!status) return <p className="dc-empty">Loading…</p>;
-
-    const approval = status.APPROVAL || {};
-    const approvalStatus = status.OPERATOR_APPROVAL_STATUS || "NONE";
-    const realStatus = status.REAL_AGENT_STATUS || "UNKNOWN";
+    const approval = status?.APPROVAL || {};
+    const approvalStatus = status?.OPERATOR_APPROVAL_STATUS || "NONE";
+    const realStatus = status?.REAL_AGENT_STATUS || "UNKNOWN";
+    const scope = Array.isArray(approval.APPROVED_EXECUTION_SCOPE)
+        ? approval.APPROVED_EXECUTION_SCOPE.join(", ") : approval.APPROVED_EXECUTION_SCOPE;
+    const canReject = approvalStatus === "APPROVAL_REQUESTED" && approval.WORKSTREAM_ID === "DC"
+        && approval.TASK_ID === status?.TASK_ID && Boolean(readCsrfToken());
+    const reject = async () => {
+        if (!canReject || rejecting ||
+            !window.confirm(`承認依頼を却下しますか？ Task ID: ${approval.TASK_ID} / 範囲: ${scope || approval.APPROVED_TASK_TYPE || "未設定"}`)) return;
+        setRejecting(true);
+        setActionError(null);
+        try {
+            await rejectOperatorApproval(approval.TASK_ID);
+            setRevision((value) => value + 1);
+        } catch (failure) {
+            setActionError(failure?.status === 401 ? "Operator として再ログインしてください。" : failure.message);
+        } finally {
+            setRejecting(false);
+        }
+    };
 
     const approvalBadge =
         approvalStatus === "APPROVAL_GRANTED"
@@ -606,6 +633,19 @@ function OperatorApproval() {
 
     return (
         <div>
+            <form className="dc-task-filters" onSubmit={(event) => {
+                event.preventDefault();
+                setActionError(null);
+                setTaskId(taskInput.trim());
+                setRevision((value) => value + 1);
+            }}>
+                <label>Task ID<input value={taskInput} maxLength={120} onChange={(event) => setTaskInput(event.target.value)} /></label>
+                <button type="submit" className="dc-btn" disabled={rejecting}>LOOK UP APPROVAL</button>
+            </form>
+            {error && <p className="dc-error" role="alert">{error}</p>}
+            {!status && !error && <p className="dc-empty">Loading…</p>}
+            {actionError && <p className="dc-error" role="alert">{actionError}</p>}
+            {status && <>
             <dl className="dc-kv">
                 <div className="dc-kv__row">
                     <dt>REAL AGENT STATUS</dt>
@@ -625,7 +665,16 @@ function OperatorApproval() {
                 </div>
                 <div className="dc-kv__row">
                     <dt>APPROVAL SCOPE</dt>
-                    <dd>{approval.APPROVED_EXECUTION_SCOPE || "—"}</dd>
+                    <dd>{scope || "未設定"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>REQUESTED ACTION</dt><dd>{approval.APPROVED_TASK_TYPE || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>REQUESTED AT</dt><dd>{approval.REQUESTED_AT || "—"}</dd>
+                </div>
+                <div className="dc-kv__row">
+                    <dt>RISK LEVEL</dt><dd>{approval.RISK_LEVEL || "NOT_AVAILABLE"}</dd>
                 </div>
                 <div className="dc-kv__row">
                     <dt>BUDGET ENFORCEMENT</dt>
@@ -688,6 +737,14 @@ function OperatorApproval() {
                     BLOCKING: <span className="dc-badge dc-badge--warning">{status.BLOCKING_REASON}</span>
                 </p>
             )}
+            {approvalStatus === "APPROVAL_REQUESTED" && (
+                <div className="dc-actions dc-actions--row">
+                    <button type="button" className="dc-btn" disabled>APPROVE</button>
+                    <button type="button" className="dc-btn" onClick={reject} disabled={!canReject || rejecting}>REJECT</button>
+                    <span className="dc-overview__meta">承認には、タスク単位の実行範囲と強制予算の検証が必要です。</span>
+                </div>
+            )}
+            </>}
         </div>
     );
 }
@@ -1118,19 +1175,20 @@ function DevelopmentTasks() {
     );
 }
 
-function TaskTable({ tasks, onCancel, cancelError, detail, onToggleDetail, expandedId }) {
+function TaskTable({ tasks, onCancel, detail, onToggleDetail, expandedId }) {
     if (!Array.isArray(tasks) || tasks.length === 0) {
-        return <p className="dc-empty">No tasks. (Operator may submit READ-ONLY tasks via API.)</p>;
+        return <p className="dc-empty">該当するタスクはありません。</p>;
     }
     return (
         <table className="dc-table">
             <thead>
                 <tr>
                     <th>Task ID</th>
-                    <th>Type</th>
-                    <th>Status</th>
-                    <th>Started</th>
-                    <th>Duration</th>
+                    <th>Workstream / Type</th>
+                    <th>Instruction</th>
+                    <th>Mode / Status</th>
+                    <th>Created</th>
+                    <th>Updated</th>
                     <th>Result / Error</th>
                     <th>Actions</th>
                 </tr>
@@ -1141,7 +1199,6 @@ function TaskTable({ tasks, onCancel, cancelError, detail, onToggleDetail, expan
                         key={t.task_id}
                         task={t}
                         onCancel={onCancel}
-                        cancelError={cancelError}
                         detail={detail}
                         onToggleDetail={onToggleDetail}
                         expanded={expandedId === t.task_id}
@@ -1152,20 +1209,18 @@ function TaskTable({ tasks, onCancel, cancelError, detail, onToggleDetail, expan
     );
 }
 
-function FragmentRow({ task, onCancel, cancelError, detail, onToggleDetail, expanded }) {
-    const started = task.started_at ? task.started_at.slice(11, 19) : "—";
+function FragmentRow({ task, onCancel, detail, onToggleDetail, expanded }) {
     const shortId = task.task_id ? task.task_id.slice(0, 8) : "—";
-    const resultOrError = task.error_class
-        ? task.error_class
-        : task.result_status || (task.result ? "DONE" : "—");
+    const resultOrError = task.error_class || task.result_status || "—";
     return (
         <>
             <tr>
-                <td className="dc-monospace">{shortId}</td>
-                <td className="dc-monospace">{task.task_type}</td>
-                <td><span className={taskStatusBadgeClass(task.status)}>{task.status}</span></td>
-                <td>{started}</td>
-                <td>{formatDuration(task.duration_ms)}</td>
+                <td className="dc-monospace" title={task.task_id}>{shortId}</td>
+                <td>{task.workstream_id} · {task.task_type}</td>
+                <td>{task.instruction_summary || "—"}</td>
+                <td>{task.execution_mode || "—"} <span className={taskStatusBadgeClass(task.status)}>{task.status}</span></td>
+                <td>{task.created_at || "—"}</td>
+                <td>{task.updated_at || task.finished_at || task.started_at || task.created_at || "—"}</td>
                 <td>{resultOrError}</td>
                 <td>
                     <div className="dc-actions">
@@ -1182,8 +1237,8 @@ function FragmentRow({ task, onCancel, cancelError, detail, onToggleDetail, expa
             </tr>
             {expanded && (
                 <tr>
-                    <td colSpan={7}>
-                        <TaskDetail task={task} detail={detail} cancelError={cancelError} />
+                    <td colSpan={8}>
+                        <TaskDetail detail={detail} />
                     </td>
                 </tr>
             )}
@@ -1191,12 +1246,12 @@ function FragmentRow({ task, onCancel, cancelError, detail, onToggleDetail, expa
     );
 }
 
-function TaskDetail({ task, detail, cancelError }) {
+function TaskDetail({ detail }) {
     if (detail === "loading") {
         return <p className="dc-empty">Loading task detail…</p>;
     }
     if (detail === "error") {
-        return <p className="dc-error" role="alert">{cancelError || "Failed to load task detail."}</p>;
+        return <p className="dc-error" role="alert">タスク詳細を取得できません。セッションを確認して更新してください。</p>;
     }
     if (!detail) {
         return <p className="dc-empty">No detail available.</p>;
@@ -1218,7 +1273,12 @@ function TaskDetail({ task, detail, cancelError }) {
             <div className="dc-kv__row"><dt>Status</dt><dd>{d.status}</dd></div>
             <div className="dc-kv__row"><dt>Exit code</dt><dd>{d.exit_code ?? "—"}</dd></div>
             <div className="dc-kv__row"><dt>Error class</dt><dd>{d.error_class ?? "—"}</dd></div>
-            <div className="dc-kv__row"><dt>Acceptance</dt><dd>{d.result_status ?? "—"}</dd></div>
+            <div className="dc-kv__row"><dt>Result status</dt><dd>{d.result_status ?? "NOT_AVAILABLE"}</dd></div>
+            <div className="dc-kv__row"><dt>Acceptance</dt><dd>{d.acceptance_status ?? "NOT_AVAILABLE"}</dd></div>
+            <div className="dc-kv__row"><dt>Knowledge Outbox</dt><dd>{d.knowledge_outbox_status ?? "NOT_AVAILABLE"}</dd></div>
+            <div className="dc-kv__row"><dt>Duration</dt><dd>{formatDuration(d.duration_ms)}</dd></div>
+            {d.instruction && <div className="dc-kv__row"><dt>開発指示 原文</dt><dd><pre className="dc-pre">{d.instruction}</pre></dd></div>}
+            {typeof d.result === "string" && d.result && !d.stdout_summary && <div className="dc-kv__row"><dt>Summary</dt><dd><pre className="dc-pre">{d.result}</pre></dd></div>}
             <div className="dc-kv__row"><dt>Attempt</dt><dd>{d.attempt ?? "—"}</dd></div>
             {d.error_detail && <div className="dc-kv__row"><dt>{d.status === "BLOCKED" ? "Blocking reason" : "Error detail"}</dt><dd>{d.error_detail}</dd></div>}
             {d.stdout_summary && <div className="dc-kv__row"><dt>Stdout</dt><dd><pre className="dc-pre">{d.stdout_summary}</pre></dd></div>}
@@ -1227,69 +1287,186 @@ function TaskDetail({ task, detail, cancelError }) {
     );
 }
 
-function TaskController() {
+const TASK_PAGE_SIZE = 20;
+
+function TaskController({ workstreams }) {
     const [tasks, setTasks] = useState([]);
+    const [submission, setSubmission] = useState(null);
+    const [workstream, setWorkstream] = useState("");
+    const [instruction, setInstruction] = useState("");
+    const [status, setStatus] = useState("");
+    const [historyWorkstream, setHistoryWorkstream] = useState("");
+    const [createdFrom, setCreatedFrom] = useState("");
+    const [createdThrough, setCreatedThrough] = useState("");
+    const [offset, setOffset] = useState(0);
+    const [hasMore, setHasMore] = useState(false);
+    const [revision, setRevision] = useState(0);
+    const [loading, setLoading] = useState(true);
+    const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState(null);
-    const [cancelError, setCancelError] = useState(null);
+    const [actionError, setActionError] = useState(null);
+    const [notice, setNotice] = useState(null);
     const [expandedId, setExpandedId] = useState(null);
     const [detail, setDetail] = useState(null);
-    const [loading, setLoading] = useState(false);
-
-    const load = async () => {
-        setLoading(true);
-        try {
-            const body = await getTasks();
-            setTasks(body.tasks || []);
-            setError(null);
-        } catch (err) {
-            setError(err?.message || "Failed to load tasks.");
-        } finally {
-            setLoading(false);
-        }
-    };
+    const pending = useRef(false);
+    const submissionKey = useRef(null);
 
     useEffect(() => {
-        load();
-    }, []);
+        let active = true;
+        const request = new AbortController();
+        setLoading(true);
+        setError(null);
+        getTasks({
+            operatorView: true, status, offset, limit: TASK_PAGE_SIZE, workstreamId: historyWorkstream,
+            createdFrom, createdThrough, signal: request.signal,
+        }).then((body) => {
+            if (!active) return;
+            setTasks(body.tasks ?? []);
+            setHasMore(body.has_more === true);
+            setSubmission(body.submission ?? null);
+            setWorkstream((previous) => body.submission?.workstream_ids.includes(previous)
+                ? previous : body.submission?.workstream_ids[0] ?? "");
+        }).catch((failure) => {
+            if (!active) return;
+            setTasks([]);
+            setHasMore(false);
+            setSubmission(null);
+            setDetail(null);
+            setExpandedId(null);
+            setError(failure?.status === 401 ? "Operator としてログインしてください。" : failure.message);
+        }).finally(() => { if (active) setLoading(false); });
+        return () => { active = false; request.abort(); };
+    }, [status, historyWorkstream, createdFrom, createdThrough, offset, revision]);
 
+    useEffect(() => {
+        if (!expandedId) return undefined;
+        let active = true;
+        const request = new AbortController();
+        setDetail("loading");
+        getTask(expandedId, { operatorView: true, signal: request.signal })
+            .then((body) => { if (active) setDetail(body); })
+            .catch(() => { if (active) setDetail("error"); });
+        return () => { active = false; request.abort(); };
+    }, [expandedId, revision]);
+
+    const refresh = () => setRevision((value) => value + 1);
+    const handleSubmit = async (event) => {
+        event.preventDefault();
+        if (!submission || !workstream || !instruction.trim() || pending.current) return;
+        pending.current = true;
+        setSubmitting(true);
+        setActionError(null);
+        setNotice(null);
+        try {
+            submissionKey.current ??= globalThis.crypto.randomUUID();
+            const task = await submitTask({
+                taskType: submission.task_type, workstreamId: workstream,
+                executionMode: submission.execution_mode, instruction, submissionKey: submissionKey.current,
+            });
+            setNotice(`登録済み ${task.task_id}`);
+            setInstruction("");
+            submissionKey.current = null;
+            setStatus("");
+            setHistoryWorkstream("");
+            setCreatedFrom("");
+            setCreatedThrough("");
+            setOffset(0);
+            setExpandedId(task.task_id);
+            refresh();
+        } catch (failure) {
+            setActionError(failure?.status === 401
+                ? "セッションが失効しました。再ログインしてから、同じ入力で登録を再試行してください。"
+                : `登録結果を確認できません。再試行時は同じ登録 ID を使用します。 ${failure.message}`);
+        } finally {
+            pending.current = false;
+            setSubmitting(false);
+        }
+    };
     const handleCancel = async (taskId) => {
-        setCancelError(null);
+        if (!window.confirm(`タスク ${taskId} をキャンセルしますか？`)) return;
+        setActionError(null);
         try {
             await cancelTask(taskId);
-            await load();
-        } catch (err) {
-            setCancelError(err?.message || "Cancel failed.");
+            refresh();
+        } catch (failure) {
+            setActionError(failure.message);
         }
     };
-
-    const handleToggleDetail = (taskId) => {
-        if (expandedId === taskId) {
-            setExpandedId(null);
-            setDetail(null);
-            return;
-        }
-        setExpandedId(taskId);
-        const found = tasks.find((t) => t.task_id === taskId);
-        setDetail(found || "error");
+    const changeFilter = (setter) => (event) => {
+        setter(event.target.value);
+        setExpandedId(null);
+        setOffset(0);
     };
+    const allowed = (submission?.workstream_ids ?? []).map((id) => {
+        const entry = workstreams.find((item) => item.workstreamId === id);
+        return { id, label: entry?.responsibility ?? id };
+    });
 
     return (
         <div>
-            <div className="dc-actions dc-actions--row">
-                <button type="button" className="dc-btn" onClick={load} disabled={loading}>
-                    {loading ? "LOADING…" : "REFRESH"}
-                </button>
+            {submission && (
+                <form className="dc-task-form" onSubmit={handleSubmit}>
+                    <label>Workstream
+                        <select value={workstream} disabled={submitting} onChange={(event) => {
+                            submissionKey.current = null;
+                            setWorkstream(event.target.value);
+                        }}>
+                            {allowed.map(({ id, label }) => <option key={id} value={id}>{id} — {label}</option>)}
+                        </select>
+                    </label>
+                    <label>開発指示
+                        <textarea rows={5} required maxLength={submission.instruction_limit}
+                            value={instruction} disabled={submitting} onChange={(event) => {
+                                submissionKey.current = null;
+                                setInstruction(event.target.value);
+                            }} />
+                    </label>
+                    <label>Execution mode
+                        <select value={submission.execution_mode} disabled>
+                            <option value={submission.execution_mode}>READ ONLY</option>
+                        </select>
+                    </label>
+                    <p className="dc-overview__meta">指示文を原文で記録し、DC の Git 状態監査を実行します。Sandbox と Real Agent は利用できません。</p>
+                    <div><button className="dc-btn" type="submit" disabled={submitting || !workstream || !instruction.trim()}>
+                        {submitting ? "登録中…" : "START TASK"}
+                    </button></div>
+                </form>
+            )}
+            {notice && <p role="status">{notice}</p>}
+            {actionError && <p className="dc-error" role="alert">{actionError}</p>}
+            <h4 className="dc-subheading">TASK QUEUE / HISTORY</h4>
+            <div className="dc-task-filters">
+                <label>Workstream
+                    <select value={historyWorkstream} onChange={changeFilter(setHistoryWorkstream)}>
+                        <option value="">All</option>
+                        {workstreams.map((item) => <option key={item.workstreamId} value={item.workstreamId}>{item.workstreamId}</option>)}
+                    </select>
+                </label>
+                <label>Status
+                    <select value={status} onChange={changeFilter(setStatus)}>
+                        <option value="">All</option>
+                        {Object.keys(TASK_STATUS_BADGE).map((value) => <option key={value}>{value}</option>)}
+                    </select>
+                </label>
+                <label>作成日 From (UTC)<input type="date" value={createdFrom} onChange={changeFilter(setCreatedFrom)} /></label>
+                <label>作成日 To (UTC)<input type="date" value={createdThrough} onChange={changeFilter(setCreatedThrough)} /></label>
+                <button type="button" className="dc-btn" onClick={refresh} disabled={loading}>REFRESH</button>
             </div>
+            {loading && <p role="status">Loading…</p>}
             {error && <p className="dc-error" role="alert">{error}</p>}
-            {cancelError && <p className="dc-error" role="alert">{cancelError}</p>}
-            <TaskTable
-                tasks={tasks}
-                onCancel={handleCancel}
-                cancelError={cancelError}
-                detail={detail}
-                onToggleDetail={handleToggleDetail}
-                expandedId={expandedId}
-            />
+            {!error && !loading && (
+                <TaskTable tasks={tasks} onCancel={handleCancel} detail={detail}
+                    onToggleDetail={(taskId) => setExpandedId(expandedId === taskId ? null : taskId)}
+                    expandedId={expandedId} />
+            )}
+            {(offset > 0 || hasMore) && (
+                <div className="dc-actions dc-actions--row">
+                    <button type="button" className="dc-btn" disabled={loading || offset === 0}
+                        onClick={() => { setExpandedId(null); setOffset(offset - TASK_PAGE_SIZE); }}>PREVIOUS</button>
+                    <button type="button" className="dc-btn" disabled={loading || !hasMore}
+                        onClick={() => { setExpandedId(null); setOffset(offset + TASK_PAGE_SIZE); }}>NEXT</button>
+                </div>
+            )}
         </div>
     );
 }
@@ -1325,7 +1502,7 @@ export default function DevelopmentCommandPanel() {
                 <div className="supervisor-page__section-heading-text">
                     <h2 id="development-command-heading" tabIndex={-1}>DEVELOPMENT COMMAND</h2>
                 </div>
-                <span className="supervisor-page__connection-state">READ ONLY</span>
+                <span className="supervisor-page__connection-state">OPERATOR TASKS</span>
             </div>
 
             {error && <p className="dc-error" role="alert">{error}</p>}
@@ -1335,6 +1512,9 @@ export default function DevelopmentCommandPanel() {
             {data && (
                 <>
                     <Overview data={data} />
+                    <Section title="TASK CONTROL" defaultOpen>
+                        <TaskController workstreams={data.workstreams ?? []} />
+                    </Section>
                     <Section title="OVERVIEW">
                         <Workstreams workstreams={data.workstreams} />
                     </Section>
@@ -1349,9 +1529,10 @@ export default function DevelopmentCommandPanel() {
                         <h4 className="dc-subheading">RUNTIME RECONCILIATION + HANDOFF</h4>
                         <RuntimeReconciliation />
                     </Section>
-                    <Section title="DEVELOPMENT">
-                        <h4 className="dc-subheading">OPERATOR APPROVAL (DC-11)</h4>
+                    <Section title="OPERATOR APPROVAL" defaultOpen>
                         <OperatorApproval />
+                    </Section>
+                    <Section title="DEVELOPMENT">
                         <h4 className="dc-subheading">REAL AGENT ACCEPTANCE</h4>
                         <RealAgentAcceptance />
                         <h4 className="dc-subheading">AGENT EXECUTION / SANDBOX</h4>
@@ -1362,8 +1543,6 @@ export default function DevelopmentCommandPanel() {
                         <SandboxAcceptance />
                         <h4 className="dc-subheading">DEVELOPMENT TASK QUEUE</h4>
                         <DevelopmentTasks />
-                        <h4 className="dc-subheading">ACTIVE TASKS</h4>
-                        <TaskController />
                     </Section>
                     <Section title="KNOWLEDGE">
                         <Knowledge knowledgeHub={data.knowledgeHub} />

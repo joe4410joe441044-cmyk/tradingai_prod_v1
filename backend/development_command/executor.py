@@ -123,6 +123,8 @@ class TaskController:
         agent: Optional[str] = None,
         model: Optional[str] = None,
         workstream_id: str = "DC",
+        instruction: Optional[str] = None,
+        submission_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         resolved_target = tt.resolve_target(target)
         task = self.store.create_task(
@@ -131,7 +133,11 @@ class TaskController:
             target_worktree=resolved_target,
             agent=agent,
             model=model,
+            instruction=instruction,
+            submission_id=submission_id,
         )
+        if submission_id:
+            return task
         self.store.enqueue(task["task_id"])
         return self.store.get_task(task["task_id"]) or task
 
@@ -230,13 +236,18 @@ class TaskController:
                 event_type = "TASK_FAILED"
             else:
                 return
+            operator_submission = task.get("instruction") is not None
+            summary = (
+                f"{spec.name}: {status}" if operator_submission
+                else (task.get("result") or task.get("error_detail") or "")[:1000]
+            )
             outbox.create_event(
                 event_type,
                 task_id=task.get("task_id"),
                 source_commit=task.get("commit_hash"),
                 result_status=task.get("acceptance_status") or task.get("result_status"),
-                evidence_path=_json_or_none(task.get("evidence")),
-                summary=(task.get("result") or task.get("error_detail") or "")[:1000],
+                evidence_path=None if operator_submission else _json_or_none(task.get("evidence")),
+                summary=summary,
             )
             self._emit_dc08_handoff(outbox, task, spec)
         except Exception:

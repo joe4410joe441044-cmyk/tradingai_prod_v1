@@ -92,22 +92,35 @@ export async function getDevelopmentCommandOverview(options) {
     return requestJson(OVERVIEW_ENDPOINT, options);
 }
 
-export async function getTasks({ status, signal, timeoutMs, fetchImpl } = {}) {
-    const query = status ? `?status=${encodeURIComponent(status)}` : "";
-    return requestJson(`${TASKS_ENDPOINT}${query}`, { signal, timeoutMs, fetchImpl });
+export async function getTasks({
+    status, limit, offset, operatorView, workstreamId, createdFrom, createdThrough, ...options
+} = {}) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries({
+        status, limit, offset, operator_view: operatorView, workstream_id: workstreamId,
+        created_from: createdFrom, created_through: createdThrough,
+    })) {
+        if (value !== undefined && value !== "") query.set(key, value);
+    }
+    return requestJson(query.size ? `${TASKS_ENDPOINT}?${query}` : TASKS_ENDPOINT, options);
 }
 
-export async function getTask(taskId, options = {}) {
-    return requestJson(`${TASKS_ENDPOINT}/${encodeURIComponent(taskId)}`, options);
+export async function getTask(taskId, { operatorView = false, ...options } = {}) {
+    const query = operatorView ? "?operator_view=true" : "";
+    return requestJson(`${TASKS_ENDPOINT}/${encodeURIComponent(taskId)}${query}`, options);
 }
 
-export async function submitTask({ taskType, target, agent, model, signal, timeoutMs, fetchImpl } = {}) {
+export async function submitTask({
+    taskType, target, agent, model, instruction, workstreamId, executionMode, submissionKey, ...options
+}) {
     return requestJson(TASKS_ENDPOINT, {
-        signal,
-        timeoutMs,
-        fetchImpl,
+        ...options,
         method: "POST",
-        body: { task_type: taskType, target: target ?? null, agent: agent ?? null, model: model ?? null },
+        body: {
+            task_type: taskType, target: target ?? null, agent: agent ?? null, model: model ?? null,
+            instruction, workstream_id: workstreamId, execution_mode: executionMode,
+            submission_key: submissionKey,
+        },
     });
 }
 
@@ -159,8 +172,9 @@ export async function getRealAgentAcceptance(options) {
     return requestJson(REAL_AGENT_ACCEPTANCE_ENDPOINT, options);
 }
 
-export async function getOperatorApprovalStatus(options) {
-    return requestJson(OPERATOR_APPROVAL_STATUS_ENDPOINT, options);
+export async function getOperatorApprovalStatus({ taskId, ...options } = {}) {
+    const query = taskId ? `?task_id=${encodeURIComponent(taskId)}` : "";
+    return requestJson(`${OPERATOR_APPROVAL_STATUS_ENDPOINT}${query}`, options);
 }
 
 export async function requestOperatorApproval(taskId, { taskType = "READ_ONLY_SOURCE_AUDIT", workstreamId = "DC" } = {}, options = {}) {

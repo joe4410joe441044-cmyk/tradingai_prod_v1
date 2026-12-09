@@ -12,9 +12,11 @@ paths, or models are rejected server-side.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
+from uuid import NAMESPACE_URL, UUID, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from backend.auth.dependencies import require_csrf, require_operator_session
@@ -26,50 +28,128 @@ from backend.development_command.executor import get_task_controller
 router = APIRouter(prefix="/api/development-command", tags=["development-command-tasks"])
 
 
+OPERATIONAL_WORKSTREAM = "DC"
+OPERATIONAL_TASK_TYPE = "GIT_STATUS_AUDIT"
+OPERATIONAL_INSTRUCTION_LIMIT = 4000
+
+
 class TaskCreateRequest(BaseModel):
     task_type: str = Field(..., description="Allowed task type")
     target: Optional[str] = Field(None, description="Allowlisted target key")
     agent: Optional[str] = Field(None)
     model: Optional[str] = Field(None)
+    instruction: Optional[str] = Field(None, max_length=OPERATIONAL_INSTRUCTION_LIMIT)
+    workstream_id: Optional[str] = None
+    execution_mode: Optional[str] = None
+    submission_key: Optional[UUID] = None
+
+
+def _public_task(task):
+    # Preserve the legacy shape. The operator submission's content and output are private.
+    private = {"instruction"}
+    if task.get("instruction") is not None:
+        private.update({"target_worktree", "result", "stdout_summary", "stderr_summary", "evidence", "error_detail"})
+    return {key: value for key, value in task.items() if key not in private}
 
 
 @router.get("/tasks")
-def list_tasks(status: Optional[str] = None, limit: int = 200, offset: int = 0):
+def list_tasks(
+    request: Request,
+    response: Response,
+    status: Optional[str] = None,
+    limit: int = 200,
+    offset: int = 0,
+    operator_view: bool = False,
+    workstream_id: Optional[str] = None,
+    created_from: Optional[date] = None,
+    created_through: Optional[date] = None,
+):
+    if operator_view:
+        require_operator_session(request)
+        response.headers["Cache-Control"] = "no-store"
     ctl = get_task_controller()
-    return {"tasks": ctl.list_tasks(status=status, limit=limit, offset=offset)}
+    if not operator_view:
+        return {"tasks": [_public_task(task) for task in ctl.list_tasks(status=status, limit=limit, offset=offset)]}
+    if created_from and created_through and created_from > created_through:
+        raise HTTPException(422, detail={"status": "INVALID_DATE_RANGE"})
+    limit = max(1, min(limit, 50))
+    through = (created_through + timedelta(days=1)).isoformat() if created_through and created_through < date.max else None
+    rows = ctl.store.list_tasks(
+        status=status, limit=limit + 1, offset=offset,
+        workstream_id=workstream_id,
+        created_from=created_from.isoformat() if created_from else None,
+        created_before=through,
+    )
+    tasks = []
+    for task in rows[:limit]:
+        summary = _public_task(task)
+        summary["instruction_summary"] = (task.get("instruction") or "")[:120]
+        for key in ("result", "stdout_summary", "stderr_summary", "evidence"):
+            summary.pop(key, None)
+        tasks.append(summary)
+    return {
+        "tasks": tasks,
+        "has_more": len(rows) > limit,
+        "submission": {
+            "workstream_ids": [OPERATIONAL_WORKSTREAM],
+            "task_type": OPERATIONAL_TASK_TYPE,
+            "execution_mode": tt.MODE_DIRECT_READONLY,
+            "instruction_limit": OPERATIONAL_INSTRUCTION_LIMIT,
+        },
+    }
 
 
 @router.get("/tasks/{task_id}")
-def get_task(task_id: str):
-    ctl = get_task_controller()
-    task = ctl.get_task(task_id)
+def get_task(task_id: str, request: Request, response: Response, operator_view: bool = False):
+    if operator_view:
+        require_operator_session(request)
+        response.headers["Cache-Control"] = "no-store"
+    task = get_task_controller().get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail={"status": "NOT_FOUND"})
-    return task
+    if not operator_view:
+        return _public_task(task)
+    from backend.development_command.handoff_outbox import get_outbox
+
+    return {**task, "knowledge_outbox_status": get_outbox().task_result_status(task_id)}
 
 
 @router.post("/tasks")
 def create_task(
     payload: TaskCreateRequest,
+    response: Response,
     _operator: str = Depends(require_operator_session),
     _csrf: None = Depends(require_csrf),
 ):
+    operational = any(value is not None for value in (
+        payload.instruction, payload.workstream_id, payload.execution_mode, payload.submission_key,
+    ))
+    if operational:
+        response.headers["Cache-Control"] = "no-store"
+        if payload.workstream_id != OPERATIONAL_WORKSTREAM or payload.target not in (None, OPERATIONAL_WORKSTREAM):
+            raise HTTPException(403, detail={"status": "WORKSTREAM_NOT_AUTHORIZED"})
+        if (
+            payload.task_type != OPERATIONAL_TASK_TYPE or payload.execution_mode != tt.MODE_DIRECT_READONLY
+            or payload.agent is not None or payload.model is not None
+        ):
+            raise HTTPException(422, detail={"status": "EXECUTION_MODE_NOT_AVAILABLE"})
+        if not payload.instruction or not payload.instruction.strip() or payload.submission_key is None:
+            raise HTTPException(422, detail={"status": "INSTRUCTION_AND_SUBMISSION_KEY_REQUIRED"})
+        # The original text is stored as metadata. The worker only receives its fixed task spec.
+        submission_id = uuid5(NAMESPACE_URL, f"tradingai-dc-task:{_operator}:{payload.submission_key}").hex
+        try:
+            return get_task_controller().submit(
+                OPERATIONAL_TASK_TYPE, target=OPERATIONAL_WORKSTREAM, workstream_id=OPERATIONAL_WORKSTREAM,
+                instruction=payload.instruction, submission_id=submission_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, detail={"status": "SUBMISSION_ID_CONFLICT"}) from exc
+
     if not tt.is_allowed_task_type(payload.task_type):
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "status": "INVALID_TASK_TYPE",
-                "allowed": sorted(tt.ALLOWED_TASK_TYPES.keys()),
-            },
-        )
-    ctl = get_task_controller()
-    task = ctl.submit(
-        payload.task_type,
-        target=payload.target,
-        agent=payload.agent,
-        model=payload.model,
+        raise HTTPException(400, detail={"status": "INVALID_TASK_TYPE", "allowed": sorted(tt.ALLOWED_TASK_TYPES)})
+    return get_task_controller().submit(
+        payload.task_type, target=payload.target, agent=payload.agent, model=payload.model,
     )
-    return task
 
 
 @router.post("/tasks/{task_id}/cancel")

@@ -165,6 +165,16 @@ class HandoffOutbox:
                 ).fetchall()
         return [self._row_to_dict(r) for r in rows]
 
+    def task_result_status(self, task_id: str) -> Optional[str]:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT status FROM handoff_events WHERE task_id = ? "
+                "AND event_type IN ('TASK_COMPLETED', 'TASK_FAILED', 'SOURCE_CONTRACT_AUDIT_COMPLETED') "
+                "ORDER BY timestamp DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+        return row["status"] if row else None
+
     def mark_status(self, event_id: str, status: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             cur = self.conn.execute(

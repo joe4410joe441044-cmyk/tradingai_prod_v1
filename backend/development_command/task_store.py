@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
+CREATE TABLE IF NOT EXISTS task_operator_instructions (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(task_id),
+    instruction TEXT NOT NULL
+);
 """
 
 # Columns added in DC-03 (kept here so pre-existing databases migrate in place).
@@ -56,6 +60,7 @@ _MIGRATION_COLUMNS = {
     "acceptance_status": "TEXT",
     "token_usage": "TEXT",
     "cost_estimate": "REAL",
+    "updated_at": "TEXT",
 }
 
 
@@ -124,17 +129,22 @@ class TaskStore:
         target_worktree: Optional[str] = None,
         agent: Optional[str] = None,
         model: Optional[str] = None,
+        instruction: Optional[str] = None,
+        submission_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not tt.is_allowed_task_type(task_type):
             raise ValueError(f"Unsupported task type: {task_type!r}")
-        task_id = uuid.uuid4().hex
+        task_id = submission_id or uuid.uuid4().hex
+        status = tt.STATUS_QUEUED if submission_id else tt.STATUS_CREATED
+        execution_mode = tt.spec_for(task_type).mode if submission_id else None
         now = utc_now()
-        with self._lock:
-            self.conn.execute(
+        with self._lock, self.conn:
+            inserted = self.conn.execute(
                 """INSERT INTO tasks
                    (task_id, workstream_id, task_type, target_worktree, agent,
-                    model, status, created_at, attempt)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                    model, status, created_at, execution_mode, updated_at, attempt)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                   ON CONFLICT(task_id) DO NOTHING""",
                 (
                     task_id,
                     workstream_id,
@@ -142,17 +152,31 @@ class TaskStore:
                     target_worktree,
                     agent,
                     model,
-                    tt.STATUS_CREATED,
+                    status,
+                    now,
+                    execution_mode,
                     now,
                 ),
             )
-            self.conn.commit()
-        return self.get_task(task_id) or {}
+            if inserted.rowcount and instruction is not None:
+                self.conn.execute(
+                    "INSERT INTO task_operator_instructions(task_id, instruction) VALUES (?, ?)",
+                    (task_id, instruction),
+                )
+            task = self.get_task(task_id) or {}
+            if submission_id and (
+                task.get("instruction") != instruction or task.get("task_type") != task_type
+                or task.get("workstream_id") != workstream_id
+            ):
+                raise ValueError("SUBMISSION_ID_CONFLICT")
+            return task
 
     def get_task(self, task_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             row = self.conn.execute(
-                "SELECT * FROM tasks WHERE task_id = ?", (task_id,)
+                "SELECT tasks.*, note.instruction FROM tasks "
+                "LEFT JOIN task_operator_instructions AS note USING(task_id) WHERE task_id = ?",
+                (task_id,),
             ).fetchone()
         return self._row_to_dict(row) if row else None
 
@@ -166,21 +190,32 @@ class TaskStore:
         status: Optional[str] = None,
         limit: int = 200,
         offset: int = 0,
+        *,
+        workstream_id: Optional[str] = None,
+        created_from: Optional[str] = None,
+        created_before: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         limit = max(1, min(limit, 1000))
         offset = max(0, offset)
+        clauses = []
+        params = []
+        for clause, value in (
+            ("status = ?", status),
+            ("workstream_id = ?", workstream_id),
+            ("created_at >= ?", created_from),
+            ("created_at < ?", created_before),
+        ):
+            if value is not None:
+                clauses.append(clause)
+                params.append(value)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self._lock:
-            if status:
-                rows = self.conn.execute(
-                    "SELECT * FROM tasks WHERE status = ? "
-                    "ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                    (status, limit, offset),
-                ).fetchall()
-            else:
-                rows = self.conn.execute(
-                    "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                    (limit, offset),
-                ).fetchall()
+            rows = self.conn.execute(
+                "SELECT tasks.*, note.instruction FROM tasks "
+                "LEFT JOIN task_operator_instructions AS note USING(task_id)"
+                + where + " ORDER BY created_at DESC, task_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
         return [self._row_to_dict(r) for r in rows]
 
     def _transition(
@@ -199,8 +234,8 @@ class TaskStore:
                 return None
             if cur["status"] not in from_statuses:
                 return None
-            sets = ["status = ?"]
-            params: List[Any] = [to_status]
+            sets = ["status = ?", "updated_at = ?"]
+            params: List[Any] = [to_status, utc_now()]
             for key, value in fields.items():
                 if key in ("evidence", "token_usage") and value is not None:
                     value = json.dumps(value)
@@ -251,8 +286,8 @@ class TaskStore:
                 return None
             task_id = row["task_id"]
             self.conn.execute(
-                "UPDATE tasks SET status = ?, started_at = ? WHERE task_id = ?",
-                (tt.STATUS_RUNNING, utc_now(), task_id),
+                "UPDATE tasks SET status = ?, started_at = ?, updated_at = ? WHERE task_id = ?",
+                (tt.STATUS_RUNNING, utc_now(), utc_now(), task_id),
             )
             self.conn.commit()
         return self.get_task(task_id)
@@ -329,8 +364,8 @@ class TaskStore:
             count = 0
             for r in rows:
                 self.conn.execute(
-                    "UPDATE tasks SET status = ?, error_detail = ? WHERE task_id = ?",
-                    (tt.STATUS_RECOVERY_PENDING, "recovered_stale_running_at_" + now, r["task_id"]),
+                    "UPDATE tasks SET status = ?, error_detail = ?, updated_at = ? WHERE task_id = ?",
+                    (tt.STATUS_RECOVERY_PENDING, "recovered_stale_running_at_" + now, now, r["task_id"]),
                 )
                 count += 1
             self.conn.commit()
