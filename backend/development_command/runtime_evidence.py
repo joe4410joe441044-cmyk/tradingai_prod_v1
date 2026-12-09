@@ -23,6 +23,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -144,11 +145,24 @@ def collect_runtime_evidence(
     integrations = registry.get("integrations", [])
     verified_at = utc_now()
 
+    endpoints = list(dict.fromkeys([
+        "/api/bot/status",
+        "/api/auth/status",
+        *(probe.endpoint for entry in integrations
+          for probe in PROBES.get(entry.get("integrationId"), [])),
+    ]))
+    urls = [f"{base_url}{endpoint}" for endpoint in endpoints]
+    if fetch is _http_fetch:
+        with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+            responses = dict(zip(endpoints, pool.map(fetch, urls)))
+    else:
+        responses = dict(zip(endpoints, map(fetch, urls)))
+
     # Runtime instance identity + auth posture (read-only, best-effort).
     instance = {}
     auth_status = None
     try:
-        code, body, err = fetch(f"{base_url}/api/bot/status")
+        code, body, err = responses["/api/bot/status"]
         if 200 <= code < 300:
             data = json.loads(body)
             instance = {
@@ -160,7 +174,7 @@ def collect_runtime_evidence(
     except Exception:
         pass
     try:
-        code, body, err = fetch(f"{base_url}/api/auth/status")
+        code, body, err = responses["/api/auth/status"]
         if 200 <= code < 300:
             auth_status = (json.loads(body).get("status") if body else None) or "UNKNOWN"
     except Exception:
@@ -174,8 +188,7 @@ def collect_runtime_evidence(
         probes = PROBES.get(iid, [])
         results: List[Dict[str, Any]] = []
         for p in probes:
-            url = f"{base_url}{p.endpoint}"
-            code, body, err = fetch(url)
+            code, body, err = responses[p.endpoint]
             results.append(
                 {
                     "endpoint": p.endpoint,
