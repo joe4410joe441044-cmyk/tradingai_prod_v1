@@ -34,6 +34,22 @@ function StatusItem({ label, value: displayValue, detail = null }) {
     );
 }
 
+// Compact status chip. Label and value are separate elements so the status bar
+// can never render as one concatenated string (no gap / display collapse), and
+// each pair keeps its own badge + semantic tone.
+function ControlChip({ label, value: chipValue, tone = "unknown", detail = null }) {
+    return (
+        <span
+            className="mm-control-center__chip"
+            data-tone={tone}
+            title={detail || undefined}
+        >
+            <span className="mm-control-center__chip-label">{label}</span>
+            <strong className="mm-control-center__chip-value">{chipValue}</strong>
+        </span>
+    );
+}
+
 export default function MoneyManagementPriorityStatus({
     configuration,
     configurationFailed = false,
@@ -71,18 +87,36 @@ export default function MoneyManagementPriorityStatus({
         ? current.rootBlocker
         : "UNKNOWN";
     const showBlocker = rootBlocker !== "NONE" && rootBlocker !== "UNKNOWN";
-    const modeSummary = modes.mismatch ? "不一致" : modes.items[0].value;
+    // When the runtime is stopped the MM status endpoint has no runtime mode.
+    // Show the reported (saved/bot) mode explicitly instead of a bare UNKNOWN,
+    // while keeping RUNTIME MODE visible in the chip detail so the two are
+    // never conflated.
+    const runtimeModeKnown = !isProp && ["PAPER", "LIVE"].includes(status?.mode);
+    const reportedModeValue = modes.items.find((item) => item.label === "REPORTED MODE")?.value ?? null;
+    const modeSummary = isProp
+        ? "UNKNOWN"
+        : runtimeModeKnown
+            ? (modes.mismatch ? "不一致" : modes.items[0].value)
+            : (reportedModeValue ?? "未取得");
+    const modeDetail = runtimeModeKnown
+        ? modes.items.map((item) => `${item.label}: ${item.value}`).join(" / ")
+        : `RUNTIME MODE: ${status?.mode ?? "未取得"} / REPORTED（保存）: ${reportedModeValue ?? "未取得"}`;
 
     return (
         <section aria-label="MM CONTROL CENTER" className="mm-priority-status mm-control-center">
             <div className="mm-control-center__sticky" aria-label="Compact MM status">
-                <strong>{tradingMode}</strong>
-                <span data-tone={toneFor(tradingStatus)}>TRADING STATUS {tradingStatus}</span>
-                <span data-tone={toneFor(mmStatus)}>MM STATUS {mmStatus}</span>
-                <span data-tone={modes.mismatch ? "warning" : toneFor(modeSummary)}>MODE {modeSummary}</span>
-                <span>ACCOUNT CAPITAL {capital}</span>
-                <span>ACTIVE RULES {activeRules.value}</span>
-                <span>ROOT BLOCKER {rootBlocker}</span>
+                <strong className="mm-control-center__title">{tradingMode}</strong>
+                <ControlChip label="TRADING STATUS" value={tradingStatus} tone={toneFor(tradingStatus)} />
+                <ControlChip label="MM STATUS" value={mmStatus} tone={toneFor(mmStatus)} />
+                <ControlChip
+                    label="MODE"
+                    value={modeSummary}
+                    tone={runtimeModeKnown ? (modes.mismatch ? "warning" : toneFor(modeSummary)) : "warning"}
+                    detail={modeDetail}
+                />
+                <ControlChip label="ACCOUNT CAPITAL" value={capital} tone={runtimeCurrent && !isProp ? "safe" : "unknown"} />
+                <ControlChip label="ACTIVE RULES" value={activeRules.value} detail={activeRules.detail} />
+                <ControlChip label="ROOT BLOCKER" value={rootBlocker} tone={showBlocker ? "danger" : "unknown"} />
             </div>
             {isProp && (
                 <div className="mm-priority-status__blocker" data-tone="danger">

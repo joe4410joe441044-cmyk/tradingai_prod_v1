@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { API } from "../api";
 import MoneyManagementAnalysisWorkspace from "../components/money-management/MoneyManagementAnalysisWorkspace";
 import MoneyManagementConfigurationWorkspace from "../components/money-management/MoneyManagementConfigurationWorkspace";
 import MoneyManagementHeader from "../components/money-management/MoneyManagementHeader";
@@ -46,6 +47,27 @@ export default function MoneyManagementPage() {
     const [selection, setSelection] = useState(null);
     const [profile, setProfile] = useState(MM_PROFILE.NORMAL_TRADING);
     const [tab, setTab] = useState("OVERVIEW");
+    // Read-only reconciliation of the reported (saved/bot) mode. When the MM
+    // runtime is stopped the MM status endpoint returns mode=null, which used to
+    // surface as a bare "MODE UNKNOWN" even though the bot reports PAPER. This
+    // fetch is a GET only and never mutates runtime or settings.
+    const [reportedBotMode, setReportedBotMode] = useState(null);
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const response = await fetch(API.botStatus(), { headers: { Accept: "application/json" } });
+                if (!response.ok) return;
+                const body = await response.json();
+                const mode = [body?.selectedMode, body?.savedMode, body?.executionMode]
+                    .find((candidate) => candidate === "PAPER" || candidate === "LIVE") ?? null;
+                if (!cancelled) setReportedBotMode(mode);
+            } catch {
+                // Unavailable read model stays UNKNOWN; no value is invented.
+            }
+        })();
+        return () => { cancelled = true; };
+    }, []);
     const propProtection = usePropProtection();
     const [propAccountType, setPropAccountType] = useState(PROP_ACCOUNT_TYPES.PAID);
     const [propScenarios, setPropScenarios] = useState({});
@@ -99,7 +121,7 @@ export default function MoneyManagementPage() {
             <MoneyManagementHeader header={viewModel.header} onRefresh={refresh} refresh={interaction.refresh} />
             {viewModel.banner && viewModel.state !== "UNAVAILABLE" && <p className={["mm-page__state", `mm-page__state--${viewModel.state.toLowerCase()}`].join(" ")} role="status">{viewModel.banner}</p>}
             <MoneyManagementProfileSelector effectiveProfile={moneyManagement.rawStatus?.profile ?? moneyManagement.rawStatus?.accountContext ?? "UNKNOWN"} freshness={current.freshness} mode={moneyManagement.rawStatus?.mode ?? "UNKNOWN"} onChange={setProfile} profile={profile} />
-            <MoneyManagementPriorityStatus configuration={moneyManagement.configuration} configurationFailed={Boolean(moneyManagement.configurationError)} current={current} profile={profile} reportedMode={moneyManagement.rawStatus?.mode ?? null} status={moneyManagement.status} />
+            <MoneyManagementPriorityStatus configuration={moneyManagement.configuration} configurationFailed={Boolean(moneyManagement.configurationError)} current={current} profile={profile} reportedMode={moneyManagement.rawStatus?.mode ?? reportedBotMode} status={moneyManagement.status} />
             <details className="mm-master-disclosure">
                 <summary>SAVED / EFFECTIVE / EXECUTED DETAILS（Authority詳細）</summary>
                 <p className="mm-authority-legend">Authority Source、Configuration Revision、Runtime Connection、Saved / Effective Difference、Technical Blocker Code。重大な停止理由はControl Centerに残します。</p>

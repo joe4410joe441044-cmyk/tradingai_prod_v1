@@ -259,6 +259,15 @@ export function buildHyroObservationView(model) {
     const evidenceLine = `観測: ${observedAtJstText}（${observedAtUtcText}）`;
     const conditionalUnconfirmed = completeness.conditionalOpenOrders !== "COMPLETE";
     const flatObserved = completeness.flatClaim === "FLAT_CONFIRMED";
+    // One composite, unambiguous FLAT statement. The observation can confirm a
+    // flat position at observation time while conditional orders (or the
+    // current position) remain unconfirmed; never phrase it as if the account
+    // were confirmed FLAT right now.
+    const flatCompositeState = !flatObserved
+        ? "FLAT未確認（観測時点でも未確認）"
+        : conditionalUnconfirmed
+            ? "観測時点でFLAT（ポジション0 / 通常注文0）— 条件注文・現在の状態は未確認"
+            : "観測時点でFLAT（条件注文も0件で確認）— 現在の状態は未確認";
     const autopilotText = readiness.autopilotReady === true ? "準備完了" : "自動運転 未準備";
     const liveFeedText = marketData.officialReadOnlyMarketFeedConfirmed === true
         ? "接続済み"
@@ -370,10 +379,10 @@ export function buildHyroObservationView(model) {
                     rootReasonText ? `執行不可: ${rootReasonText}` : null,
                 ]
                 : [
-                    "FF正式契約: 未統合（隔離候補のみ）",
-                    "ライブ市場データ: 未接続",
-                    "執行可能な銘柄: 未確認（選定不可）",
-                    "Microstructure Edge / MM: 設定連携未実装（実判定は未接続）",
+                    "未接続能力: FF正式契約が未統合（隔離候補のみ）",
+                    "未接続能力: ライブ市場データが未接続",
+                    "未確認: 執行可能な銘柄（選定不可）",
+                    "未接続能力: Microstructure Edge / MM 読み取りモデル（実判定なし・注文権限なし）",
                 ],
             note: analysisEvaluated
                 ? "保存時点のMicro Edge結果です。取引許可でも現在のライブ状態でもありません。"
@@ -388,9 +397,9 @@ export function buildHyroObservationView(model) {
             dataKind: DATA_KINDS.REAL_PLUS_UNKNOWN,
             evidence: evidenceLine,
             metrics: [
-                metric("Equity（通貨単位未確認）", formatDecimalDisplay(account.equity)),
-                metric("Current loss（通貨単位未確認）", formatDecimalDisplay(account.currentLoss)),
-                metric("Violations", countText(account.violationCount)),
+                metric("Equity（観測時点・現在値ではありません）", formatDecimalDisplay(account.equity)),
+                metric("Current loss（観測時点・現在値ではありません）", formatDecimalDisplay(account.currentLoss)),
+                metric("Violations（観測時点）", countText(account.violationCount)),
                 metric("PROPルール", "未接続（公式ルール権限なし）"),
                 metric("MM判定", saved ? summarizeReason(saved.moneyManagementStatus) : microEdgeMMText),
                 saved ? metric("執行不可の根本理由", rootReasonText) : null,
@@ -410,14 +419,14 @@ export function buildHyroObservationView(model) {
         section({
             id: "execution-positions",
             title: "⑤ 実行・建玉・注文",
-            state: flatObserved ? "FLAT確認済み（観測時点）" : "FLAT未確認",
+            state: flatCompositeState,
             dataKind: DATA_KINDS.REAL_OBSERVATION,
             evidence: evidenceLine,
             metrics: [
-                metric("ポジション件数", countText(account.positionCount)),
-                metric("通常注文件数", countText(account.openOrderCount)),
-                metric("条件注文", COMPLETENESS_LABELS[completeness.conditionalOpenOrders] || UNKNOWN),
-                metric("FLAT主張", COMPLETENESS_LABELS[completeness.flatClaim] || UNKNOWN),
+                metric("ポジション件数（観測時点）", countText(account.positionCount)),
+                metric("通常注文件数（観測時点）", countText(account.openOrderCount)),
+                metric("条件注文（観測時点）", COMPLETENESS_LABELS[completeness.conditionalOpenOrders] || UNKNOWN),
+                metric("現在のFLAT", "未確認（この画面は保存観測のみ）"),
                 metric("執行権限", "DISABLED / 未接続"),
             ],
             missing: [
@@ -457,6 +466,14 @@ export function buildHyroObservationView(model) {
         observedAtUtcText,
         ageText,
         freshness: model.freshness,
+        // Historical observation markers. These values must always be shown with
+        // their observation time and account identity; they are never the
+        // current balance/equity/FLAT of the selected account.
+        historical: true,
+        notCurrentValue: true,
+        accountIdentity: target.opaqueKey
+            ? `opaque:${target.opaqueKey}`
+            : UNKNOWN,
         freshnessText,
         stale,
         staleNote: "STALE は「保存観測が古い」ことを示します。現在の状態ではありません。",

@@ -4015,6 +4015,10 @@ PHASE5 C4 - STATUS COLOR / TYPOGRAPHY SYSTEM
     --status-color-paper: #57b8ff;
     --status-color-live: #ff737a;
     --status-color-info: #66e3ff;
+    /* Aliases referenced by Money Management controls. Without them the
+       declarations using these names are invalid at computed-value time. */
+    --status-color-blue: #57b8ff;
+    --status-color-amber: #e8b45f;
     --status-label-color: #9badc6;
     --status-value-color: #e7edf7;
     --status-font-ui:

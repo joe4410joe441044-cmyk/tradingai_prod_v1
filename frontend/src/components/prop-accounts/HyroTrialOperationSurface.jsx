@@ -155,7 +155,20 @@ function HyroTrialPanel() {
     const providerSelection = useProviderMarketSelection();
     return (
         <div className="terminal-panel operation-console hyro-trial-console" data-testid="hyro-trial-operator-panel">
-            <header className="hyro-trial-hero"><span>FEATURE-GATED · SAMPLE SIMULATION ONLY</span><h2>HyroTrader 無料トライアル発行前シミュレーション</h2><p>この画面は架空データ専用です。実口座、公式ルール、MCP再照会、取引権限へ接続しません。</p></header>
+            {HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW ? (
+                <header className="hyro-trial-hero" data-testid="hyro-preview-banner">
+                    <span>DEVELOPMENT PREVIEW ONLY — 本番通常表示ではありません</span>
+                    <h2>HyroTrader 無料トライアル発行前シミュレーション（隔離プレビュー）</h2>
+                    <p>この領域は架空データ専用です。実口座、公式ルール、MCP再照会、取引権限へ接続しません。</p>
+                </header>
+            ) : (
+                <header className="hyro-trial-hero" data-testid="hyro-readonly-banner">
+                    <span>READ-ONLY OBSERVATION · 公式取得済み・保存観測</span>
+                    <h2>HyroTrader / PROP口座（閲覧専用）</h2>
+                    <p>保存済みの公式読み取りのみを表示します。現在の残高・FLAT・注文適格性・接続状態として扱いません。</p>
+                    <p>この画面で実行できる操作: 保存済み観測の再読込（GET）のみ。</p>
+                </header>
+            )}
             <ProviderMarketSelectionSummary
                 mode="PROP"
                 accountContextLabel={providerSelection.accountContextLabel}
@@ -167,11 +180,13 @@ function HyroTrialPanel() {
                 historical={true}
             />
             <HyroObservationSnapshotPanel />
-            <div className="hyro-trial-grid">
-                <ChallengeSelection operator={operator} />
-                <Settings operator={operator} />
-                <FinalPreparation operator={operator} />
-            </div>
+            {HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW && (
+                <div className="hyro-trial-grid" data-testid="hyro-sample-preview">
+                    <ChallengeSelection operator={operator} />
+                    <Settings operator={operator} />
+                    <FinalPreparation operator={operator} />
+                </div>
+            )}
         </div>
     );
 }

@@ -134,7 +134,14 @@ test("six NORMAL-parity areas keep data kind, timestamp, main values and missing
     assert.match(execution.note, /取得範囲・完全性が異なります/);
     const money = view.sections.find(({ id }) => id === "money-management");
     assert.match(money.missing.join(" "), /設定連携未実装/);
-    assert.match(money.metrics.map(({ label }) => label).join(" "), /通貨単位未確認/);
+    assert.match(money.metrics.map(({ label }) => label).join(" "), /観測時点・現在値ではありません/);
+    // Historical observations are never presented as the current value.
+    assert.equal(view.historical, true);
+    assert.equal(view.notCurrentValue, true);
+    assert.ok(view.accountIdentity.length > 0);
+    const flatMetric = execution.metrics.find(({ label }) => label === "現在のFLAT");
+    assert.match(flatMetric.value, /未確認/);
+    assert.doesNotMatch(execution.state, /^FLAT確認済み$/);
     const selection = view.sections.find(({ id }) => id === "market-selection");
     const quantity = selection.metrics.find(({ label }) => label.startsWith("契約数量"));
     assert.equal(quantity.value, "0.001 / 1,500");

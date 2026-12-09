@@ -117,6 +117,16 @@ export default function HyroObservationSnapshotPanel() {
             {view && (
                 <>
                     <div
+                        className="hyro-observation__historical"
+                        data-testid="hyro-observation-historical-banner"
+                        role="note"
+                    >
+                        <strong>これは過去に取得した保存観測です（現在の口座状態ではありません）</strong>
+                        <span>観測日時（JST）: {view.observedAtJstText} / 経過: {view.ageText}</span>
+                        <span>口座ID: {view.accountIdentity}</span>
+                        <span>残高・Equity・現在損失・FLATは「観測時点」の値です。現在値を取得できない場合は「未取得」と表示し、過去値を現在値へ置換しません。</span>
+                    </div>
+                    <div
                         className={`hyro-observation__freshness ${view.stale ? "is-stale" : "is-fresh"}`}
                         data-testid="hyro-observation-freshness"
                     >

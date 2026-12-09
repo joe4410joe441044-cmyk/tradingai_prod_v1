@@ -4,13 +4,29 @@
     --mi-surface-raised: #111a29;
     --mi-border: #243149;
     --mi-border-soft: rgba(87, 184, 255, 0.18);
+    --mi-border-strong: #33456a;
     --mi-text: #e7edf7;
     --mi-text-muted: #9badc6;
+    --mi-text-secondary: #c3d0e2;
     --mi-accent: #57b8ff;
     --mi-warning: #e8b45f;
+    --mi-success: #4fd48a;
+    --mi-danger: #ff6b6b;
     --mi-focus: #66e3ff;
     --mi-font-ui: "Inter", "Noto Sans JP", "Yu Gothic", "Segoe UI", system-ui, sans-serif;
     --mi-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    /* Spacing / radius scale. These tokens are referenced across the dashboard,
+       Money Management and Market Intelligence surfaces; without them every
+       gap/padding/radius falls back to initial values (gap: normal, padding: 0),
+       which collapses card layout and concatenates adjacent status labels. */
+    --mi-space-1: 4px;
+    --mi-space-2: 8px;
+    --mi-space-3: 12px;
+    --mi-space-4: 16px;
+    --mi-space-5: 24px;
+    --mi-radius-md: 8px;
+    --mi-radius-lg: 12px;
+    --mi-radius-pill: 999px;
 }
 
 .market-intelligence .mi-app-navigation {

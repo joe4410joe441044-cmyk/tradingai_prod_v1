@@ -41,3 +41,28 @@ test("monitoring does not present a stale entry decision as the current permissi
     assert.match(source, /現在の取引可否ではありません/);
     assert.match(source, /Entry Permission/);
 });
+
+test("every referenced design token is defined (missing tokens collapse layout)", async () => {
+    const [tokens, dashboard] = await Promise.all([
+        readFile(new URL("../../styles/market-intelligence.css", import.meta.url), "utf8"),
+        readFile(new URL("../../styles/dashboard.css", import.meta.url), "utf8"),
+    ]);
+    const allCss = tokens + dashboard;
+    for (const name of [
+        "--mi-border-strong",
+        "--mi-text-secondary",
+        "--mi-success",
+        "--mi-danger",
+        "--mi-space-1",
+        "--mi-space-2",
+        "--mi-space-3",
+        "--mi-space-4",
+        "--mi-radius-md",
+        "--mi-radius-lg",
+        "--mi-radius-pill",
+        "--status-color-blue",
+        "--status-color-amber",
+    ]) {
+        assert.match(allCss, new RegExp(`${name}\\s*:`), `${name} must be declared`);
+    }
+});

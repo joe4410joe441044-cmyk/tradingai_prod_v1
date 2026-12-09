@@ -84,25 +84,32 @@ function render(Surface, { mode = "HYRO", child = "NORMAL_CHILD" } = {}) {
 test("PROP surface renders the shared market selection and observation snapshot separate from sample controls", async () => {
     const Surface = await loadSurface(false);
     const html = render(Surface);
-    assert.match(html, /FEATURE-GATED/);
-    assert.match(html, /SAMPLE SIMULATION ONLY/);
-    assert.match(html, /無料トライアル発行前シミュレーション/);
-    assert.match(html, /架空データ専用/);
+    assert.match(html, /READ-ONLY OBSERVATION/);
+    assert.match(html, /閲覧専用/);
+    assert.match(html, /現在の残高・FLAT・注文適格性・接続状態として扱いません/);
     assert.match(html, /PROVIDER_MARKET_SELECTION_STUB/);
     assert.match(html, /REAL_OBSERVATION_STUB/);
     assert.match(html, /ACCOUNT_SWITCH_STUB/);
+    // Production (non-preview) must not render the synthetic sample controls.
     assert.equal(html.includes("DEVELOPMENT PREVIEW ONLY"), false);
+    assert.equal(html.includes("接続を確認"), false);
+    assert.equal(html.includes("設定を保存"), false);
+    assert.equal(html.includes("シミュレーション START"), false);
+    assert.equal(html.includes("実Hyro START"), false);
+    assert.equal(html.includes("IN-MEMORY SAMPLE"), false);
 });
 
 test("sample connection, settings and START render only inside the sample simulation panel", async () => {
-    const Surface = await loadSurface(false);
+    const Surface = await loadSurface(true);
     const html = render(Surface);
+    assert.match(html, /DEVELOPMENT PREVIEW ONLY/);
     assert.match(html, /接続を確認/);
     assert.match(html, /設定を保存/);
     assert.match(html, /シミュレーション START/);
-    assert.ok(html.indexOf("FEATURE-GATED") < html.indexOf("接続を確認"));
+    assert.ok(html.indexOf("DEVELOPMENT PREVIEW ONLY") < html.indexOf("接続を確認"));
     assert.match(html, /実Hyro START/);
     assert.match(html, /DISABLED/);
+    assert.match(html, /IN-MEMORY SAMPLE/);
 });
 
 test("NORMAL child controls render only for the KuCoin view and are untouched", async () => {

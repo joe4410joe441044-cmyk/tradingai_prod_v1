@@ -265,6 +265,9 @@
 .hyro-observation__actions button:disabled { cursor: default; opacity: .6; }
 .hyro-observation__actions small { color: #8eaabc; font-size: 11px; }
 .hyro-observation__freshness { align-items: center; background: rgba(255, 255, 255, .04); border: 1px solid rgba(135, 178, 205, .2); display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 14px 0; padding: 10px 12px; }
+.hyro-observation__historical { background: rgba(120, 84, 10, .18); border: 1px solid rgba(246, 174, 54, .55); border-left-width: 4px; border-radius: 8px; display: grid; gap: 4px 18px; grid-template-columns: minmax(0, 1fr); margin: 14px 0 0; padding: 10px 14px; }
+.hyro-observation__historical strong { color: #ffd68b; font-size: 13px; }
+.hyro-observation__historical span { color: #f0e2c4; font-size: 12px; overflow-wrap: anywhere; }
 .hyro-observation__freshness.is-stale { border-color: rgba(246, 174, 54, .5); }
 .hyro-observation__freshness.is-fresh { border-color: rgba(72, 214, 150, .45); }
 .hyro-observation__freshness strong { color: #9bf0c6; }

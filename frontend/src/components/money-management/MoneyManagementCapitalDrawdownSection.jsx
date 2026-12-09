@@ -47,16 +47,25 @@ function PerformanceChart({ data, lines, loading, title, authority, unit = null 
         >
             <div className="mm-chart-frame">
             <ResponsiveContainer height="100%" width="100%">
-                <LineChart data={data}>
-                    <CartesianGrid strokeDasharray="3 3" />
+                <LineChart data={data} margin={{ top: 8, right: 16, bottom: 4, left: 0 }}>
+                    <CartesianGrid stroke="rgba(135, 178, 205, 0.18)" strokeDasharray="3 3" />
                     <XAxis
                         dataKey="timestamp"
+                        height={30}
+                        interval="preserveStartEnd"
                         minTickGap={24}
+                        tick={{ fill: "#9badc6", fontSize: 11 }}
                         tickFormatter={formatMoneyManagementAxisTimestamp}
+                        tickMargin={8}
                     />
-                    <YAxis domain={["auto", "auto"]} unit={unit} />
-                    <Tooltip />
-                    {lines.map(({ metric, name }) => (
+                    <YAxis
+                        domain={["auto", "auto"]}
+                        tick={{ fill: "#9badc6", fontSize: 11 }}
+                        tickMargin={4}
+                        unit={unit}
+                        width={64}
+                    />
+                    <Tooltip contentStyle={{ background: "#111a29", border: "1px solid #33456a", borderRadius: 8, color: "#e7edf7" }} />{lines.map(({ metric, name }, index) => (
                         <Line
                             connectNulls={false}
                             dataKey={metric}
@@ -64,6 +73,8 @@ function PerformanceChart({ data, lines, loading, title, authority, unit = null 
                             isAnimationActive={false}
                             key={metric}
                             name={name}
+                            stroke={["#57b8ff", "#4fd48a", "#e8b45f", "#ff6b6b"][index % 4]}
+                            strokeWidth={2}
                             type="monotone"
                         />
                     ))}
