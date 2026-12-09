@@ -8,6 +8,7 @@ import {
 } from "../features/prop-accounts/propIsolatedDemoFeature.js";
 import HyroTrialAccountStatus from "../components/prop-accounts/HyroTrialAccountStatus.jsx";
 import PropAccountStatusView from "../components/prop-accounts/PropAccountStatusView.jsx";
+import InternalPaperAuthorityStrip from "../components/prop-accounts/InternalPaperAuthorityStrip.jsx";
 import { HYRO_TRIAL_OPERATOR_ISOLATED_PREVIEW } from "../features/prop-accounts/hyroTrialOperatorFeature.js";
 import { useHyroTrialOperator } from "../state/hyro-trial/HyroTrialOperatorContext.jsx";
 import { navigateTo } from "../utils/appNavigation.js";
@@ -360,6 +361,8 @@ export function AccountStatusView({
                 </div>
                 <span className="as-page-badge">READ ONLY</span>
             </header>
+
+            <InternalPaperAuthorityStrip botStatus={botStatus} />
 
             {propDemoEnabled && (
                 <aside className="semantic-card as-card clear" data-testid="prop-isolated-demo-link">

@@ -133,12 +133,17 @@ class PaperPropProtection:
     Ordinary BotManager engines have no binding.
     """
 
-    def __init__(self, engine, account: PaperPropAccount, read_loss: Callable, *, clock=None, dedup_path=None):
+    def __init__(self, engine, account: PaperPropAccount, read_loss: Callable, *, clock=None, dedup_path=None, late_bind=False):
         if not _paper_context(engine) or getattr(engine, "paper_prop_protection", None) is not None:
             raise ValueError("PAPER_ENGINE_REQUIRED")
-        if (engine.actual_position or engine.pending_order or engine.paper_orders or engine.paper_fills
-                or engine.trade_history or not engine.portfolio or engine.portfolio.get_positions()):
+        occupied = bool(
+            engine.actual_position or engine.pending_order or engine.paper_orders or engine.paper_fills
+            or engine.trade_history or not engine.portfolio or engine.portfolio.get_positions()
+        )
+        if occupied and not late_bind:
             raise ValueError("DEDICATED_FLAT_PAPER_ENGINE_REQUIRED")
+        if late_bind and engine.pending_order:
+            raise ValueError("LATE_BIND_PENDING_ORDER")
         self.engine = engine
         self.account = account
         self.read_loss = read_loss
@@ -148,6 +153,8 @@ class PaperPropProtection:
         self.bands = {}
         self.exit_on_stop = False
         self.applied_at = None
+        self.bound_at = None
+        self.generation = 1
         self.stop_periods = {}
         self.breached = set()
         self.stop_at = None
@@ -157,13 +164,29 @@ class PaperPropProtection:
         self.position_action = None
         self.latest = None
         self.judged_trade_ids = set()
+        self.excluded_trade_ids = set()
+        self.pre_existing_position_ids = set()
+        self.subject_trade_ids = set()
         self.per_trade_loss = None
+        self.operator_resumed_revision = None
+        self.pending_closes = []
         self.dedup_path = dedup_path
+        self.dedup_persistence = "NOT_CONFIGURED"
+        self.loaded_from_disk = False
         self._load_judged_trades()
+        if self.dedup_persistence not in {"UNREADABLE", "ACCOUNT_MISMATCH"}:
+            if self.dedup_persistence == "RESTORED":
+                self._adopt_unscoped_engine_history()
+            else:
+                self.bound_at = self.clock()
+                self._snapshot_existing_engine()
+            self._store_judged_trades()
         engine.paper_prop_protection = self
 
     def apply(self, *, account_id, contract_version, expected_revision, daily, maximum, exit_on_stop, per_trade=None):
         with self.lock:
+            if not self._persistence_usable():
+                raise ValueError("PERSISTENCE_UNVERIFIED")
             if not _paper_context(self.engine) or not _account_verified(self.account):
                 raise ValueError("ACCOUNT_OR_CONTRACT_UNVERIFIED")
             if account_id != self.account.account_id or contract_version != self.account.version:
@@ -181,9 +204,12 @@ class PaperPropProtection:
             if per_trade is not None:
                 self.bands["PER_TRADE"] = per_trade
             self.exit_on_stop = exit_on_stop
-            self.applied_at = self.clock()
+            if self.applied_at is None:
+                self.applied_at = self.clock()
             self.revision += 1
-            return self._evaluate()
+            state = self._evaluate()
+            self._store_judged_trades()
+            return state
 
     def evaluate(self):
         with self.lock:
@@ -223,6 +249,8 @@ class PaperPropProtection:
         now = self.clock().astimezone(UTC)
         if not _paper_context(self.engine):
             return self._publish(now, "NOT_APPLIED")
+        if not self._persistence_usable():
+            return self._publish(now, "UNKNOWN", blocked=True)
         if not self.bands:
             return self._publish(now, "NOT_CONFIGURED")
         sample = self._read_loss()
@@ -263,6 +291,7 @@ class PaperPropProtection:
         return self._publish(now, "FRESH", warnings=warnings, losses=losses, blocked=bool(self.stop_periods or self.breached))
 
     def _publish(self, now, evaluation, *, warnings=(), losses=None, blocked=False):
+        self._store_judged_trades()
         is_bound_paper = _paper_context(self.engine)
         position = self.engine.actual_position if is_bound_paper else None
         action = self.position_action
@@ -309,6 +338,9 @@ class PaperPropProtection:
             "positionProtectionState": position_state,
             "stopReason": stop_reason, "stopRules": reasons, "stopTriggeredAt": self.stop_at,
             "perTradeProtectionStatus": self._per_trade_status(),
+            "dedupPersistence": self.dedup_persistence,
+            "protectionGeneration": self.generation,
+            "protectionDisplayStatus": self._display_status(evaluation),
             "releaseCondition": "CONTRACT_REVIEW_REQUIRED" if self.breached else (
                 "REVALIDATE_AND_OPERATOR_RESTART" if any(rule in reasons for rule in ("MAXIMUM", "PER_TRADE"))
                 else "VERIFIED_UTC_RESET_AND_NEW_BASELINE" if reasons else None
@@ -324,33 +356,211 @@ class PaperPropProtection:
 
 
 
+    def _persistence_usable(self):
+        return self.dedup_persistence in {"NOT_CONFIGURED", "ABSENT", "RESTORED", "PERSISTED"}
+
+    def _display_status(self, evaluation):
+        if not self._persistence_usable() or evaluation == "UNKNOWN":
+            return "UNVERIFIED"
+        if self.stop_periods or self.breached:
+            return "STOPPED"
+        if any(band.enabled for band in self.bands.values()) and evaluation == "FRESH":
+            return "ACTIVE"
+        if self.bands or self.bound_at is not None:
+            return "READY"
+        return "NOT_APPLIED"
+
+    def _engine_trade_ids(self):
+        ids = set()
+        for record in list(self.engine.trade_history or []) + list(self.engine.paper_fills or []):
+            if not isinstance(record, dict):
+                continue
+            for key in ("tradeId", "fillId", "orderId"):
+                value = record.get(key)
+                if isinstance(value, str) and value.strip():
+                    ids.add(value)
+        return ids
+
+    def _open_position_ids(self):
+        position = self.engine.actual_position
+        if not isinstance(position, dict):
+            return set()
+        return {
+            value for key in ("position_id", "order_id")
+            if isinstance((value := position.get(key)), str) and value.strip()
+        }
+
+    def _snapshot_existing_engine(self):
+        """Ids already on the engine are outside this protection generation.
+
+        Daily and maximum loss keep the contract equity baseline. This snapshot
+        does not zero those figures. It only refuses per-trade judgment of
+        history and positions that existed before attachment.
+        """
+        ids = self._engine_trade_ids() | self._open_position_ids()
+        self.excluded_trade_ids.update(ids)
+        self.pre_existing_position_ids.update(self._open_position_ids())
+
+    def _adopt_unscoped_engine_history(self):
+        for trade_id in self._engine_trade_ids() | self._open_position_ids():
+            if trade_id not in self.subject_trade_ids and trade_id not in self.judged_trade_ids:
+                self.excluded_trade_ids.add(trade_id)
+        self.pre_existing_position_ids.update(
+            trade_id for trade_id in self._open_position_ids()
+            if trade_id not in self.subject_trade_ids
+        )
+
+    def note_subject_entry(self, trade_id):
+        with self.lock:
+            if not isinstance(trade_id, str) or not trade_id.strip() or not self._persistence_usable():
+                return False
+            if trade_id in self.excluded_trade_ids or trade_id in self.pre_existing_position_ids:
+                return False
+            self.subject_trade_ids.add(trade_id)
+            self._store_judged_trades()
+            return self._persistence_usable()
+
     def _load_judged_trades(self):
         if not self.dedup_path:
+            self.dedup_persistence = "NOT_CONFIGURED"
             return
         path = Path(self.dedup_path)
         if not path.is_file():
+            self.dedup_persistence = "ABSENT"
             return
         try:
             payload = json.loads(path.read_text())
         except (OSError, ValueError):
+            self.dedup_persistence = "UNREADABLE"
             return
-        if payload.get("accountId") != self.account.account_id:
+        if not isinstance(payload, dict) or payload.get("accountId") != self.account.account_id:
+            self.dedup_persistence = "ACCOUNT_MISMATCH"
             return
-        ids = payload.get("judgedTradeIds")
-        if isinstance(ids, list) and all(isinstance(item, str) and item.strip() for item in ids):
-            self.judged_trade_ids.update(ids)
+        try:
+            self._apply_restored_payload(payload)
+        except (ValueError, KeyError, ArithmeticError):
+            self.dedup_persistence = "UNREADABLE"
+            return
+        self.loaded_from_disk = True
+        self.dedup_persistence = "RESTORED"
+
+    def _string_set(self, payload, key):
+        values = payload.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(item, str) and item.strip() for item in values):
+            raise ValueError(key)
+        return set(values)
+
+    def _apply_restored_payload(self, payload):
+        schema = payload.get("schema")
+        if schema not in {None, "prop-paper-late-binding-v1"}:
+            raise ValueError("schema")
+        self.judged_trade_ids.update(self._string_set(payload, "judgedTradeIds"))
+        if "excludedTradeIds" in payload:
+            self.excluded_trade_ids.update(self._string_set(payload, "excludedTradeIds"))
+        if "preExistingPositionIds" in payload:
+            self.pre_existing_position_ids.update(self._string_set(payload, "preExistingPositionIds"))
+        if "subjectTradeIds" in payload:
+            self.subject_trade_ids.update(self._string_set(payload, "subjectTradeIds"))
+        generation = payload.get("generation", 1)
+        revision = payload.get("revision", 0)
+        if type(generation) is not int or generation < 1 or type(revision) is not int or revision < 0:
+            raise ValueError("revision")
+        self.generation = generation
+        self.revision = revision
+        resumed = payload.get("operatorResumedRevision")
+        if resumed is not None and (type(resumed) is not int or resumed < 0):
+            raise ValueError("resume")
+        self.operator_resumed_revision = resumed
+        for key, parser in (("boundAt", "bound_at"), ("appliedAt", "applied_at")):
+            raw = payload.get(key)
+            if raw is None:
+                continue
+            if not isinstance(raw, str):
+                raise ValueError(key)
+            stamp = datetime.fromisoformat(raw)
+            if stamp.utcoffset() is None:
+                raise ValueError(key)
+            setattr(self, parser, stamp)
+        loss = payload.get("perTradeLoss")
+        if loss is not None:
+            self.per_trade_loss = Decimal(loss)
+            if not _finite(self.per_trade_loss):
+                raise ValueError("perTradeLoss")
+        stops = payload.get("stopPeriods", {})
+        if not isinstance(stops, dict):
+            raise ValueError("stopPeriods")
+        for key, value in stops.items():
+            if key not in {"DAILY", "MAXIMUM", "PER_TRADE"} or not isinstance(value, str):
+                raise ValueError("stopPeriods")
+            if key == "PER_TRADE":
+                self.stop_periods[key] = value
+            else:
+                stamp = datetime.fromisoformat(value)
+                if stamp.utcoffset() is None:
+                    raise ValueError("stopPeriods")
+                self.stop_periods[key] = stamp
+        breached = payload.get("breached", [])
+        if not isinstance(breached, list) or any(item not in {"DAILY", "MAXIMUM"} for item in breached):
+            raise ValueError("breached")
+        self.breached.update(breached)
+        bands = payload.get("bands")
+        if bands is not None:
+            if not isinstance(bands, dict):
+                raise ValueError("bands")
+            restored = {}
+            for key, band in bands.items():
+                if key not in {"DAILY", "MAXIMUM", "PER_TRADE"} or not isinstance(band, dict):
+                    raise ValueError("bands")
+                restored[key] = ProtectionBand(
+                    Decimal(band["stop"]), Decimal(band["warning"]), Decimal(band["buffer"]),
+                    band["enabled"], band["warningEnabled"],
+                )
+            self.bands = restored
 
     def _store_judged_trades(self):
+        if self.dedup_persistence in {"UNREADABLE", "ACCOUNT_MISMATCH"}:
+            return
         if not self.dedup_path:
+            self.dedup_persistence = "NOT_CONFIGURED"
             return
         path = Path(self.dedup_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(path.suffix + ".tmp")
-        temporary.write_text(json.dumps({
+
+        def stamp(value):
+            return value.isoformat() if isinstance(value, datetime) else value
+
+        payload = json.dumps({
+            "schema": "prop-paper-late-binding-v1",
             "accountId": self.account.account_id,
+            "generation": self.generation,
+            "revision": self.revision,
+            "boundAt": stamp(self.bound_at),
+            "appliedAt": stamp(self.applied_at),
+            "operatorResumedRevision": self.operator_resumed_revision,
+            "excludedTradeIds": sorted(self.excluded_trade_ids),
+            "preExistingPositionIds": sorted(self.pre_existing_position_ids),
+            "subjectTradeIds": sorted(self.subject_trade_ids),
             "judgedTradeIds": sorted(self.judged_trade_ids),
-        }))
-        temporary.replace(path)
+            "stopPeriods": {key: stamp(value) for key, value in self.stop_periods.items()},
+            "breached": sorted(self.breached),
+            "perTradeLoss": None if self.per_trade_loss is None else format(self.per_trade_loss, "f"),
+            "bands": {
+                key: {
+                    "stop": format(band.stop, "f"), "warning": format(band.warning, "f"),
+                    "buffer": format(band.buffer, "f"), "enabled": band.enabled,
+                    "warningEnabled": band.warning_enabled,
+                }
+                for key, band in self.bands.items()
+            },
+        })
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(payload)
+            temporary.replace(path)
+        except OSError:
+            self.dedup_persistence = "PERSIST_FAILED"
+            return
+        self.dedup_persistence = "PERSISTED"
 
     def _per_trade_status(self):
         if not _paper_context(self.engine) or "PER_TRADE" not in self.bands:
@@ -373,15 +583,29 @@ class PaperPropProtection:
             raise ValueError("INVALID_PROTECTION")
         return band
 
-    def _closed_trade_percent(self, trade, now):
+    def observe_settled_close(self, trade):
+        """Queue one settled internal PAPER close. A NORMAL engine has no service."""
+        with self.lock:
+            if not _paper_context(self.engine) or not isinstance(trade, PaperPropClosedTrade):
+                return
+            if trade.trade_id in self.excluded_trade_ids or trade.trade_id in self.pre_existing_position_ids:
+                return
+            self.pending_closes.append(trade)
+
+    def _close_timing_ok(self, trade, now):
         applied = self.applied_at
-        if (not isinstance(trade, PaperPropClosedTrade) or not isinstance(trade.trade_id, str) or not trade.trade_id.strip()
-                or trade.account_id != self.account.account_id or trade.mode != "PAPER"
-                or trade.account_context != "PROP_CHALLENGE" or trade.fees_included is not True
-                or not isinstance(trade.closed_at, datetime) or trade.closed_at.utcoffset() is None
-                or applied is None or applied.utcoffset() is None
-                or trade.closed_at < applied.astimezone(UTC) or trade.closed_at > now
-                or not _finite(trade.net_loss) or trade.net_loss < 0):
+        return (
+            isinstance(trade, PaperPropClosedTrade) and isinstance(trade.trade_id, str) and trade.trade_id.strip()
+            and trade.account_id == self.account.account_id and trade.mode == "PAPER"
+            and trade.account_context == "PROP_CHALLENGE" and trade.fees_included is True
+            and isinstance(trade.closed_at, datetime) and trade.closed_at.utcoffset() is not None
+            and applied is not None and applied.utcoffset() is not None
+            and trade.closed_at >= applied.astimezone(UTC) and trade.closed_at <= now
+            and _finite(trade.net_loss)
+        )
+
+    def _closed_trade_percent(self, trade, now):
+        if not self._close_timing_ok(trade, now) or trade.net_loss < 0:
             return None
         return trade.net_loss * 100 / self.account.initial_balance
 
@@ -389,12 +613,17 @@ class PaperPropProtection:
         band = self.bands.get("PER_TRADE")
         if band is None or not band.enabled or band.stop <= 0:
             return self.per_trade_loss if "PER_TRADE" in self.stop_periods else None
+        supplied = tuple(getattr(sample, "closed_trades", ()) or ())
         worst = None
-        for trade in sample.closed_trades:
+        for trade in supplied + tuple(self.pending_closes):
             if not isinstance(trade, PaperPropClosedTrade) or trade.trade_id in self.judged_trade_ids:
+                continue
+            if trade.trade_id in self.excluded_trade_ids or trade.trade_id in self.pre_existing_position_ids:
                 continue
             percent = self._closed_trade_percent(trade, now)
             if percent is None:
+                if self._close_timing_ok(trade, now) and trade.net_loss < 0:
+                    self.judged_trade_ids.add(trade.trade_id)
                 continue
             self.judged_trade_ids.add(trade.trade_id)
             self._store_judged_trades()
@@ -403,6 +632,9 @@ class PaperPropProtection:
                 self.stop_periods["PER_TRADE"] = trade.trade_id
                 self.stop_at = self.stop_at or now
                 self.per_trade_loss = max(self.per_trade_loss or percent, percent)
+        self.pending_closes = [
+            trade for trade in self.pending_closes if trade.trade_id not in self.judged_trade_ids
+        ]
         if "PER_TRADE" in self.stop_periods and self.per_trade_loss is not None:
             return self.per_trade_loss if worst is None else max(worst, self.per_trade_loss)
         return worst
@@ -417,7 +649,10 @@ class PaperPropProtection:
             self.stop_periods.pop("MAXIMUM", None)
             self.stop_periods.pop("PER_TRADE", None)
             self.per_trade_loss = None
-            return self._evaluate()
+            self.operator_resumed_revision = self.revision
+            state = self._evaluate()
+            self._store_judged_trades()
+            return state
 
     @staticmethod
     def position_id(position):

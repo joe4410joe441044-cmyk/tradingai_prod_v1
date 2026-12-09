@@ -420,3 +420,92 @@ Rollback of this candidate is reverting the DD branch to `205f2ec`. The running 
 Startup records the PAPER dedup path and does not create a Hyro account. A protection service is bound only when one already exists. Live mode stays unbound.
 
 `DEDUP_PATH=/home/joe4410joe/tradingai_prod_v1.runtime/prop-paper/judged-closes.json`
+
+
+## Production acceptance 2026-12-09
+
+`TASK_ID=TRADINGAI-DD-FINAL-PRODUCTION-INTEGRATION-1`
+
+`RC_COMMIT=193acb5` is contained in deployed `7658a23f13bcce9b8bca46bab81829ef30a26ff0`.
+
+`ORIGIN_MAIN_BEFORE=205f2ec355e6c4da40ca0583a3558841afbdb85f`
+
+`ORIGIN_MAIN_AFTER=7658a23f13bcce9b8bca46bab81829ef30a26ff0`
+
+`PRODUCTION_RELEASE_BEFORE=dd-prop-205f2ec-20261207`
+
+`PRODUCTION_RELEASE_AFTER=dd-prop-7658a23-20261209`
+
+Fast-forward push only. Canonical checkout remains `3e66363` with Work AA dirty. Rollback paths point at the previous release.
+
+Health returned ok after restart. Public index serves `index-Be6XRnLU.js`. Bot stayed STOPPED. Prop paper status without a session is 401. No real order was sent.
+
+Production UI: NORMAL overview, configuration, and monitoring rendered. PROP five tabs rendered. Paper protection UNKNOWN, Hyro connection UNVERIFIED, live protection NOT_APPLIED. Account Status shows PAPER mode and LIVE inactive. Dashboard shows STOPPED and PAPER, and asks for operator login before operation control. The Hyro sample authority rows are in the release bundle and were not mounted on Dashboard or Account Status.
+
+Dedup file was not created. The running process has no bound paper protection service, so restart persistence of judged closes was not measured. Unit tests of the engine remain the code evidence. Do not treat this as a running dedup connection.
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+
+## Internal PAPER prop runtime 2026-12-09
+
+`TASK_ID=TRADINGAI-DD-INTERNAL-PAPER-PROP-RUNTIME-COMPLETION-1`
+
+TradingAI PAPER is the in-process simulator: simulated orders, fills, positions, and closes. It is not a Hyro account and not an external paper account. No new paper account was created.
+
+The shared close boundary is `ExecutionEngine.close_position`. When a position was opened under an explicitly bound PROP PAPER service, that settled close is queued for protection. Fee on this simulator is an explicit zero included in the booked price PnL. NORMAL PAPER has no protection service and is unchanged.
+
+Startup still only records the dedup path and returns `INTERNAL_PAPER_NOT_PROP`. A service is created only by `bind_internal_paper_prop_runtime` with authority `PROP_PAPER`. Production was not restarted and was not bound.
+
+Isolated tests: per-trade stop on a 45 USDT settled close, operator restart clears the latch and keeps the judged id, a new process restores the id and rejects the duplicate, a new id can stop again, profit and an open position do not create a per-trade stop, OFF and zero do not consume ids, daily and maximum still follow equity loss. Dedup file is created only in the test temporary directory.
+
+Dashboard and Account Status render trading mode, MM status, paper protection, Hyro `UNVERIFIED`, and PROP live `NOT_APPLIED` without replacing the pages by the Hyro sample preview. Scratch frontend build passed. It was not installed over the production release.
+
+`PRODUCTION_RELEASE_STILL=dd-prop-7658a23-20261209`
+
+`ORIGIN_MAIN_PUSH=NOT_DONE`
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+## Safe late binding 2026-12-09
+
+`TASK_ID=TRADINGAI-DD-PROP-PAPER-SAFE-LATE-BINDING-1`
+
+`APPROVED_DESIGN=SAFE_LATE_BINDING`
+
+The dedicated flat-engine refusal stays. An occupied internal paper engine binds only when late binding is explicit. `bind_internal_paper_prop_runtime` sets that path when the engine already has history, orders, fills, or a position. A pending order still refuses with `LATE_BIND_PENDING_ORDER`.
+
+On first attach, existing trade, fill, and order ids are excluded. Open position ids are pre-existing. They are not judged as new per-trade subjects. Their normal close and emergency close stay available. Entries after the bind are stamped with the protection generation and account id, and only a matching close is judged.
+
+Daily and maximum loss keep the equity baseline. Late binding does not zero past PnL. Per-trade judges only confirmed closes of post-activation entries. OFF and 0 stay disabled.
+
+Persistence schema `prop-paper-late-binding-v1` stores the bind time, generation, excluded ids, pre-existing ids, subject ids, judged ids, stop state, and operator resume revision. A new process restores the stop until operator restart. Corrupt JSON stays corrupt and the service reports `UNVERIFIED`. An account mismatch does not overwrite the file. NORMAL authority detaches the service and keeps the file. Rebind restores the same generation and history.
+
+Display states are `NOT_APPLIED`, `READY`, `ACTIVE`, `STOPPED`, and `UNVERIFIED`, taken from `protectionDisplayStatus`. A saved setting alone is not ACTIVE. Hyro stays `UNVERIFIED`. PROP live stays `NOT_APPLIED`.
+
+Isolated tests passed: late binding, internal runtime, paper protection, runtime binding, and the paper pipeline (37). Frontend source tests passed (55). Scratch build `/tmp/dd-late-bind-ui-20261209` (`index-DNHNkFSf.js`) was not installed.
+
+Production was not restarted, not bound, and not deployed. Observed symlinks at this note: backend `dc-runtime-timeout-7ccd265-20261209`, frontend `dc-production-ui-ff1fb3a-20261209`. Those belong to other workstreams. Canonical checkout HEAD was `9f6ba7c` and its dirty Work AA files were left as they were.
+
+`ORIGIN_MAIN_PUSH=NOT_DONE`
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+`REAL_ORDER_EXECUTED=NO`
+
+## Final reconciliation 2026-12-09
+
+`TASK_ID=TRADINGAI-DD-FINAL-RECONCILIATION-RELEASE-1`
+
+`94031b8` is the Work DD late-binding commit. Its parent is `fb8d05d`. It exists only on local `feature/dd-mm-ui-restructuring`. `origin/main` remains `7658a23`, which is an ancestor, so the branch is three commits ahead and can fast-forward. The commit is not on the remote. Canonical `main` `f3c6e37` does not contain it.
+
+This documentation commit names that implementation as the release candidate and does not change the engine or UI.
+
+Measured production symlinks are backend and frontend `dc13a-dddb8f9-20261209`. Local `/health` returned ok. This candidate was not deployed, the service was not restarted, and paper protection was not bound. The production dedup file was absent. The checked runtime knowledge-store path was absent and was not written.
+
+`ORIGIN_MAIN_PUSH=NOT_DONE`
+
+`PRODUCTION_KNOWLEDGE_STORE_WRITE=NO`
+
+`REAL_ORDER_EXECUTED=NO`
+

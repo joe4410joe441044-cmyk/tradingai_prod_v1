@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import {
     cancelTask,
+    describeDevelopmentCommandFailure,
     getAgentRuntimeStatus,
     getAgentStatus,
     getBcIngestionStatus,
@@ -61,13 +62,36 @@ function formatDuration(ms) {
     return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function Section({ title, children, defaultOpen = false }) {
+export function Section({ title, children, defaultOpen = false }) {
     const [open, setOpen] = useState(defaultOpen);
+    // DC-13B: <details> renders its children even while collapsed, so every
+    // section mounted and fetched at once (~16 concurrent API calls on load).
+    // Mount the body only when the operator first opens the section, then keep
+    // it mounted so re-opening does not refetch.
+    const [mounted, setMounted] = useState(defaultOpen);
+    const handleToggle = (event) => {
+        const next = event.target.open;
+        setOpen(next);
+        if (next) setMounted(true);
+    };
     return (
-        <details className="dc-section" open={open} onToggle={(e) => setOpen(e.target.open)}>
+        <details className="dc-section" open={open} onToggle={handleToggle}>
             <summary className="dc-section__summary">{title}</summary>
-            <div className="dc-section__body">{children}</div>
+            <div className="dc-section__body">{mounted ? children : null}</div>
         </details>
+    );
+}
+
+/**
+ * Show how old a cached-but-real probe observation is, so a replayed result is
+ * never mistaken for a live one.
+ */
+function ProbeFreshness({ ageSeconds, stale }) {
+    if (typeof ageSeconds !== "number") return null;
+    return (
+        <span className={stale ? "dc-badge dc-badge--warning" : "dc-badge dc-badge--neutral"}>
+            OBSERVED {ageSeconds.toFixed(1)}s AGO{stale ? " (STALE)" : ""}
+        </span>
     );
 }
 
@@ -241,7 +265,7 @@ function AgentExecutionStatus() {
         let active = true;
         getAgentStatus()
             .then((body) => { if (active) setStatus(body); })
-            .catch((err) => { if (active) setError(err?.message || "Agent status unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -259,6 +283,9 @@ function AgentExecutionStatus() {
 
     return (
         <div>
+            <p className="dc-overview__meta">
+                <ProbeFreshness ageSeconds={status.probeAgeSeconds} stale={status.probeStale} />
+            </p>
             <dl className="dc-kv">
                 <div className="dc-kv__row">
                     <dt>AGENT EXECUTION STATUS</dt>
@@ -333,7 +360,7 @@ function AgentRuntimeStatus() {
                 setError(null);
             })
             .catch((err) => {
-                if (active) setError(err?.message || "Runtime/budget status unavailable.");
+                if (active) setError(describeDevelopmentCommandFailure(err));
             });
         return () => { active = false; };
     }, []);
@@ -353,6 +380,9 @@ function AgentRuntimeStatus() {
 
     return (
         <div>
+            <p className="dc-overview__meta">
+                <ProbeFreshness ageSeconds={runtime.probeAgeSeconds} stale={runtime.probeStale} />
+            </p>
             <dl className="dc-kv">
                 <div className="dc-kv__row">
                     <dt>AGENT RUNTIME STATUS</dt>
@@ -420,7 +450,7 @@ function WorkstreamCoordination() {
         let active = true;
         getWorkstreamCoordination()
             .then((body) => { if (active) setCoord(body); })
-            .catch((err) => { if (active) setError(err?.message || "Coordination unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -512,7 +542,7 @@ function RealAgentAcceptance() {
         let active = true;
         getRealAgentAcceptance()
             .then((body) => { if (active) setStatus(body); })
-            .catch((err) => { if (active) setError(err?.message || "Real agent acceptance unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -526,6 +556,9 @@ function RealAgentAcceptance() {
 
     return (
         <div>
+            <p className="dc-overview__meta">
+                <ProbeFreshness ageSeconds={status.probeAgeSeconds} stale={status.probeStale} />
+            </p>
             <dl className="dc-kv">
                 <div className="dc-kv__row">
                     <dt>AGENT EXECUTION READINESS</dt>
@@ -596,7 +629,7 @@ function OperatorApproval() {
         setError(null);
         getOperatorApprovalStatus({ taskId, signal: request.signal })
             .then((body) => { if (active) setStatus(body); })
-            .catch((err) => { if (active) setError(err?.message || "Operator approval unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; request.abort(); };
     }, [taskId, revision]);
 
@@ -616,7 +649,7 @@ function OperatorApproval() {
             await rejectOperatorApproval(approval.TASK_ID);
             setRevision((value) => value + 1);
         } catch (failure) {
-            setActionError(failure?.status === 401 ? "Operator として再ログインしてください。" : failure.message);
+            setActionError(failure?.status === 401 ? "Operator として再ログインしてください。" : describeDevelopmentCommandFailure(failure));
         } finally {
             setRejecting(false);
         }
@@ -757,7 +790,7 @@ function SandboxAcceptance() {
         let active = true;
         getSandboxAcceptance()
             .then((body) => { if (active) setAcc(body); })
-            .catch((err) => { if (active) setError(err?.message || "Sandbox acceptance unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -768,7 +801,8 @@ function SandboxAcceptance() {
     return (
         <div>
             <p className="dc-overview__meta">
-                OS isolation:{" "}
+                <ProbeFreshness ageSeconds={acc.probeAgeSeconds} stale={acc.probeStale} />
+                {" "}OS isolation:{" "}
                 <span className={statusBadgeClass(acc.os_isolation)}>{acc.os_isolation}</span>
             </p>
             <table className="dc-table">
@@ -797,7 +831,7 @@ function RuntimeEvidence() {
         let active = true;
         getRuntimeEvidence()
             .then((body) => { if (active) setEv(body); })
-            .catch((err) => { if (active) setError(err?.message || "Runtime evidence unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -810,7 +844,8 @@ function RuntimeEvidence() {
     return (
         <div>
             <p className="dc-overview__meta">
-                Runtime: {inst.runtimeInstanceId ? `${inst.runtimeInstanceId} (${inst.status}, ${inst.execution_mode})` : "UNKNOWN"}
+                <ProbeFreshness ageSeconds={ev.probeAgeSeconds} stale={ev.probeStale} />
+                {" "}Runtime: {inst.runtimeInstanceId ? `${inst.runtimeInstanceId} (${inst.status}, ${inst.execution_mode})` : "UNKNOWN"}
                 {" "}· Auth: {ev.authStatus ?? "UNKNOWN"} · LAST VERIFIED: {ev.generatedAt ?? "UNKNOWN"}
             </p>
             <table className="dc-table">
@@ -840,7 +875,7 @@ function RuntimeSweep() {
         let active = true;
         getRuntimeSweep()
             .then((body) => { if (active) setSweep(body); })
-            .catch((err) => { if (active) setError(err?.message || "Runtime sweep unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -900,7 +935,7 @@ function RuntimeReconciliation() {
         let active = true;
         getRuntimeReconciliation()
             .then((body) => { if (active) setRec(body); })
-            .catch((err) => { if (active) setError(err?.message || "Runtime reconciliation unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -914,7 +949,8 @@ function RuntimeReconciliation() {
     return (
         <div>
             <p className="dc-overview__meta">
-                PASS {counts.PASS ?? 0} · PARTIAL {counts.PARTIAL ?? 0} · UNKNOWN {counts.UNKNOWN ?? 0} · NOT_APPLIED {counts.NOT_APPLIED ?? 0}
+                <ProbeFreshness ageSeconds={rec.probeAgeSeconds} stale={rec.probeStale} />
+                {" "}PASS {counts.PASS ?? 0} · PARTIAL {counts.PARTIAL ?? 0} · UNKNOWN {counts.UNKNOWN ?? 0} · NOT_APPLIED {counts.NOT_APPLIED ?? 0}
             </p>
             <table className="dc-table">
                 <thead>
@@ -973,7 +1009,7 @@ function BcIngestionStatus() {
         let active = true;
         getBcIngestionStatus()
             .then((body) => { if (active) setData(body); })
-            .catch((err) => { if (active) setError(err?.message || "BC ingestion status unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -1016,7 +1052,7 @@ function HandoffStatus() {
         let active = true;
         getHandoff()
             .then((body) => { if (active) setData(body); })
-            .catch((err) => { if (active) setError(err?.message || "Handoff status unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -1109,7 +1145,7 @@ function DevelopmentTasks() {
         let active = true;
         getDevelopmentTasks()
             .then((body) => { if (active) setData(body); })
-            .catch((err) => { if (active) setError(err?.message || "Development tasks unavailable."); });
+            .catch((err) => { if (active) setError(describeDevelopmentCommandFailure(err)); });
         return () => { active = false; };
     }, []);
 
@@ -1333,7 +1369,7 @@ function TaskController({ workstreams }) {
             setSubmission(null);
             setDetail(null);
             setExpandedId(null);
-            setError(failure?.status === 401 ? "Operator としてログインしてください。" : failure.message);
+            setError(failure?.status === 401 ? "Operator としてログインしてください。" : describeDevelopmentCommandFailure(failure));
         }).finally(() => { if (active) setLoading(false); });
         return () => { active = false; request.abort(); };
     }, [status, historyWorkstream, createdFrom, createdThrough, offset, revision]);
@@ -1376,7 +1412,7 @@ function TaskController({ workstreams }) {
         } catch (failure) {
             setActionError(failure?.status === 401
                 ? "セッションが失効しました。再ログインしてから、同じ入力で登録を再試行してください。"
-                : `登録結果を確認できません。再試行時は同じ登録 ID を使用します。 ${failure.message}`);
+                : `登録結果を確認できません。再試行時は同じ登録 ID を使用します。 ${describeDevelopmentCommandFailure(failure)}`);
         } finally {
             pending.current = false;
             setSubmitting(false);
@@ -1389,7 +1425,7 @@ function TaskController({ workstreams }) {
             await cancelTask(taskId);
             refresh();
         } catch (failure) {
-            setActionError(failure.message);
+            setActionError(describeDevelopmentCommandFailure(failure));
         }
     };
     const changeFilter = (setter) => (event) => {
@@ -1487,7 +1523,7 @@ export default function DevelopmentCommandPanel() {
             })
             .catch((err) => {
                 if (active && err?.name !== "AbortError") {
-                    setError(err?.message || "Development Command status is unavailable.");
+                    setError(describeDevelopmentCommandFailure(err));
                 }
             });
         return () => {
