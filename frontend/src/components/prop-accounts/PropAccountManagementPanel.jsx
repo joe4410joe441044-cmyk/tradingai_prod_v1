@@ -187,7 +187,13 @@ export default function PropAccountManagementPanel({
     const [universeState, setUniverseState] = useState(null);
 
     useEffect(() => {
-        if (accounts.length > 0 || !isolatedPreview) return undefined;
+        // Read-only account listing is safe in BOTH preview and production:
+        // it is a GET against the operator-session-authenticated registry and
+        // never mutates state or grants execution authority. Only the
+        // mutation / verification / refresh / discovery actions remain gated
+        // behind isolatedPreview. The listing fails closed to an empty list
+        // when the canonical registry endpoint is not yet reachable.
+        if (accounts.length > 0) return undefined;
         let active = true;
         client.listAccounts().then((res) => {
             if (active && res.ok && Array.isArray(res.accounts)) onAccountsChange(res.accounts);
@@ -317,7 +323,7 @@ export default function PropAccountManagementPanel({
                 <div className="am-list-column">
                     <div className="am-list" data-testid="am-account-list">
                         {filtered.length === 0 ? (
-                            <p className="am-empty" data-testid="am-list-empty">登録口座がありません（正規レジストリ未接続）。</p>
+                            <p className="am-empty" data-testid="am-list-empty">登録口座がありません。</p>
                         ) : filtered.map((account) => (
                             <AccountRow key={account.accountId} account={account} selected={selectedAccountId === account.accountId} onSelect={selectAccount} />
                         ))}
