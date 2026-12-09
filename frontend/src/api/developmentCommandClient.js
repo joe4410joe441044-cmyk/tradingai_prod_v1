@@ -25,8 +25,15 @@ const DEVELOPMENT_TASKS_ENDPOINT = "/api/development-command/development-tasks";
 // real OS/subprocess checks server-side (now bounded and cached) and are
 // allowed a longer budget so the page does not report a false failure while
 // the backend is still verifying. Neither budget fabricates a result.
-export const READ_TIMEOUT_MS = 8_000;
-export const PROBE_TIMEOUT_MS = 20_000;
+//
+// The Supervisor page loads `/api/supervisor/snapshot` alongside this panel,
+// and that handler can hold the process for several seconds (measured 6-9s in
+// production). DC reads are <10ms when the process is idle but were measured
+// up to 7.5s while the snapshot was computing, so the read budget must sit
+// above that contention or the panel would report a false TIMEOUT for a
+// request the backend answered correctly.
+export const READ_TIMEOUT_MS = 15_000;
+export const PROBE_TIMEOUT_MS = 25_000;
 
 // Endpoints that run real host/subprocess probes server-side (bounded and
 // cached there); they get the probe budget so a genuine verification is not

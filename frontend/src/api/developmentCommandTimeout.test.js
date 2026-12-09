@@ -14,6 +14,9 @@ import {
 
 test("cheap reads and expensive probes get different request budgets", () => {
     assert.ok(PROBE_TIMEOUT_MS > READ_TIMEOUT_MS);
+    // The Supervisor snapshot can hold the backend for several seconds while
+    // this panel loads; the read budget must stay above that contention window.
+    assert.ok(READ_TIMEOUT_MS >= 15_000);
     assert.equal(timeoutForEndpoint("/api/development-command/agent-runtime/status"), PROBE_TIMEOUT_MS);
     assert.equal(timeoutForEndpoint("/api/development-command/real-agent-acceptance/status"), PROBE_TIMEOUT_MS);
     assert.equal(timeoutForEndpoint("/api/development-command/sandbox-acceptance"), PROBE_TIMEOUT_MS);
