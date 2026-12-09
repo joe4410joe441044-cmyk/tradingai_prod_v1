@@ -3,6 +3,7 @@ import {
     createContext,
     useCallback,
     useContext,
+    useEffect,
     useMemo,
     useRef,
     useState,
@@ -16,6 +17,10 @@ import {
     syntheticHyroTrialClient,
     validateHyroTrialSettings,
 } from "../../features/prop-accounts/hyroTrialOperatorFeature.js";
+import {
+    HYRO_PRETRADE_MAX_AGE_MS,
+    hyroPretradeFreshness,
+} from "../../features/prop-accounts/hyroTrialPretradeApi.js";
 
 const HyroTrialOperatorContext = createContext(null);
 
@@ -44,6 +49,7 @@ export function HyroTrialOperatorProvider({
     const [counts, setCounts] = useState({ externalNetworkCalls: 0, orderCalls: 0 });
     const modeRef = useRef(accountMode);
     const requestGeneration = useRef(0);
+    const automationGeneration = useRef(0);
     const lifecycleToken = useRef(null);
 
     const selectAccountMode = useCallback((mode) => {
@@ -57,6 +63,8 @@ export function HyroTrialOperatorProvider({
         setChallengeList((current) => current.state === "LOADING"
             ? { state: "IDLE", quality: "UNKNOWN", items: current.items, error: null }
             : current);
+        setAutomation({ state: "NOT_CHECKED", status: null, error: null });
+        setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setActionError(null);
     }, [enabled]);
 
@@ -72,6 +80,14 @@ export function HyroTrialOperatorProvider({
                 externalNetworkCalls: current.externalNetworkCalls + Number(result?.externalNetworkCalls || 0),
                 orderCalls: current.orderCalls + Number(result?.orderCalls || 0),
             }));
+            if (typeof client.getAutomationStatus === "function") {
+                const automationToken = automationGeneration.current;
+                const automationResult = await client.getAutomationStatus();
+                if (automationToken !== automationGeneration.current || modeRef.current !== "HYRO") return;
+                setAutomation(automationResult?.ok
+                    ? { state: "READY", status: automationResult.automation, error: null }
+                    : { state: "FAILED", status: null, error: automationResult?.code || "HYRO_AUTOMATION_STATUS_FAILED" });
+            }
         } catch {
             if (generation !== requestGeneration.current || modeRef.current !== "HYRO") return;
             setConnection({ state: "FAILED", error: "隔離サンプル接続を確認できませんでした" });
@@ -108,15 +124,23 @@ export function HyroTrialOperatorProvider({
         ? drafts[selectedChallengeId] ?? EMPTY_HYRO_SETTINGS
         : EMPTY_HYRO_SETTINGS;
     const selectedSavedSettings = selectedChallengeId ? savedSettings[selectedChallengeId] ?? null : null;
+    const selectedSettingsRevision = deriveHyroSettingsRevision(selectedSavedSettings);
+    const effectivePretrade = useMemo(() => (
+        pretrade.settingsRevision
+        && pretrade.settingsRevision !== selectedSettingsRevision
+    ) ? { state: "NOT_CHECKED", result: null, error: null, settingsRevision: null } : pretrade,
+    [pretrade, selectedSettingsRevision]);
 
     const selectChallenge = useCallback((challengeId) => {
         const exists = challengeList.items.some(({ id }) => id === challengeId);
         setSelectedChallengeId(exists ? challengeId : "");
+        setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setActionError(null);
     }, [challengeList.items]);
 
     const updateDraft = useCallback((name, value) => {
         if (!selectedChallengeId || !Object.hasOwn(EMPTY_HYRO_SETTINGS, name)) return;
+        setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setDrafts((current) => ({
             ...current,
             [selectedChallengeId]: {
@@ -138,6 +162,7 @@ export function HyroTrialOperatorProvider({
             return false;
         }
         setSavedSettings((current) => ({ ...current, [selectedChallengeId]: { ...selectedDraft } }));
+        setPretrade({ state: "NOT_CHECKED", result: null, error: null });
         setActionError(null);
         return true;
     }, [selectedChallengeId, selectedDraft]);
@@ -225,6 +250,12 @@ export function HyroTrialOperatorProvider({
         simulation,
         startSimulation,
         stopSimulation,
+        automation,
+        pretrade: effectivePretrade,
+        settingsRevision: selectedSettingsRevision,
+        runReadOnlyPretrade,
+        startAutomation,
+        stopAutomation,
         actionError,
         counts,
         accountStatus: SAMPLE_ACCOUNT_STATUS,
@@ -233,7 +264,7 @@ export function HyroTrialOperatorProvider({
         accountMode, actionError, challengeList, checkConnection, connection, counts,
         enabled, loadChallenges, readiness, saveSelectedSettings, selectAccountMode,
         selectChallenge, selectedChallenge, selectedChallengeId, selectedDraft,
-        selectedSavedSettings, simulation, startSimulation, stopSimulation, updateDraft,
+        selectedSavedSettings, effectivePretrade, selectedSettingsRevision, simulation, startSimulation, stopSimulation, automation, runReadOnlyPretrade, startAutomation, stopAutomation, updateDraft,
     ]);
 
     return <HyroTrialOperatorContext.Provider value={value}>{children}</HyroTrialOperatorContext.Provider>;

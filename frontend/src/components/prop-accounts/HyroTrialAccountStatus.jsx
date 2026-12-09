@@ -9,6 +9,8 @@ export default function HyroTrialAccountStatus() {
     const status = operator.accountStatus;
     const challenge = operator.selectedChallenge;
     const runningThisAccount = operator.simulation.accountId === challenge?.id;
+    const automationStatus = operator.automation?.status;
+    const automationRunning = automationStatus?.runtimeState === "RUNNING";
     return (
         <section className="account-status-page hyro-trial-account-status" data-testid="hyro-trial-account-status">
             <header className="as-page-header">
@@ -26,8 +28,30 @@ export default function HyroTrialAccountStatus() {
                     <div className="as-account-summary-identity"><span className="semantic-card-kicker">SELECTED CHALLENGE</span><h2>{shown(challenge?.accountName)}</h2></div>
                     <p className="as-account-summary-context">{shown(challenge?.plan)} / {shown(challenge?.stage)}</p>
                     <div className="as-account-summary-position"><span>SIMULATION</span><strong>{runningThisAccount ? operator.simulation.state : "STOPPED"}</strong></div>
-                    <span className="as-account-summary-authority">EXECUTION DISABLED</span>
+                    <span className="as-account-summary-authority">{automationStatus?.entryAllowed === true ? "HYRO NEW ORDER AUTHORITY ENABLED" : "HYRO NEW ORDER AUTHORITY DISABLED"}</span>
                 </header>
+                <section className="hyro-trial-runtime-summary" data-testid="hyro-automation-account-status">
+                    <h3>Hyro automation</h3>
+                    <dl className="hyro-trial-definition-grid">
+                        <div><dt>Adapter</dt><dd>{automationStatus?.runtimeState || "NOT CHECKED"}</dd></div>
+                        <div><dt>BOT manager</dt><dd>{automationStatus?.botManagerBinding || "UNBOUND"} / {automationStatus?.botLifecycleState || "UNBOUND"}</dd></div>
+                        <div><dt>戦略loop</dt><dd>{automationStatus?.botLoopState || "UNBOUND"}</dd></div>
+                        <div><dt>実効BOT発注権限</dt><dd>{automationStatus?.botExecutionAuthority || "DISABLED"}</dd></div>
+                        <div><dt>実行先</dt><dd>{automationStatus?.executionVenue || "未確認"}</dd></div>
+                        <div><dt>新規発注</dt><dd>{automationStatus?.entryAllowed === true ? "ENABLED" : "DISABLED"}</dd></div>
+                        <div><dt>対象照合</dt><dd>{automationStatus?.targetIdentityVerified === true ? "VERIFIED" : "UNCONFIRMED"}</dd></div>
+                        <div><dt>約定照合</dt><dd>{automationStatus?.fillReconciliationStatus || "UNCONFIRMED"}</dd></div>
+                        <div><dt>Trial公式ルール</dt><dd>{automationStatus?.trialRulesState || "UNCONFIRMED"} / {automationStatus?.trialRulesCode || "未確認"}</dd></div>
+                        <div><dt>Core 25K参考</dt><dd>{automationStatus?.core25kReferenceState || "UNCONFIRMED"} / {automationStatus?.core25kReferenceCode || "未確認"}</dd></div>
+                        <div><dt>リスク観測</dt><dd>{shown(automationStatus?.riskObservedAt)} / {automationStatus?.riskSourceFreshness || "未確認"}</dd></div>
+                        <div><dt>未照合注文</dt><dd>{automationStatus?.unresolvedOrderCount ?? "未確認"}</dd></div>
+                        <div><dt>STOP方針</dt><dd>{automationStatus?.stopPolicy || "未確認"}</dd></div>
+                    </dl>
+                    <p className="hyro-trial-block-reasons" data-testid="hyro-automation-blockers">
+                        {automationStatus?.blockers?.length ? automationStatus.blockers.join(" / ") : "阻害理由なし"}
+                    </p>
+                    <small>STARTはBOT managerのHyro route・strategy loop・新規発注authorityを有効化し、STOPは新規送信を遮断します。既存注文の取消や建玉決済は自動実行しません。Trial公式ルールとCore 25K参考値は別々に判定します。</small>
+                </section>
                 <div className="hyro-trial-status-grid">
                     <div><span>取得状態</span><strong>{operator.challengeList.quality}</strong></div>
                     <div><span>損益</span><strong>{status.pnl}</strong></div>
