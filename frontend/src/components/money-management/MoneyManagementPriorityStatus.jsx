@@ -17,11 +17,23 @@ function currentField(current, key) {
 }
 
 function toneFor(text) {
-    if (["ON", "READY", "ALLOW"].includes(text)) return "safe";
-    if (["OFF", "BLOCKED", "STOPPED", "BLOCK"].includes(text)) return "danger";
-    if (["PAPER", "LIVE"].includes(text)) return "info";
-    if (["—", "-", "未取得", "確認不可", "UNKNOWN", "NOT CONNECTED"].includes(text)) return "unknown";
+    if (["ON", "READY", "ALLOW", "取引可"].includes(text)) return "safe";
+    if (["OFF", "BLOCKED", "STOPPED", "BLOCK", "停止"].includes(text)) return "danger";
+    if (["PAPER", "LIVE", "通常取引", "PROP"].includes(text)) return "info";
+    if (["—", "-", "未取得", "未適用", "未接続", "未確認", "確認不可", "UNKNOWN", "NOT CONNECTED"].includes(text)) return "unknown";
     return "unknown";
+}
+
+function plainTrading(status) {
+    if (status === "READY") return "取引可";
+    if (status === "BLOCKED") return "停止";
+    return "未接続";
+}
+
+function plainMm(status) {
+    if (status === "ON" || status === "OFF") return status;
+    if (status === "NOT CONNECTED") return "未接続";
+    return "未確認";
 }
 
 function StatusItem({ label, value: displayValue, detail = null }) {
@@ -34,19 +46,12 @@ function StatusItem({ label, value: displayValue, detail = null }) {
     );
 }
 
-// Compact status chip. Label and value are separate elements so the status bar
-// can never render as one concatenated string (no gap / display collapse), and
-// each pair keeps its own badge + semantic tone.
-function ControlChip({ label, value: chipValue, tone = "unknown", detail = null }) {
+function SummaryCell({ label, displayValue }) {
     return (
-        <span
-            className="mm-control-center__chip"
-            data-tone={tone}
-            title={detail || undefined}
-        >
-            <span className="mm-control-center__chip-label">{label}</span>
-            <strong className="mm-control-center__chip-value">{chipValue}</strong>
-        </span>
+        <div data-tone={toneFor(displayValue)}>
+            <dt>{label}</dt>
+            <dd>{displayValue}</dd>
+        </div>
     );
 }
 
@@ -82,72 +87,56 @@ export default function MoneyManagementPriorityStatus({
     const dailyCurrent = resolveRuntimeMetric(runtimeCurrent && !isProp, daily.current, daily.unit);
     const drawdownCurrent = resolveRuntimeMetric(runtimeCurrent && !isProp, drawdown.current, drawdown.unit);
     const modes = resolveModeDisplay(isProp ? "UNKNOWN" : status?.mode, isProp ? "UNKNOWN" : reportedMode);
-    const tradingMode = isProp ? "PROP CHALLENGE" : "NORMAL TRADING";
+    const tradingMode = isProp ? "PROP" : "通常取引";
     const rootBlocker = typeof current?.rootBlocker === "string" && current.rootBlocker !== ""
         ? current.rootBlocker
         : "UNKNOWN";
     const showBlocker = rootBlocker !== "NONE" && rootBlocker !== "UNKNOWN";
-    // When the runtime is stopped the MM status endpoint has no runtime mode.
-    // Show the reported (saved/bot) mode explicitly instead of a bare UNKNOWN,
-    // while keeping RUNTIME MODE visible in the chip detail so the two are
-    // never conflated.
-    const runtimeModeKnown = !isProp && ["PAPER", "LIVE"].includes(status?.mode);
-    const reportedModeValue = modes.items.find((item) => item.label === "REPORTED MODE")?.value ?? null;
-    const modeSummary = isProp
-        ? "UNKNOWN"
-        : runtimeModeKnown
-            ? (modes.mismatch ? "不一致" : modes.items[0].value)
-            : (reportedModeValue ?? "未取得");
-    const modeDetail = runtimeModeKnown
-        ? modes.items.map((item) => `${item.label}: ${item.value}`).join(" / ")
-        : `RUNTIME MODE: ${status?.mode ?? "未取得"} / REPORTED（保存）: ${reportedModeValue ?? "未取得"}`;
+    const modeSummary = modes.mismatch ? "不一致" : modes.items[0].value;
 
     return (
         <section aria-label="MM CONTROL CENTER" className="mm-priority-status mm-control-center">
-            <div className="mm-control-center__sticky" aria-label="Compact MM status">
-                <strong className="mm-control-center__title">{tradingMode}</strong>
-                <ControlChip label="TRADING STATUS" value={tradingStatus} tone={toneFor(tradingStatus)} />
-                <ControlChip label="MM STATUS" value={mmStatus} tone={toneFor(mmStatus)} />
-                <ControlChip
-                    label="MODE"
-                    value={modeSummary}
-                    tone={runtimeModeKnown ? (modes.mismatch ? "warning" : toneFor(modeSummary)) : "warning"}
-                    detail={modeDetail}
-                />
-                <ControlChip label="ACCOUNT CAPITAL" value={capital} tone={runtimeCurrent && !isProp ? "safe" : "unknown"} />
-                <ControlChip label="ACTIVE RULES" value={activeRules.value} detail={activeRules.detail} />
-                <ControlChip label="ROOT BLOCKER" value={rootBlocker} tone={showBlocker ? "danger" : "unknown"} />
-            </div>
-            {isProp && (
-                <div className="mm-priority-status__blocker" data-tone="danger">
-                    <span>PROP CONTRACT</span>
-                    <strong>PROP_CONTRACT_AUTHORITY_NOT_CONNECTED</strong>
-                    <small>NORMALの状態・履歴・損益はPROPの実績として使いません。</small>
-                </div>
-            )}
-            <p className="mm-control-center__meaning">MM CONTROL CENTER（資金管理コントロール）。MM OFFはTRADING READYを意味しません。Execution Authorityを常に優先します。</p>
-            <details className="mm-control-center__details">
-                <summary>詳細状態（重複する内訳）</summary>
-            <dl className="mm-priority-status__grid">
-                <StatusItem detail="取引Runtimeの入口判定です。未接続のときはREADYにしません。" label="TRADING STATUS" value={tradingStatus} />
-                <StatusItem detail="保存済み設定です。Runtime適用済みONではありません。" label="MM STATUS" value={mmStatus} />
-                {modes.items.map((item) => (
-                    <StatusItem detail={item.detail} key={item.label} label={item.label} value={item.value} />
-                ))}
-                <StatusItem detail={runtimeCurrent && !isProp ? "CURRENT RUNTIME" : "未接続。実測値は表示しません"} label="ACCOUNT CAPITAL" value={capital} />
-                <StatusItem detail="保存値です。Runtimeの実測リスクとは分けて表示します。" label="RISK PER TRADE" value={value(risk.configured, risk.unit)} />
-                <StatusItem detail={activeRules.detail} label="ACTIVE MM RULES" value={activeRules.value} />
-                <StatusItem detail={daily.configured ? `LIMIT ${value(daily.configured, daily.unit)}` : "CURRENT LOSS IS NEVER INFERRED"} label="DAILY LOSS LIMIT" value={dailyCurrent} />
-                <StatusItem detail={drawdown.configured ? `LIMIT ${value(drawdown.configured, drawdown.unit)}` : "CURRENT / LIMIT IN OVERVIEW GAUGE"} label="MAXIMUM DRAWDOWN" value={drawdownCurrent} />
+            <dl className="mm-control-center__summary" aria-label="適用中の資金管理">
+                <SummaryCell label="現在のモード" displayValue={tradingMode} />
+                <SummaryCell label="取引状態" displayValue={plainTrading(tradingStatus)} />
+                <SummaryCell label="MM適用" displayValue={plainMm(mmStatus)} />
+                <SummaryCell label="資金" displayValue={capital} />
+                <SummaryCell label="有効ルール" displayValue={activeRules.value} />
+                <SummaryCell label="MODE" displayValue={modeSummary} />
             </dl>
+            {showBlocker && <p className="mm-control-center__warning" role="status">取引停止の原因があります。詳細は ROOT BLOCKER DETAILS を開いて確認できます。</p>}
+            <details className="mm-control-center__details">
+                <summary>PROFILE & RUNTIME DETAILS</summary>
+                <p className="mm-control-center__meaning">MM CONTROL CENTER（資金管理コントロール）。MM OFFはTRADING READYを意味しません。Execution Authorityを常に優先します。</p>
+                {isProp && (
+                    <div className="mm-priority-status__blocker" data-tone="danger">
+                        <span>PROP CONTRACT</span>
+                        <strong>PROP_CONTRACT_AUTHORITY_NOT_CONNECTED</strong>
+                        <small>NORMALの状態・履歴・損益はPROPの実績として使いません。</small>
+                    </div>
+                )}
+                <dl className="mm-priority-status__grid">
+                    <StatusItem detail="取引Runtimeの入口判定です。未接続のときはREADYにしません。" label="TRADING STATUS" value={tradingStatus} />
+                    <StatusItem detail="保存済み設定です。Runtime適用済みONではありません。" label="MM STATUS" value={mmStatus} />
+                    {modes.items.map((item) => (
+                        <StatusItem detail={item.detail} key={item.label} label={item.label} value={item.value} />
+                    ))}
+                    <StatusItem detail={runtimeCurrent && !isProp ? "CURRENT RUNTIME" : "未接続。実測値は表示しません"} label="ACCOUNT CAPITAL" value={capital} />
+                    <StatusItem detail="保存値です。Runtimeの実測リスクとは分けて表示します。" label="RISK PER TRADE" value={value(risk.configured, risk.unit)} />
+                    <StatusItem detail={activeRules.detail} label="ACTIVE MM RULES" value={activeRules.value} />
+                    <StatusItem detail={daily.configured ? `LIMIT ${value(daily.configured, daily.unit)}` : "CURRENT LOSS IS NEVER INFERRED"} label="DAILY LOSS LIMIT" value={dailyCurrent} />
+                    <StatusItem detail={drawdown.configured ? `LIMIT ${value(drawdown.configured, drawdown.unit)}` : "CURRENT / LIMIT IN OVERVIEW GAUGE"} label="MAXIMUM DRAWDOWN" value={drawdownCurrent} />
+                    <StatusItem detail="技術コードです。安全判定の無効化ではありません。" label="ACTIVE RULES" value={activeRules.value} />
+                </dl>
             </details>
-            {showBlocker && (
-                <div className="mm-priority-status__blocker" data-tone="danger">
+            <details className="mm-control-center__details">
+                <summary>ROOT BLOCKER DETAILS</summary>
+                <div className="mm-priority-status__blocker" data-tone={showBlocker ? "danger" : "unknown"}>
                     <span>ROOT BLOCKER（取引停止の原因）</span>
                     <strong>{rootBlocker}</strong>
                     <small>重大な停止理由です。技術コードの詳細はAuthority Detailsにあります。</small>
                 </div>
-            )}
+            </details>
         </section>
     );
 }

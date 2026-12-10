@@ -19,6 +19,13 @@ test("control center keeps the compact summary and folds repeated metrics", asyn
         assert.match(source, new RegExp(label));
     }
     assert.match(source, /mm-control-center__details/);
+    assert.match(source, /mm-control-center__summary/);
+    assert.match(source, /現在のモード/);
+    assert.doesNotMatch(source, /PROP保護：未適用/);
+    assert.doesNotMatch(source, /mm-control-center__sticky/);
+    const detailsAt = source.indexOf("<details");
+    const explanationAt = source.indexOf("MM OFFはTRADING READYを意味しません");
+    assert.ok(detailsAt >= 0 && explanationAt > detailsAt);
     assert.match(source, /runtimeCurrent && current\?\.entryPermission === "BLOCK"/);
 });
 

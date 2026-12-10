@@ -5469,3 +5469,54 @@
 .market-intelligence .mm-prop-scenario-tracks meter {
   width: 100%;
 }
+
+.market-intelligence .mm-control-center__summary,
+.mm-prop-runtime-status dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: var(--mi-space-2);
+    margin: 0;
+}
+
+.market-intelligence .mm-control-center__summary > div,
+.mm-prop-runtime-status dl > div {
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    gap: 0.2rem;
+    border: 1px solid var(--mi-border);
+    border-radius: var(--mi-radius-md);
+    padding: var(--mi-space-2) var(--mi-space-3);
+}
+
+.market-intelligence .mm-control-center__summary dt,
+.mm-prop-runtime-status dt {
+    color: var(--mi-text-muted);
+    font-size: 0.75rem;
+    line-height: 1.3;
+}
+
+.market-intelligence .mm-control-center__summary dd,
+.mm-prop-runtime-status dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+}
+
+.market-intelligence .mm-control-center__plain {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.market-intelligence .mm-control-center__warning {
+    margin: 0;
+    color: var(--mi-danger);
+}
+
+.mm-prop-runtime-status {
+    display: grid;
+    gap: 0.5rem;
+}
