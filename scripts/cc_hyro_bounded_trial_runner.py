@@ -45,6 +45,7 @@ from backend.money_management.loss_execution_integration import (
 )
 from backend.money_management.models import MoneyManagementConfig
 from backend.prop_trading.hyro_automation_service import HyroAutomationService
+from backend.prop_trading.hyro_state_paths import hyro_state_root_is_configured
 from backend.prop_trading.hyro_bounded_trial_runner import (
     AttemptJournal,
     BoundedTrialCoordinator,
@@ -164,6 +165,11 @@ class NormalBotManagerDriver:
         # sizing config instead of the always-allow stand-in.
         self._entry_guard = entry_guard or _allow_entry
         self._mm_config_provider = mm_config_provider or self._mm_config
+        # The engine-route journal must live outside the release directory so a
+        # release switch cannot erase an ambiguous attempt.  The owner must
+        # declare the shared root; the runner never falls back silently.
+        if not hyro_state_root_is_configured():
+            raise BoundedTrialError("HYRO_STATE_DIR_NOT_CONFIGURED")
         self.manager = BotManager()
         # Absent an independently confirmed capability set the driver stays
         # fail-closed: the shared-contract adapter rejects unprotected entries.

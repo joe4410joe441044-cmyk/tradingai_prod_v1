@@ -29,6 +29,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from typing import Any, Callable, Mapping
 
 JOURNAL_VERSION = 1
@@ -287,7 +288,8 @@ class HyroExecutionJournal:
             return {}
         except OSError:
             raise HyroExecutionJournalError("HYRO_JOURNAL_READ_FAILED") from None
-        if not os.path.isfile(path) or info.st_size > MAX_JOURNAL_BYTES:
+        # lstat does not follow a symlink: only a regular owner file is a marker.
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_JOURNAL_BYTES:
             raise HyroExecutionJournalError("HYRO_JOURNAL_READ_FAILED")
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -306,6 +308,9 @@ class HyroExecutionJournal:
             raise HyroExecutionJournalError("HYRO_JOURNAL_READ_FAILED") from None
         for path in paths:
             try:
+                info = os.lstat(path)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_JOURNAL_BYTES:
+                    raise ValueError("unsafe journal marker")
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 # A corrupt marker is itself an unresolved execution.

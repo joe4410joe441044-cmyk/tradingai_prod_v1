@@ -208,3 +208,20 @@ def test_journal_reports_none_and_glob_for_restart_scan(tmp_path):
     start(value)
     assert len(value.entries()) == 1
     assert len(list((tmp_path / "journal").glob(JOURNAL_GLOB))) == 1
+
+
+def test_symlinked_marker_is_not_trusted(tmp_path):
+    value = journal(tmp_path)
+    directory = tmp_path / "journal"
+    directory.mkdir(mode=0o700)
+    target = tmp_path / "outside.json"
+    target.write_text(
+        json.dumps({"binding": BINDING, "phase": PHASE_RESULT_RECORDED,
+                    "orderAccepted": True, "fillState": "CONFIRMED"}),
+        encoding="utf-8",
+    )
+    (directory / "cc_hyro_exec_hyro-abc_send_attempt.json").symlink_to(target)
+    with pytest.raises(HyroExecutionJournalError):
+        value.read("hyro-abc")
+    # entries() treats the unsafe link as an unresolved corrupt marker.
+    assert value.blocker(binding=BINDING) is not None

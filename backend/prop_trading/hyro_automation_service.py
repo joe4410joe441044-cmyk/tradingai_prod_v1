@@ -28,7 +28,10 @@ from backend.execution.hyro_mcp_trading_adapter import (
     HyroTradingConfig,
     HyroTradingError,
 )
-from backend.prop_trading.hyro_state_paths import hyro_state_root
+from backend.prop_trading.hyro_state_paths import (
+    hyro_state_root,
+    hyro_state_root_is_configured,
+)
 from backend.prop_trading.hyro_execution_journal import HyroExecutionJournal
 
 
@@ -60,9 +63,19 @@ class HyroAutomationService:
         self._capabilities = capabilities
         # Durable pre-send journal for the BOT/MANUAL engine route.  It is a
         # different directory from the bounded trial runner's markers so the
-        # two runs never share an execution record by accident.
-        self._journal = journal or HyroExecutionJournal(
-            hyro_state_root() / "hyro_execution"
+        # two runs never share an execution record by accident.  A
+        # repository-relative root is not durable across a release switch, so
+        # the journal is left unconfigured there and ``start`` refuses.
+        if journal is not None:
+            self._journal = journal
+        elif hyro_state_root_is_configured():
+            self._journal = HyroExecutionJournal(
+                hyro_state_root() / "hyro_execution"
+            )
+        else:
+            self._journal = None
+        self._journal_root = (
+            str(self._journal.directory) if self._journal is not None else None
         )
         self._last_reconciliation: dict[str, Any] | None = None
         self._bound_manager = None
@@ -100,9 +113,12 @@ class HyroAutomationService:
             unresolved = 0
             journal_state = "UNAVAILABLE"
             if self._journal is not None:
+                journal_state = "ENABLED"
+            else:
+                journal_state = "UNCONFIGURED"
+            if self._journal is not None:
                 try:
                     unresolved = len(self._journal.unresolved_entries())
-                    journal_state = "ENABLED"
                 except Exception:
                     journal_state = "UNREADABLE"
                     unresolved = -1
@@ -113,6 +129,7 @@ class HyroAutomationService:
                 "browserOrderSubmissionAllowed": False,
                 "fillReconciliationStatus": "UNCONFIRMED_OUTPUT_CONTRACT",
                 "persistentJournal": journal_state,
+                "journalRoot": self._journal_root,
                 "unresolvedExecutionCount": unresolved,
                 "reconciliationStatus": (
                     "UNRESOLVED_PRIOR_EXECUTION"
@@ -171,6 +188,11 @@ class HyroAutomationService:
         with self._lock:
             if self._bound_manager is not None:
                 return self.status()
+            # Execution entry requires a durable, release-independent journal.
+            # A repository-relative fallback would be abandoned by a release
+            # switch and could resend an ambiguous order, so it is refused.
+            if self._journal is None:
+                raise HyroTradingError("HYRO_EXECUTION_JOURNAL_UNCONFIGURED")
             # M1: the API /start ingress must not reopen a run while a prior
             # execution is still unresolved.  The coordinator already enforces
             # this; adding it here closes the direct-adapter/service ingress.

@@ -19,6 +19,12 @@ TRIAL, STAGE = "trial-fixture", "stage-fixture"
 EXEC_TEST_ID = "hyro-exec-test-0001"
 
 
+@pytest.fixture(autouse=True)
+def _isolated_hyro_state(tmp_path, monkeypatch):
+    """Never leave a durable journal marker in the worktree."""
+    monkeypatch.setenv("TRADINGAI_HYRO_STATE_DIR", str(tmp_path / "hyro-state"))
+
+
 def confirmed_capabilities():
     """Confirmed capabilities so the real-driver test exercises the send path.
 

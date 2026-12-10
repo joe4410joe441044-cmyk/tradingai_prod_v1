@@ -36,6 +36,12 @@ STAGE = "stage-secret-value"
 NOW = datetime(2026, 12, 6, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_hyro_state(tmp_path, monkeypatch):
+    """Never leave a durable journal marker in the worktree."""
+    monkeypatch.setenv("TRADINGAI_HYRO_STATE_DIR", str(tmp_path / "hyro-state"))
+
+
 def descriptor(name, required, *, trade):
     return SimpleNamespace(
         name=name,

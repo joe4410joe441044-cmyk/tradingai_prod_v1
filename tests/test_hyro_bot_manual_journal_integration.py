@@ -56,6 +56,12 @@ SYMBOL = "BTCUSDT"
 TRIAL = "trial-public-id-fixture"
 NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
 
+
+@pytest.fixture(autouse=True)
+def _isolated_hyro_state(tmp_path, monkeypatch):
+    """Never leave a durable journal marker in the worktree."""
+    monkeypatch.setenv("TRADINGAI_HYRO_STATE_DIR", str(tmp_path / "hyro-state"))
+
 TOOLS = (
     SimpleNamespace(name="get_challenge", description="read only", input_schema={"type": "object", "required": ["challengePublicId"], "properties": {}}),
     SimpleNamespace(name="get_stage_metrics", description="read only", input_schema={"type": "object", "required": ["stagePublicId"], "properties": {}}),
@@ -461,3 +467,20 @@ def test_service_reports_journal_unavailable_without_writing(tmp_path):
     assert status["unresolvedExecutionCount"] == 0
     assert status["reconciliationStatus"] == "NO_UNRESOLVED_EXECUTION"
     assert not (tmp_path / "journal").exists()
+
+
+def test_start_refuses_a_repository_relative_journal_root(monkeypatch):
+    """A release-relative state root cannot be the durable execution journal."""
+
+    from backend.execution.hyro_mcp_trading_adapter import HyroTradingError
+
+    monkeypatch.delenv("TRADINGAI_HYRO_STATE_DIR", raising=False)
+    service = HyroAutomationService(
+        config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", TRIAL),
+    )
+    status = service.status()
+    assert status["persistentJournal"] == "UNCONFIGURED"
+    assert status["journalRoot"] is None
+    with pytest.raises(HyroTradingError) as raised:
+        service.start(manager=SimpleNamespace())
+    assert raised.value.safe_code == "HYRO_EXECUTION_JOURNAL_UNCONFIGURED"

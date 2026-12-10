@@ -37,4 +37,21 @@ def hyro_state_root() -> Path:
     return _DEFAULT_STATE_DIR
 
 
-__all__ = ["HYRO_STATE_DIR_ENV", "hyro_state_root"]
+def hyro_state_root_is_configured() -> bool:
+    """True only when an absolute shared root is explicitly configured.
+
+    The default below is repository-relative, which is fine for read-only
+    projections and tests but must never be treated as a durable execution
+    journal: a release switch would abandon it.  Execution entry therefore
+    requires this to be True.
+    """
+
+    raw = os.environ.get(HYRO_STATE_DIR_ENV)
+    return bool(raw) and Path(raw).is_absolute()
+
+
+__all__ = [
+    "HYRO_STATE_DIR_ENV",
+    "hyro_state_root",
+    "hyro_state_root_is_configured",
+]
