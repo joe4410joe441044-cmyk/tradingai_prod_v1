@@ -104,13 +104,6 @@ export default function MoneyManagementPriorityStatus({
                 <SummaryCell label="有効ルール" displayValue={activeRules.value} />
                 <SummaryCell label="MODE" displayValue={modeSummary} />
             </dl>
-            {isProp && (
-                <ul className="mm-control-center__plain" aria-label="PROP保護の要約">
-                    <li>PROP保護：未適用</li>
-                    <li>Runtime：未接続</li>
-                    <li>契約確認：未確認</li>
-                </ul>
-            )}
             {showBlocker && <p className="mm-control-center__warning" role="status">取引停止の原因があります。詳細は ROOT BLOCKER DETAILS を開いて確認できます。</p>}
             <details className="mm-control-center__details">
                 <summary>PROFILE & RUNTIME DETAILS</summary>
