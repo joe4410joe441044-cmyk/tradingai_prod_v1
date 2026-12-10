@@ -13,7 +13,7 @@ export default function InternalPaperAuthorityStrip({ botStatus = {} }) {
     const paperProtection = DISPLAY_STATES.includes(paperCandidate) ? paperCandidate : "NOT_APPLIED";
 
     return (
-        <section className="semantic-card as-card clear" data-testid="internal-paper-authority">
+        <section className="semantic-card as-card clear internal-paper-authority" data-testid="internal-paper-authority">
             <header>
                 <span>Runtime authority（実行権限）</span>
                 <strong>内部PAPERはHyroTrader口座ではありません</strong>

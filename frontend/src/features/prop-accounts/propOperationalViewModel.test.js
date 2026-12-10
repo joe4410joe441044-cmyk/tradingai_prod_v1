@@ -298,3 +298,49 @@ test("UNLINKED configuration is not reported as a bound account", () => {
     });
     assert.equal(view.tradingAccount.configuredAccountId, null);
 });
+
+test("a FLAT claim is never presented as confirmed while conditional orders are unconfirmed", () => {
+    const unconfirmed = buildPropOperationalView({
+        statusModel: statusModelFixture({
+            challenge: { flatClaim: "FLAT_CONFIRMED", conditionalOrdersCompleteness: "UNCONFIRMED" },
+        }),
+    });
+    assert.equal(unconfirmed.positionOrders.flatIsAbsolute, false);
+    assert.match(unconfirmed.positionOrders.flatClaim, /断定しません/);
+    assert.doesNotMatch(unconfirmed.positionOrders.flatClaim, /^FLAT確認済み/);
+
+    const confirmed = buildPropOperationalView({
+        statusModel: statusModelFixture({
+            challenge: { flatClaim: "FLAT_CONFIRMED", conditionalOrdersCompleteness: "COMPLETE" },
+        }),
+    });
+    assert.equal(confirmed.positionOrders.flatIsAbsolute, true);
+    assert.match(confirmed.positionOrders.flatClaim, /^FLAT確認済み/);
+
+    const absent = buildPropOperationalView({
+        statusModel: statusModelFixture({
+            challenge: { flatClaim: "UNKNOWN", conditionalOrdersCompleteness: "UNCONFIRMED" },
+        }),
+    });
+    assert.equal(absent.positionOrders.flatClaim, "FLAT未確認");
+});
+
+test("manual gate checks expose readable labels and a collapsed summary", () => {
+    const view = buildPropOperationalView({
+        statusModel: statusModelFixture(),
+        automation: {
+            manualEntry: {
+                available: false,
+                grantsAuthority: false,
+                blockers: ["HYRO_ENTRY_UNPROTECTED"],
+                checks: [
+                    { name: "orderProtection", state: "BLOCKED", code: "HYRO_ENTRY_UNPROTECTED" },
+                    { name: "availableMargin", state: "READY", code: null },
+                ],
+            },
+        },
+    });
+    const manual = view.executionControl.manual;
+    assert.equal(manual.checks[0].label, "注文保護（TP/SL）");
+    assert.match(manual.checksSummary, /共通安全ゲート 1\/8 項目READY/);
+});

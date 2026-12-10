@@ -1,0 +1,86 @@
+/* Runtime authority strip (Dashboard / Account Status).
+ *
+ * The strip used the shared `semantic-card as-card` class names, but those
+ * rules are scoped to `.account-runtime-overview` / `.account-status-page`.
+ * On the Dashboard the strip therefore fell back to user-agent defaults:
+ * `display: block`, `gap: normal`, no border and no padding, which collapsed
+ * the five authority rows into an unreadable column. These base rules apply
+ * wherever the strip is rendered. They are deliberately low-specificity so a
+ * page-scoped refinement can still override them.
+ */
+
+.internal-paper-authority {
+    display: block;
+    margin: 0 0 var(--mi-space-3, 12px);
+    padding: var(--mi-space-3, 12px) var(--mi-space-4, 16px);
+    border: 1px solid var(--semantic-card-border, var(--mi-border-strong, #33445e));
+    border-radius: var(--mi-radius-lg, 12px);
+    background: var(--semantic-card-bg, rgba(8, 14, 24, 0.6));
+}
+
+.internal-paper-authority > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--mi-space-1, 4px) var(--mi-space-3, 12px);
+    margin-bottom: var(--mi-space-2, 8px);
+}
+
+.internal-paper-authority > header > span {
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--mi-text-muted, #9badc6);
+}
+
+.internal-paper-authority > header > strong {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--mi-text, #e7edf7);
+}
+
+.internal-paper-authority > dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: var(--mi-space-2, 8px) var(--mi-space-3, 12px);
+    margin: 0;
+}
+
+.internal-paper-authority > dl > div {
+    min-width: 0;
+    padding: var(--mi-space-2, 8px) var(--mi-space-3, 12px);
+    border: 1px solid var(--mi-border-soft, rgba(87, 184, 255, 0.18));
+    border-radius: var(--mi-radius-md, 8px);
+    background: var(--mi-surface-raised, #111a29);
+}
+
+.internal-paper-authority dt {
+    margin: 0 0 2px;
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--mi-text-muted, #9badc6);
+}
+
+.internal-paper-authority dd {
+    margin: 0;
+    font-family: var(--mi-font-mono, monospace);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    color: var(--mi-text, #e7edf7);
+}
+
+.internal-paper-authority dd[data-trading-mode="PAPER"] {
+    color: var(--mi-accent, #57b8ff);
+}
+
+.internal-paper-authority dd[data-paper-protection="ACTIVE"] {
+    color: var(--mi-success, #4fd48a);
+}
+
+.internal-paper-authority > p {
+    margin: var(--mi-space-2, 8px) 0 0;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--mi-text-muted, #9badc6);
+}

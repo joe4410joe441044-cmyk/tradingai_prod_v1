@@ -100,11 +100,13 @@ function TradingAccount({ account, onSelectAccount, onOpenAccountStatus }) {
                 </>
             )}
 
-            <div className="prop-op-actions">
-                <button type="button" className="prop-op-button prop-op-button--secondary" onClick={onOpenAccountStatus}>
-                    ACCOUNT STATUS を開く
-                </button>
-            </div>
+            {account.emptyState ? null : (
+                <div className="prop-op-actions">
+                    <button type="button" className="prop-op-button prop-op-button--secondary" onClick={onOpenAccountStatus}>
+                        ACCOUNT STATUS を開く
+                    </button>
+                </div>
+            )}
         </section>
     );
 }
@@ -289,14 +291,19 @@ function ExecutionControl({ control, onStartBot, onStopBot, pending, error }) {
                     ))}
                 </div>
                 {control.manual.checks?.length ? (
-                    <ul className="prop-op-checklist" data-testid="prop-manual-checks">
-                        {control.manual.checks.map((check) => (
-                            <li key={check.name} data-state={check.state}>
-                                {check.name}: {check.state}
-                                {check.code ? ` (${check.code})` : ""}
-                            </li>
-                        ))}
-                    </ul>
+                    <details className="prop-op-details" data-testid="prop-manual-checks-details">
+                        <summary data-testid="prop-manual-checks-summary">
+                            {control.manual.checksSummary}
+                        </summary>
+                        <ul className="prop-op-checklist" data-testid="prop-manual-checks">
+                            {control.manual.checks.map((check) => (
+                                <li key={check.name} data-state={check.state} title={check.code || undefined}>
+                                    {check.label}: {check.state}
+                                    {check.code ? ` (${check.code})` : ""}
+                                </li>
+                            ))}
+                        </ul>
+                    </details>
                 ) : null}
                 <p className="prop-op-blocker" data-testid="prop-manual-blocker">
                     {control.manual.available ? control.manual.stateText : control.manual.reason}
@@ -347,6 +354,7 @@ function PositionOrders({ position }) {
                 <Row label="建玉数" value={position.positionsCount} state={PROP_OP_STATE.UNKNOWN} />
                 <Row label="通常注文数" value={position.openOrdersCount} state={PROP_OP_STATE.UNKNOWN} />
                 <Row label="条件注文取得" value={position.conditionalOrdersCompleteness} state={position.flatIsAbsolute ? PROP_OP_STATE.READY : PROP_OP_STATE.UNAVAILABLE} />
+                <Row label="FLAT主張" value={position.flatClaim} state={position.flatIsAbsolute ? PROP_OP_STATE.READY : PROP_OP_STATE.UNAVAILABLE} />
                 <Row label="未解決注文" value={position.pendingOrder} state={PROP_OP_STATE.UNKNOWN} />
             </dl>
             <p className="prop-op-muted" data-testid="prop-position-note">{position.note}</p>

@@ -132,6 +132,9 @@ test("empty registry renders the registration empty state", async () => {
     }));
     assert.match(html, /prop-account-empty/);
     assert.match(html, /ACCOUNT STATUS で口座を登録/);
+    // The empty state carries its own call to action; the footer action must
+    // not render a second, identical button.
+    assert.equal(html.split("ACCOUNT STATUS を開く").length - 1, 1);
 });
 
 test("trading cycle shows NOT_REACHED while stopped", async () => {

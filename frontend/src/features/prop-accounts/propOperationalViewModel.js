@@ -30,6 +30,19 @@ const UNKNOWN = PROP_OP_STATE.UNKNOWN;
 const UNAVAILABLE = PROP_OP_STATE.UNAVAILABLE;
 const HISTORICAL = PROP_OP_STATE.HISTORICAL;
 
+/* The eight shared BOT/MANUAL gate names are backend contract keys. The
+   dashboard shows a readable label and keeps the key in the tooltip. */
+export const MANUAL_CHECK_LABELS = Object.freeze({
+    automationRoute: "実行経路",
+    accountIdentity: "口座Identity",
+    executionControl: "実行制御",
+    orderProtection: "注文保護（TP/SL）",
+    availableMargin: "利用可能証拠金",
+    instrumentEligibility: "銘柄適格性",
+    propRules: "PROP規則",
+    executionJournal: "実行Journal",
+});
+
 const text = (value, fallback = UNAVAILABLE) => {
     if (value === null || value === undefined) return fallback;
     const normalized = String(value).trim();
@@ -315,6 +328,7 @@ function buildExecutionControl({ automation, botStatus, capabilityConfirmed = fa
     const manualChecks = Array.isArray(manualEntry.checks)
         ? manualEntry.checks.map((check) => ({
             name: text(check?.name, UNKNOWN),
+            label: MANUAL_CHECK_LABELS[text(check?.name, "")] || text(check?.name, UNKNOWN),
             state: text(check?.state, UNKNOWN),
             code: text(check?.code, null),
         }))
@@ -343,6 +357,12 @@ function buildExecutionControl({ automation, botStatus, capabilityConfirmed = fa
         && manualBlockers.length === 0
         && manualEntry.grantsAuthority === false
         && capabilityConfirmed === true;
+    const manualReadyCount = manualRequiredChecks.filter(
+        (name) => manualCheckStates.get(name) === "READY",
+    ).length;
+    const manualChecksSummary = manualChecks.length
+        ? `共通安全ゲート ${manualReadyCount}/${manualRequiredChecks.length} 項目READY — 未確認項目が残るためMANUALは無効`
+        : "共通安全ゲート: 未確認";
     return {
         bot: {
             running,
@@ -367,6 +387,7 @@ function buildExecutionControl({ automation, botStatus, capabilityConfirmed = fa
                 : "PROP MANUAL注文経路は共通安全ゲートの未確認項目があるため無効（資金管理・契約制約・保護・実行Journalを迂回させない）",
             blockers: manualBlockers,
             checks: manualChecks,
+            checksSummary: manualChecksSummary,
             grantsAuthority: false,
             actions: ["BUY / LONG", "SELL / SHORT", "POSITION SIZE", "ORDER CONFIRM", "CLOSE", "CANCEL"],
         },
@@ -387,7 +408,15 @@ function buildPositionOrders({ statusModel, botStatus }) {
     const challenge = statusModel?.challenge ?? null;
     const position = statusModel?.position ?? null;
     const conditional = text(challenge?.conditionalOrdersCompleteness, "UNAVAILABLE");
-    const flatClaim = text(challenge?.flatClaim, "UNAVAILABLE");
+    const flatClaimRaw = text(challenge?.flatClaim, "UNAVAILABLE");
+    const flatIsAbsolute = conditional === "COMPLETE";
+    // Never render a FLAT claim as established while conditional orders (or the
+    // order read) are unconfirmed.
+    const flatDisplay = flatClaimRaw !== "FLAT_CONFIRMED"
+        ? "FLAT未確認"
+        : flatIsAbsolute
+            ? "FLAT確認済み（観測時点・条件注文も取得済み）"
+            : "FLAT主張あり（条件注文未確認のため断定しません）";
     return {
         positionState: text(position?.state ?? position?.positionState, UNKNOWN),
         quantity: text(position?.quantity ?? position?.qty, UNAVAILABLE),
@@ -397,9 +426,10 @@ function buildPositionOrders({ statusModel, botStatus }) {
         positionsCount: text(challenge?.positionsCount?.value, UNAVAILABLE),
         openOrdersCompleteness: text(challenge?.openOrdersCompleteness, "UNAVAILABLE"),
         conditionalOrdersCompleteness: conditional,
-        flatClaim,
+        flatClaim: flatDisplay,
+        flatClaimRaw,
         // A FLAT claim is only absolute when conditional orders were confirmed.
-        flatIsAbsolute: conditional === "COMPLETE",
+        flatIsAbsolute,
         note: conditional === "COMPLETE"
             ? "通常注文・条件注文ともに取得済み。"
             : "条件注文が未確認のため、完全なFLATとは断定しません。",
