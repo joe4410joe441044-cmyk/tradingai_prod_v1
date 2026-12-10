@@ -23,6 +23,24 @@ class Service:
         self.value.update(runtimeState="STOPPED", newOrderAllowed=False)
         return self.status()
 
+    def manual_entry_readiness(self):
+        return {
+            "available": False,
+            "grantsAuthority": False,
+            "checks": [{"name": "availableMargin", "state": "BLOCKED", "code": "HYRO_AVAILABLE_MARGIN_UNCONFIRMED"}],
+            "blockers": ["HYRO_AVAILABLE_MARGIN_UNCONFIRMED"],
+        }
+
+    def reconcile(self):
+        return {
+            "ok": True,
+            "reconciliation": {
+                "status": "UNRESOLVED",
+                "unresolvedCount": 0,
+                "entries": [],
+            },
+        }
+
 
 def app(service):
     subject = FastAPI()
@@ -44,7 +62,28 @@ def test_status_is_read_only_and_browser_has_no_order_submission_route():
     response = client.get("/api/prop-accounts/hyro-automation/status")
     assert response.status_code == 200
     assert response.json()["automation"]["browserOrderSubmissionAllowed"] is False
+    assert response.json()["manualEntry"]["grantsAuthority"] is False
+    assert response.json()["manualEntry"]["available"] is False
     assert client.post("/api/prop-accounts/hyro-automation/order").status_code == 404
+    readiness = client.get("/api/prop-accounts/hyro-automation/manual-readiness")
+    assert readiness.status_code == 200
+    assert readiness.json()["manualEntry"]["available"] is False
+
+
+def test_reconcile_is_same_origin_and_never_a_send_route():
+    service = Service()
+    client = TestClient(app(service), base_url="http://testserver")
+    rejected = client.post(
+        "/api/prop-accounts/hyro-automation/reconcile",
+        headers={"origin": "https://attacker.invalid"},
+    )
+    assert rejected.status_code == 403
+    accepted = client.post(
+        "/api/prop-accounts/hyro-automation/reconcile",
+        headers={"origin": "http://testserver"},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["reconciliation"]["unresolvedCount"] == 0
 
 
 def test_mutations_require_same_origin_and_stop_revokes_new_order_authority():

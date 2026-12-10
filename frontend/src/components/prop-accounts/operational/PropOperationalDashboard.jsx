@@ -288,7 +288,19 @@ function ExecutionControl({ control, onStartBot, onStopBot, pending, error }) {
                         </button>
                     ))}
                 </div>
-                <p className="prop-op-blocker" data-testid="prop-manual-blocker">{control.manual.reason}</p>
+                {control.manual.checks?.length ? (
+                    <ul className="prop-op-checklist" data-testid="prop-manual-checks">
+                        {control.manual.checks.map((check) => (
+                            <li key={check.name} data-state={check.state}>
+                                {check.name}: {check.state}
+                                {check.code ? ` (${check.code})` : ""}
+                            </li>
+                        ))}
+                    </ul>
+                ) : null}
+                <p className="prop-op-blocker" data-testid="prop-manual-blocker">
+                    {control.manual.available ? control.manual.stateText : control.manual.reason}
+                </p>
             </div>
 
             <dl className="prop-op-grid prop-op-grid--tight">

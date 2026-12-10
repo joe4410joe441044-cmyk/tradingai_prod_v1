@@ -115,7 +115,7 @@ test("manual controls are rendered disabled with a reason", async () => {
     const html = renderToStaticMarkup(createElement(Dashboard, { view: view() }));
     assert.match(html, /prop-manual-buy/);
     assert.match(html, /prop-manual-blocker/);
-    assert.match(html, /未成立/);
+    assert.match(html, /共通安全ゲート/);
 });
 
 test("historical observation is labelled and the FLAT caveat is present", async () => {

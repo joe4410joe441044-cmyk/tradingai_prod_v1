@@ -174,7 +174,48 @@ test("MANUAL is unavailable until a verified PROP manual path exists", () => {
         statusModel: statusModelFixture(),
     });
     assert.equal(view.executionControl.manual.available, false);
-    assert.match(view.executionControl.manual.reason, /未成立/);
+    assert.match(view.executionControl.manual.reason, /共通安全ゲート/);
+});
+
+test("MANUAL mirrors the backend readiness projection and never self-authorizes", () => {
+    const blocked = buildPropOperationalView({
+        registryAccounts: registryFixture(),
+        selectedAccountId: "acc_1",
+        statusModel: statusModelFixture(),
+        automation: {
+            manualEntry: {
+                available: false,
+                grantsAuthority: false,
+                checks: [
+                    { name: "availableMargin", state: "BLOCKED", code: "HYRO_AVAILABLE_MARGIN_UNCONFIRMED" },
+                    { name: "propRules", state: "UNCONFIRMED", code: "HYRO_PROP_RULES_UNCONFIRMED" },
+                ],
+                blockers: ["HYRO_AVAILABLE_MARGIN_UNCONFIRMED", "HYRO_PROP_RULES_UNCONFIRMED"],
+            },
+        },
+        capabilityConfirmed: true,
+    });
+    assert.equal(blocked.executionControl.manual.available, false);
+    assert.deepEqual(
+        blocked.executionControl.manual.blockers,
+        ["HYRO_AVAILABLE_MARGIN_UNCONFIRMED", "HYRO_PROP_RULES_UNCONFIRMED"],
+    );
+    assert.equal(blocked.executionControl.manual.checks.length, 2);
+    assert.equal(blocked.executionControl.manual.grantsAuthority, false);
+
+    // Even a backend that claims availability cannot grant authority through
+    // the view model, and an unconfirmed capability still blocks.
+    const declared = buildPropOperationalView({
+        registryAccounts: registryFixture(),
+        selectedAccountId: "acc_1",
+        statusModel: statusModelFixture(),
+        automation: {
+            manualEntry: { available: true, grantsAuthority: true, blockers: [], checks: [] },
+        },
+        capabilityConfirmed: true,
+    });
+    assert.equal(declared.executionControl.manual.available, false);
+    assert.equal(declared.executionControl.manual.grantsAuthority, false);
 });
 
 test("BOT start stays blocked while the bot manager is unbound", () => {

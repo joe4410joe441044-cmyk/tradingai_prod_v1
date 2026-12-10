@@ -22,6 +22,7 @@ import {
     startPropAutomation,
     stopPropAutomation,
 } from "../../features/prop-accounts/propOperationalApi.js";
+import { validateManualEntryReadiness } from "../../features/prop-accounts/hyroAutomationApi.js";
 import PropOperationalDashboard from "./operational/PropOperationalDashboard.jsx";
 
 const EMPTY = Object.freeze({
@@ -87,7 +88,12 @@ export default function PropOperationalSurface({ onOpenAccountStatus = () => {} 
             context: null,
             propStatus: stored,
             propConfiguration: configurationResult.ok ? configurationResult.data?.configuration ?? null : null,
-            automation: automation.ok ? automation.data?.automation ?? null : null,
+            automation: automation.ok
+                ? {
+                    ...(automation.data?.automation ?? {}),
+                    manualEntry: validateManualEntryReadiness(automation.data?.manualEntry),
+                }
+                : null,
             savedSnapshotModel: snapshot?.ok ? snapshot.snapshot : null,
             observationReadModel: observation?.ok ? observation.readModel : null,
             botStatus: bot,
@@ -155,7 +161,15 @@ export default function PropOperationalSurface({ onOpenAccountStatus = () => {} 
             }
             const refreshed = await fetchAutomationStatus();
             if (refreshed.ok) {
-                setData((current) => ({ ...current, automation: refreshed.data?.automation ?? current.automation }));
+                setData((current) => ({
+                    ...current,
+                    automation: refreshed.data?.automation
+                        ? {
+                            ...(refreshed.data.automation),
+                            manualEntry: validateManualEntryReadiness(refreshed.data?.manualEntry),
+                        }
+                        : current.automation,
+                }));
             }
         } finally {
             setBotPending(false);

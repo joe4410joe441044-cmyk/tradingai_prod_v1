@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { validateHyroAutomationStatus } from "./hyroAutomationApi.js";
+import { validateHyroAutomationStatus, validateManualEntryReadiness } from "./hyroAutomationApi.js";
 
 const status = () => ({
     runtimeState: "STOPPED",
@@ -56,4 +56,34 @@ test("automation status rejects unknown blockers and unconfirmed-contract drift"
     assert.equal(validateHyroAutomationStatus({ ...status(), blockers: "none" }), null);
     assert.equal(validateHyroAutomationStatus({ ...status(), fillReconciliationStatus: undefined }), null);
     assert.equal(validateHyroAutomationStatus({ ...status(), trialRulesState: undefined }), null);
+});
+
+test("manual readiness is validated and can never self-grant authority", () => {
+    const projection = {
+        available: false,
+        grantsAuthority: true,
+        checks: [
+            { name: "availableMargin", state: "BLOCKED", code: "HYRO_AVAILABLE_MARGIN_UNCONFIRMED" },
+            { name: "propRules", state: "UNCONFIRMED", code: "HYRO_PROP_RULES_UNCONFIRMED" },
+            { name: "unexpectedCheck", state: "READY", code: null },
+        ],
+        blockers: ["HYRO_AVAILABLE_MARGIN_UNCONFIRMED", "HYRO_PROP_RULES_UNCONFIRMED"],
+    };
+    const accepted = validateManualEntryReadiness(projection);
+    assert.equal(accepted.available, false);
+    assert.equal(accepted.grantsAuthority, false);
+    assert.equal(accepted.checks.length, 2);
+    assert.equal(Object.isFrozen(accepted.blockers), true);
+    assert.deepEqual(
+        accepted.blockers,
+        ["HYRO_AVAILABLE_MARGIN_UNCONFIRMED", "HYRO_PROP_RULES_UNCONFIRMED"],
+    );
+});
+
+test("manual readiness rejects malformed or missing projections", () => {
+    assert.equal(validateManualEntryReadiness(null), null);
+    assert.equal(validateManualEntryReadiness([]), null);
+    assert.equal(validateManualEntryReadiness({ available: "yes", checks: [], blockers: [] }), null);
+    assert.equal(validateManualEntryReadiness({ available: false, checks: {}, blockers: [] }), null);
+    assert.equal(validateManualEntryReadiness({ available: false, checks: [], blockers: "none" }), null);
 });

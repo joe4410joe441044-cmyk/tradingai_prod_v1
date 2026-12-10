@@ -29,6 +29,7 @@ from backend.execution.hyro_mcp_trading_adapter import (
     HyroTradingError,
 )
 from backend.prop_trading.hyro_state_paths import hyro_state_root
+from backend.prop_trading.hyro_execution_journal import HyroExecutionJournal
 
 
 HYRO_AUTOMATION_ACCOUNT_ID = "acc_20000000000040008000000000000002"
@@ -48,6 +49,7 @@ class HyroAutomationService:
         adapter: HyroMcpTradingAdapter | None = None,
         config: HyroTradingConfig | None = None,
         capabilities: AdapterCapabilities | None = None,
+        journal: HyroExecutionJournal | None = None,
     ) -> None:
         self._config = config or HyroTradingConfig.from_environment()
         self._adapter = adapter or HyroMcpTradingAdapter(config=self._config)
@@ -56,6 +58,13 @@ class HyroAutomationService:
         # fail-closed: the shared-contract adapter it builds rejects new
         # entries at the final send boundary.
         self._capabilities = capabilities
+        # Durable pre-send journal for the BOT/MANUAL engine route.  It is a
+        # different directory from the bounded trial runner's markers so the
+        # two runs never share an execution record by accident.
+        self._journal = journal or HyroExecutionJournal(
+            hyro_state_root() / "hyro_execution"
+        )
+        self._last_reconciliation: dict[str, Any] | None = None
         self._bound_manager = None
         self._bound_engine = None
         self._bound_sink = None
@@ -88,12 +97,29 @@ class HyroAutomationService:
             result = self._adapter.status()
             manager = self._bound_manager
             from backend.runtime.governance_runtime import governance_state
+            unresolved = 0
+            journal_state = "UNAVAILABLE"
+            if self._journal is not None:
+                try:
+                    unresolved = len(self._journal.unresolved_entries())
+                    journal_state = "ENABLED"
+                except Exception:
+                    journal_state = "UNREADABLE"
+                    unresolved = -1
             return {
                 **result,
                 "configured": self._config.ready,
                 "automationEnabled": self._config.enabled,
                 "browserOrderSubmissionAllowed": False,
                 "fillReconciliationStatus": "UNCONFIRMED_OUTPUT_CONTRACT",
+                "persistentJournal": journal_state,
+                "unresolvedExecutionCount": unresolved,
+                "reconciliationStatus": (
+                    "UNRESOLVED_PRIOR_EXECUTION"
+                    if unresolved
+                    else "NO_UNRESOLVED_EXECUTION"
+                ),
+                "lastReconciliation": self._last_reconciliation,
                 "botManagerBinding": "BOUND" if manager is not None else "UNBOUND",
                 "botLifecycleState": str(getattr(manager, "lifecycle_state", "UNBOUND")),
                 "botLoopState": str(getattr(manager, "loop_state", "UNBOUND")),
@@ -107,6 +133,36 @@ class HyroAutomationService:
                     else "DISABLED"
                 ),
             }
+
+    def reconcile(
+        self,
+        reader: Any = None,
+    ) -> dict[str, Any]:
+        """Read-only reconciliation of ambiguous prior submissions.
+
+        No venue reader is configured by default, so this reports
+        ``RECONCILIATION_READER_UNAVAILABLE`` and leaves every marker
+        unresolved.  It never sends, cancels, or closes an order.
+        """
+
+        with self._lock:
+            trial_id = self._config.trial_public_id
+            binding = None
+            if isinstance(trial_id, str) and trial_id.strip():
+                from backend.prop_trading.hyro_bounded_trial_runner import (
+                    target_binding_key,
+                )
+                binding = target_binding_key(trial_id)
+            try:
+                report = self._journal.reconcile(reader, binding=binding)
+            except Exception:
+                return {
+                    "ok": False,
+                    "error": {"code": "HYRO_JOURNAL_UNREADABLE"},
+                }
+            payload = report.as_dict()
+            self._last_reconciliation = payload
+            return {"ok": True, "reconciliation": payload}
 
     def start(
         self, *, manager: object | None = None,
@@ -130,6 +186,20 @@ class HyroAutomationService:
                 )
                 if blocker is not None:
                     raise HyroTradingError("HYRO_PRIOR_EXECUTION_UNRESOLVED")
+                # The engine-route journal is a separate durable record; a
+                # restart must not reopen the run while one of its markers is
+                # still ambiguous.
+                if self._journal is not None:
+                    try:
+                        route_blocker = self._journal.blocker(
+                            binding=target_binding_key(trial_id)
+                        )
+                    except Exception:
+                        raise HyroTradingError(
+                            "HYRO_PRIOR_EXECUTION_UNRESOLVED"
+                        ) from None
+                    if route_blocker is not None:
+                        raise HyroTradingError("HYRO_PRIOR_EXECUTION_UNRESOLVED")
             manager = manager or self._default_manager()
             engine = getattr(manager, "engine", None)
             if (
@@ -230,6 +300,7 @@ class HyroAutomationService:
             identity,
             trial_public_id=self._config.trial_public_id or "",
             capabilities=self._capabilities,
+            journal=self._journal,
         )
 
     def install_engine_route(
@@ -254,9 +325,95 @@ class HyroAutomationService:
         install_hyro_execution_route(engine, sink)
         return sink
 
+    def manual_entry_readiness(self, manager: object | None = None) -> dict[str, Any]:
+        """Report why a PROP MANUAL entry is (not) eligible right now.
+
+        MANUAL reuses the same engine admission, money-management preapproval,
+        protection capability and durable journal as BOT.  This projection is
+        informational and grants nothing: an entry still has to pass the same
+        final send boundary.
+        """
+
+        from backend.prop_trading.hyro_strategy_order_bridge import (
+            entry_protection_code,
+            hyro_default_capabilities,
+        )
+
+        manager = manager or self._bound_manager
+        checks: list[dict[str, Any]] = []
+
+        def add(name: str, state: str, code: str | None = None) -> None:
+            checks.append({"name": name, "state": state, "code": code})
+
+        engine = getattr(manager, "engine", None)
+        if manager is not None and engine is not None and self._bound_sink is not None:
+            add("automationRoute", "READY")
+        else:
+            add("automationRoute", "BLOCKED", "HYRO_AUTOMATION_ROUTE_NOT_BOUND")
+
+        trial_id = self._config.trial_public_id
+        if isinstance(trial_id, str) and trial_id.strip():
+            add("accountIdentity", "READY")
+        else:
+            add("accountIdentity", "BLOCKED", "HYRO_TRIAL_ID_UNAVAILABLE")
+
+        if str(getattr(manager, "control_authority", "")).strip().upper() == "MANUAL":
+            add("executionControl", "READY")
+        else:
+            add("executionControl", "BLOCKED", "MANUAL_CONTROL_REQUIRED")
+
+        protection_code = entry_protection_code(
+            self._capabilities or hyro_default_capabilities()
+        )
+        if protection_code is None:
+            add("orderProtection", "READY")
+        else:
+            add(
+                "orderProtection",
+                "BLOCKED",
+                (
+                    "HYRO_ENTRY_CAPABILITY_UNCONFIRMED"
+                    if protection_code is AdapterErrorCode.CAPABILITY_UNKNOWN
+                    else "HYRO_ENTRY_UNPROTECTED"
+                ),
+            )
+
+        # There is no observed free-margin field, so MANUAL stays locked rather
+        # than substituting balance or equity.
+        add("availableMargin", "BLOCKED", "HYRO_AVAILABLE_MARGIN_UNCONFIRMED")
+
+        symbol = str(getattr(engine, "symbol", "") or "").strip().upper()
+        if symbol:
+            add("instrumentEligibility", "UNCONFIRMED", "HYRO_INSTRUMENT_RULES_UNCONFIRMED")
+        else:
+            add("instrumentEligibility", "BLOCKED", "CANONICAL_SYMBOL_UNAVAILABLE")
+
+        add("propRules", "UNCONFIRMED", "HYRO_PROP_RULES_UNCONFIRMED")
+
+        if self._journal is not None:
+            try:
+                unresolved = len(self._journal.unresolved_entries())
+                journal_state = "READY" if not unresolved else "BLOCKED"
+                add(
+                    "executionJournal",
+                    journal_state,
+                    None if not unresolved else "HYRO_PRIOR_EXECUTION_UNRESOLVED",
+                )
+            except Exception:
+                add("executionJournal", "BLOCKED", "HYRO_JOURNAL_UNREADABLE")
+        else:
+            add("executionJournal", "BLOCKED", "HYRO_JOURNAL_UNAVAILABLE")
+
+        blockers = [check["code"] for check in checks if check["code"]]
+        return {
+            "available": not blockers,
+            "checks": checks,
+            "blockers": blockers,
+            "grantsAuthority": False,
+        }
+
     def detach_bot_manager(self, manager: object) -> bool:
         """Revoke Hyro authority before the owning BOT manager stops."""
-
         with self._lock:
             if self._bound_manager is not manager:
                 return False

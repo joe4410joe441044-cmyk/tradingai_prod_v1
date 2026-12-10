@@ -41,7 +41,38 @@ def create_hyro_automation_router(
 
     @router.get("/status")
     def status(_identity: str = Depends(require_operator_session)) -> dict[str, Any]:
-        return {"ok": True, "automation": runtime.status()}
+        return {
+            "ok": True,
+            "automation": runtime.status(),
+            "manualEntry": runtime.manual_entry_readiness(),
+        }
+
+    @router.get("/manual-readiness")
+    def manual_readiness(
+        _identity: str = Depends(require_operator_session),
+    ) -> dict[str, Any]:
+        return {"ok": True, "manualEntry": runtime.manual_entry_readiness()}
+
+    @router.post("/reconcile")
+    def reconcile(
+        request: Request,
+        _identity: str = Depends(require_operator_session),
+    ) -> JSONResponse:
+        """Read-only reconciliation of ambiguous prior submissions.
+
+        The default composition has no venue reader, so this fails closed
+        instead of opening an authenticated provider connection.
+        """
+
+        if not _same_origin(request):
+            return JSONResponse(
+                status_code=403,
+                content={"ok": False, "error": {"code": "ORIGIN_REJECTED"}},
+            )
+        result = runtime.reconcile()
+        if result.get("ok") is not True:
+            return JSONResponse(status_code=409, content=result)
+        return JSONResponse(status_code=200, content=result)
 
     def mutate(request: Request, operation) -> JSONResponse:
         if not _same_origin(request):

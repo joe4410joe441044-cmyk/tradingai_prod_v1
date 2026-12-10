@@ -45,6 +45,7 @@ class AdapterErrorCode(str, Enum):
     VALIDATION_FAILED = "VALIDATION_FAILED"
     VENUE_REJECTED = "VENUE_REJECTED"
     STATE_UNKNOWN = "STATE_UNKNOWN"
+    PRIOR_EXECUTION_UNRESOLVED = "PRIOR_EXECUTION_UNRESOLVED"
 
 
 _ADAPTER_SAFE_MESSAGES = {
@@ -57,6 +58,7 @@ _ADAPTER_SAFE_MESSAGES = {
     AdapterErrorCode.VALIDATION_FAILED: "adapter request validation failed",
     AdapterErrorCode.VENUE_REJECTED: "adapter request rejected",
     AdapterErrorCode.STATE_UNKNOWN: "adapter state unknown",
+    AdapterErrorCode.PRIOR_EXECUTION_UNRESOLVED: "adapter prior execution unresolved",
 }
 
 

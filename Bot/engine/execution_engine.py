@@ -3130,6 +3130,7 @@ class ExecutionEngine:
                     "orderSubmitted": outcome.get("orderAccepted")
                     is True,
                     "orderAttempted": True,
+                    "orderState": outcome.get("orderState"),
                     "fillState": outcome.get("fillState"),
                     "clientOrderId": outcome.get("clientOrderId"),
                     "reason": outcome.get("reason"),

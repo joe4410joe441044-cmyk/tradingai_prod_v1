@@ -7,6 +7,7 @@ MCP adapter are composed together.  Only the MCP transport is synthetic.
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -51,6 +52,7 @@ from backend.money_management.loss_execution_integration import (
 )
 from backend.portfolio.portfolio_manager import PortfolioManager
 from backend.prop_trading.hyro_automation_service import HyroAutomationService
+from backend.prop_trading.hyro_execution_journal import HyroExecutionJournal
 from backend.prop_trading.hyro_strategy_order_bridge import (
     HyroAccountBindingError,
     HyroEngineOrderSink,
@@ -196,6 +198,12 @@ class FixedClock:
         return NOW
 
 
+def _tmp_journal_dir():
+    import tempfile
+
+    return Path(tempfile.mkdtemp(prefix="hyro-journal-")) / "journal"
+
+
 def hyro_identity(account_id=None):
     return AccountIdentity(
         schema_version="tradingai-account-identity/v1",
@@ -229,7 +237,7 @@ def allow_entry(intent):
     )
 
 
-def build_engine(transport, *, install_route=True):
+def build_engine(transport, *, install_route=True, journal=None):
     engine = ExecutionEngine(
         exchange=None,
         portfolio=PortfolioManager(25000.0),
@@ -256,6 +264,7 @@ def build_engine(transport, *, install_route=True):
     execution = HyroExecutionAdapter(
         mcp, hyro_identity(), trial_public_id=TRIAL,
         capabilities=confirmed_capabilities(),
+        journal=journal,
     )
     sink = HyroEngineOrderSink(execution, clock=FixedClock())
     if install_route:
@@ -338,6 +347,26 @@ def test_real_strategy_loop_sends_one_intent_and_reconciles_without_fill_claim()
         blocked.get("handoffBlockedReason")
     )
     assert len(transport.count("place_order")) == 1
+
+
+def test_bot_entry_writes_a_durable_pre_send_marker(tmp_path):
+    from backend.prop_trading.hyro_execution_journal import HyroExecutionJournal
+
+    journal = HyroExecutionJournal(tmp_path / "journal")
+    transport = SyntheticHyroTransport()
+    engine, mcp, _execution, _sink = build_engine(transport, journal=journal)
+    mcp.start()
+
+    run_loop(engine)
+
+    assert len(transport.count("place_order")) == 1
+    entries = journal.entries()
+    assert len(entries) == 1
+    assert entries[0]["phase"] == "RESULT_RECORDED"
+    assert entries[0]["orderAccepted"] is True
+    # The observed output contract cannot confirm a fill, so the durable marker
+    # stays unresolved and a restart must reconcile before a new entry.
+    assert journal.blocker() is not None
 
 
 def test_stop_revokes_new_entry_and_never_cancels_or_closes():
@@ -507,6 +536,9 @@ def test_normal_bot_manager_start_strategy_hyro_reconcile_and_stop_path():
         adapter=adapter,
         config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", TRIAL),
         capabilities=confirmed_capabilities(),
+        # Isolated journal: the durable marker from this synthetic run must
+        # never leak into the shared runtime state or a later test run.
+        journal=HyroExecutionJournal(_tmp_journal_dir()),
     )
 
     try:

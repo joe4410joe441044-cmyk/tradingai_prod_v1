@@ -24,6 +24,10 @@ from backend.accounts.models import (
     ExecutionVenue,
     PropProgram,
 )
+from backend.prop_trading.hyro_execution_journal import (
+    HyroExecutionJournal,
+    HyroExecutionJournalError,
+)
 from backend.execution.adapter_contracts import (
     AdapterBinding,
     AdapterCapabilities,
@@ -113,6 +117,7 @@ class HyroExecutionAdapter:
         trial_public_id: str,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         capabilities: AdapterCapabilities | None = None,
+        journal: HyroExecutionJournal | None = None,
     ) -> None:
         if not isinstance(identity, AccountIdentity):
             raise HyroAccountBindingError("HYRO_ACCOUNT_IDENTITY_REQUIRED")
@@ -132,6 +137,10 @@ class HyroExecutionAdapter:
         # independently confirmed the capabilities (never inferred).  Absent
         # that confirmation the bridge stays fail-closed for new entries.
         self._capabilities = capabilities
+        # Optional durable pre-send journal.  When present every submission is
+        # preceded by an exclusive marker so a restart can never resend an
+        # ambiguous prior attempt.
+        self._journal = journal
 
     @property
     def binding(self) -> AdapterBinding:
@@ -142,6 +151,10 @@ class HyroExecutionAdapter:
         if self._capabilities is not None:
             return self._capabilities
         return hyro_default_capabilities()
+
+    @property
+    def journal(self) -> HyroExecutionJournal | None:
+        return self._journal
 
     def submit_order(self, request: BoundExecutionRequest) -> BoundExecutionResult:
         if not isinstance(request, BoundExecutionRequest):
@@ -183,6 +196,44 @@ class HyroExecutionAdapter:
                 request, AdapterResultStatus.REJECTED,
                 AdapterErrorCode.PERMISSION_DENIED,
             )
+        # Durable pre-send barrier: an unresolved prior attempt for the same
+        # trial binding blocks a new submission, and the marker itself is
+        # written with O_EXCL before the single transport call.
+        journal = self._journal
+        if journal is not None:
+            try:
+                blocker = journal.blocker(binding=self._journal_binding())
+            except HyroExecutionJournalError:
+                return self._failure(
+                    request, AdapterResultStatus.REJECTED,
+                    AdapterErrorCode.PRIOR_EXECUTION_UNRESOLVED,
+                )
+            if blocker is not None:
+                return self._failure(
+                    request, AdapterResultStatus.REJECTED,
+                    AdapterErrorCode.PRIOR_EXECUTION_UNRESOLVED,
+                )
+            try:
+                journal.record_started(
+                    client_order_id=intent.client_order_id,
+                    binding=self._journal_binding(),
+                    symbol=intent.instrument_id,
+                    side=intent.side.value,
+                    quantity=str(intent.quantity),
+                    order_type=intent.order_type.value,
+                    recorded_at=self._clock(),
+                )
+            except FileExistsError:
+                return self._failure(
+                    request, AdapterResultStatus.REJECTED,
+                    AdapterErrorCode.PRIOR_EXECUTION_UNRESOLVED,
+                )
+            except HyroExecutionJournalError:
+                # Cannot prove the marker was persisted -> do not send.
+                return self._failure(
+                    request, AdapterResultStatus.REJECTED,
+                    AdapterErrorCode.PRIOR_EXECUTION_UNRESOLVED,
+                )
         try:
             hyro_order = HyroStrategyOrder(
                 client_order_id=intent.client_order_id,
@@ -195,12 +246,22 @@ class HyroExecutionAdapter:
             )
             result = self._adapter.submit_strategy_order(hyro_order)
         except (HyroTradingError, ValueError, TypeError):
+            self._record_journal_result(
+                intent, state="REJECTED", accepted=False,
+                venue_order_id=None, safe_code="VALIDATION_FAILED",
+            )
             return self._failure(
                 request,
                 AdapterResultStatus.REJECTED,
                 AdapterErrorCode.VALIDATION_FAILED,
             )
         except Exception:
+            # The transport outcome is ambiguous: keep the marker and record
+            # the unknown state so a restart reconciles instead of resending.
+            self._record_journal_result(
+                intent, state="UNKNOWN", accepted=False,
+                venue_order_id=None, safe_code="STATE_UNKNOWN",
+            )
             return self._failure(
                 request, AdapterResultStatus.UNKNOWN, AdapterErrorCode.STATE_UNKNOWN,
             )
@@ -218,6 +279,14 @@ class HyroExecutionAdapter:
             failure = AdapterFailure(AdapterErrorCode.VENUE_REJECTED)
         elif status is AdapterResultStatus.UNKNOWN:
             failure = AdapterFailure(AdapterErrorCode.STATE_UNKNOWN)
+        self._record_journal_result(
+            intent,
+            state=result.state.value,
+            accepted=status is AdapterResultStatus.SUCCEEDED,
+            venue_order_id=result.venue_order_id,
+            safe_code=result.safe_code,
+            fill_state=result.fill_state.value,
+        )
         submission = OrderSubmissionResult(
             account_id=intent.account_id,
             client_order_id=intent.client_order_id,
@@ -227,6 +296,42 @@ class HyroExecutionAdapter:
             failure=failure,
         )
         return BoundExecutionResult(request, submission)
+
+    def _journal_binding(self) -> str:
+        # The bounded runner already defines the salted trial binding key.
+        from backend.prop_trading.hyro_bounded_trial_runner import (
+            target_binding_key,
+        )
+
+        return target_binding_key(self._trial_public_id)
+
+    def _record_journal_result(
+        self,
+        intent: ExecutionIntent,
+        *,
+        state: str,
+        accepted: bool,
+        venue_order_id: str | None,
+        safe_code: str | None,
+        fill_state: str = "UNKNOWN",
+    ) -> None:
+        journal = self._journal
+        if journal is None:
+            return
+        try:
+            journal.record_result(
+                client_order_id=intent.client_order_id,
+                order_state=state,
+                order_accepted=accepted,
+                venue_order_id=venue_order_id,
+                safe_code=safe_code,
+                fill_state=fill_state,
+                recorded_at=self._clock(),
+            )
+        except HyroExecutionJournalError:
+            # The pre-send marker already blocks a resend; enrichment failure
+            # must never be converted into a send.
+            pass
 
     def cancel_order(self, request: BoundCancelRequest) -> BoundCancelResult:
         # Cancellation is not automated.  No order is cancelled by STOP or by
@@ -320,11 +425,14 @@ class HyroEngineOrderSink:
         accepted = status is AdapterResultStatus.SUCCEEDED
         reason = None
         if not accepted:
-            reason = (
-                "HYRO_ORDER_RESULT_UNKNOWN_RECONCILE_REQUIRED"
-                if status is AdapterResultStatus.UNKNOWN
-                else "HYRO_ORDER_REJECTED"
-            )
+            failure = result.result.failure
+            failure_code = getattr(failure, "code", None)
+            if failure_code is AdapterErrorCode.PRIOR_EXECUTION_UNRESOLVED:
+                reason = "HYRO_PRIOR_EXECUTION_UNRESOLVED"
+            elif status is AdapterResultStatus.UNKNOWN:
+                reason = "HYRO_ORDER_RESULT_UNKNOWN_RECONCILE_REQUIRED"
+            else:
+                reason = "HYRO_ORDER_REJECTED"
         outcome = {
             "venue": self._adapter.binding.identity.execution_venue.value,
             "clientOrderId": intent.client_order_id,

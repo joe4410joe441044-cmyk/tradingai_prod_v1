@@ -28,6 +28,40 @@ const REQUIRED_COUNTS = ["submittedOrderCount", "unresolvedOrderCount", "stopEpo
 
 const isNonNegativeInteger = (value) => Number.isInteger(value) && value >= 0;
 
+const MANUAL_CHECK_NAMES = new Set([
+    "automationRoute",
+    "accountIdentity",
+    "executionControl",
+    "orderProtection",
+    "availableMargin",
+    "instrumentEligibility",
+    "propRules",
+    "executionJournal",
+]);
+
+/** Manual readiness is display-only and never grants authority. */
+export function validateManualEntryReadiness(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    if (typeof value.available !== "boolean") return null;
+    if (!Array.isArray(value.blockers)) return null;
+    if (!Array.isArray(value.checks)) return null;
+    const checks = value.checks
+        .filter((check) => check && typeof check === "object")
+        .map((check) => ({
+            name: typeof check.name === "string" ? check.name : null,
+            state: typeof check.state === "string" ? check.state : "UNKNOWN",
+            code: typeof check.code === "string" ? check.code : null,
+        }))
+        .filter((check) => check.name && MANUAL_CHECK_NAMES.has(check.name));
+    return Object.freeze({
+        available: value.available === true,
+        // The projection is informational. Never forward a claimed grant.
+        grantsAuthority: false,
+        blockers: Object.freeze(value.blockers.filter((code) => typeof code === "string")),
+        checks: Object.freeze(checks),
+    });
+}
+
 export function validateHyroAutomationStatus(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     if (
@@ -65,7 +99,10 @@ async function request(path, method) {
         const automation = response.ok && body?.ok === true
             ? validateHyroAutomationStatus(body.automation)
             : null;
-        if (automation) return { ok: true, automation };
+        const manualEntry = response.ok && body?.ok === true
+            ? validateManualEntryReadiness(body.manualEntry)
+            : null;
+        if (automation) return { ok: true, automation, manualEntry };
         return {
             ok: false,
             code: typeof body?.error?.code === "string"

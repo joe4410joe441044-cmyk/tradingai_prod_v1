@@ -4140,6 +4140,45 @@ class BotManager:
                 engine.clear_execution_entry_preflight(trace_id)
 
             position = getattr(engine, "actual_position", None)
+            if getattr(engine, "external_execution_venue", None) is not None:
+                # External simulation (Hyro MCP): the venue owns the position.
+                # A submitted order is not a fill, so this never fabricates a
+                # local position and never claims MANUAL_ENTRY_FILLED.
+                attempted = (
+                    isinstance(entry_result, dict)
+                    and entry_result.get("orderAttempted") is True
+                )
+                if not attempted:
+                    reason = (
+                        entry_result.get("reason")
+                        if isinstance(entry_result, dict)
+                        else None
+                    ) or "EXTERNAL_ORDER_NOT_SUBMITTED"
+                    return self._manual_trade_deny(
+                        reason,
+                        operation=operation,
+                        request_id=request_id,
+                    )
+                self._invalidate_mm_observation_evidence(
+                    "EXTERNAL_MANUAL_ENTRY"
+                )
+                return {
+                    "success": False,
+                    "denied": False,
+                    "reason": "EXTERNAL_ORDER_SUBMITTED_FILL_UNCONFIRMED",
+                    "operation": operation,
+                    "requestId": request_id,
+                    "clientOrderId": entry_result.get("clientOrderId"),
+                    "orderAttempted": True,
+                    "orderAccepted": entry_result.get("orderAccepted") is True,
+                    "orderState": entry_result.get("orderState"),
+                    "fillState": entry_result.get("fillState") or "UNKNOWN",
+                    "positionState": "UNKNOWN",
+                    "externalExecutionVenue": getattr(
+                        engine, "external_execution_venue", None
+                    ),
+                    "reconciliationRequired": True,
+                }
             if mode == "live":
                 # LIVE position authority is the exchange.  The manual entry
                 # is confirmed only when an authoritative position now exists

@@ -38,6 +38,10 @@ const text = (value, fallback = UNAVAILABLE) => {
 
 const isTrue = (value) => value === true;
 
+const object = (value) => (
+    value && typeof value === "object" && !Array.isArray(value) ? value : null
+);
+
 /** Metric -> display cell. Historical metrics keep an explicit suffix. */
 function metricCell(metric) {
     if (!metric || metric.presentable !== true) {
@@ -305,6 +309,40 @@ function buildReadiness({ statusModel, automation, botStatus }) {
 function buildExecutionControl({ automation, botStatus, capabilityConfirmed = false }) {
     const running = text(botStatus?.loopState) === "RUNNING";
     const bound = text(automation?.botManagerBinding) === "BOUND";
+    // The backend owns MANUAL eligibility. The UI only mirrors it and never
+    // treats an absent projection as available.
+    const manualEntry = object(automation?.manualEntry) || {};
+    const manualChecks = Array.isArray(manualEntry.checks)
+        ? manualEntry.checks.map((check) => ({
+            name: text(check?.name, UNKNOWN),
+            state: text(check?.state, UNKNOWN),
+            code: text(check?.code, null),
+        }))
+        : [];
+    const manualBlockers = Array.isArray(manualEntry.blockers)
+        ? manualEntry.blockers.map((code) => text(code, null)).filter(Boolean)
+        : ["PROP_MANUAL_READINESS_UNAVAILABLE"];
+    const manualRequiredChecks = [
+        "automationRoute",
+        "accountIdentity",
+        "executionControl",
+        "orderProtection",
+        "availableMargin",
+        "instrumentEligibility",
+        "propRules",
+        "executionJournal",
+    ];
+    const manualCheckStates = new Map(
+        manualChecks.map((check) => [check.name, check.state]),
+    );
+    const manualChecksPassed = manualRequiredChecks.every(
+        (name) => manualCheckStates.get(name) === "READY",
+    );
+    const manualAvailable = manualEntry.available === true
+        && manualChecksPassed
+        && manualBlockers.length === 0
+        && manualEntry.grantsAuthority === false
+        && capabilityConfirmed === true;
     return {
         bot: {
             running,
@@ -318,10 +356,18 @@ function buildExecutionControl({ automation, botStatus, capabilityConfirmed = fa
                     : "Provider実行能力と約定照合が未確認のため無効です",
         },
         manual: {
-            // No verified PROP manual order path exists yet. The UI disables the
-            // controls instead of implying authority it does not have.
-            available: false,
-            reason: "PROP MANUAL注文経路は正式契約が未成立のため無効（共通の資金管理・契約制約・保護を迂回させない）",
+            // MANUAL reuses the same money-management, contract, protection
+            // and journal gates as BOT. It stays disabled until the backend
+            // reports every check satisfied; a manual action can never bypass
+            // a gate that BOT has to pass.
+            available: manualAvailable,
+            stateText: manualAvailable ? "PROP MANUAL READY" : "PROP MANUAL BLOCKED",
+            reason: manualAvailable
+                ? null
+                : "PROP MANUAL注文経路は共通安全ゲートの未確認項目があるため無効（資金管理・契約制約・保護・実行Journalを迂回させない）",
+            blockers: manualBlockers,
+            checks: manualChecks,
+            grantsAuthority: false,
             actions: ["BUY / LONG", "SELL / SHORT", "POSITION SIZE", "ORDER CONFIRM", "CLOSE", "CANCEL"],
         },
         common: {
