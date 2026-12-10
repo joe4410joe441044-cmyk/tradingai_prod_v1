@@ -105,12 +105,26 @@ export default function MoneyManagementPage() {
                 <p className="mm-authority-legend">Authority Source、Configuration Revision、Runtime Connection、Saved / Effective Difference、Technical Blocker Code。重大な停止理由はControl Centerに残します。</p>
                 <MoneyManagementMasterControlStatusPanel displayState={viewModel.state} isProp={isProp} moneyManagement={moneyManagement} />
             </details>
-            {isProp && <p className="mm-prop-runtime-status" role="status">
-                <strong data-paper-protection={propContext.paperProtectionStatus}>PAPER PROTECTION · {propContext.paperProtectionStatus}</strong>
-                <strong data-hyro-connection={propContext.hyroConnectionStatus}>HYRO CONNECTION · {propContext.hyroConnectionStatus}</strong>
-                <strong data-prop-live-protection={propContext.propLiveProtectionStatus}>PROP LIVE PROTECTION · {propContext.propLiveProtectionStatus}</strong>
-                <span>PAPER保護の表示はHyro接続を証明しません。Hyro接続はLIVE保護の適用を証明しません。</span>
-            </p>}
+            {isProp && <div className="mm-prop-runtime-status" role="status">
+                <dl>
+                    <div>
+                        <dt>PAPER保護</dt>
+                        <dd data-paper-protection={propContext.paperProtectionStatus}>{propContext.paperProtectionStatus === "NOT_APPLIED" ? "未適用" : propContext.paperProtectionStatus === "ACTIVE" ? "適用中" : propContext.paperProtectionStatus === "STOPPED" ? "停止" : "未接続"}</dd>
+                    </div>
+                    <div>
+                        <dt>Hyro接続</dt>
+                        <dd data-hyro-connection={propContext.hyroConnectionStatus}>{propContext.hyroConnectionStatus === "UNVERIFIED" ? "未確認" : propContext.hyroConnectionStatus}</dd>
+                    </div>
+                    <div>
+                        <dt>PROP LIVE保護</dt>
+                        <dd data-prop-live-protection={propContext.propLiveProtectionStatus}>{propContext.propLiveProtectionStatus === "NOT_APPLIED" ? "未適用" : propContext.propLiveProtectionStatus}</dd>
+                    </div>
+                </dl>
+                <details>
+                    <summary>保護状態の読み方</summary>
+                    <p>PAPER保護の表示はHyro接続を証明しません。Hyro接続はLIVE保護の適用を証明しません。表示値は {propContext.paperProtectionStatus} / {propContext.hyroConnectionStatus} / {propContext.propLiveProtectionStatus} です。</p>
+                </details>
+            </div>}
             {isProp && <PropAccountScope context={propContext} onChange={setPropAccountType} />}
             <nav aria-label="Money Management sections" className="mm-tabs" role="tablist">
                 {TABS.map((entry, index) => <button aria-controls={`mm-panel-${entry.id.toLowerCase()}`} aria-selected={tab === entry.id} className={tab === entry.id ? "mm-tabs__button is-selected" : "mm-tabs__button"} data-tab={entry.id.toLowerCase()} id={`mm-tab-${entry.id.toLowerCase()}`} key={entry.id} onClick={() => selectTab(entry.id)} onKeyDown={(event) => onTabKeyDown(event, index)} ref={(node) => { tabRefs.current[index] = node; }} role="tab" tabIndex={tab === entry.id ? 0 : -1} type="button"><strong>{entry.label}</strong><span>（{entry.labelJa}）</span></button>)}

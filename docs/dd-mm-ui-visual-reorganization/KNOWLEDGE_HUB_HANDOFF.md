@@ -41,3 +41,15 @@ Do not use the generic default-off build for production. Use
 `npm run build:production`, which preserves the authoritative HYRO production
 gate (`enabled=true`, `preview=false`) and `VITE_API_BASE=/api`.
 See `PRODUCTION_BUILD_CONTRACT.md`.
+
+## MM header cleanup 2026-12-11
+
+`TASK_ID=TRADINGAI-DD-PAPER-PROP-UI-PRODUCTION-COMPLETION-1`
+
+Safe late binding from `94031b8` / `3e7a394` stays in place. No new paper account and no production protection bind.
+
+The Money Management opening summary is now a grid: 現在のモード, 取引状態, MM適用, 資金, 有効ルール. Technical codes, including `PROP_CONTRACT_AUTHORITY_NOT_CONNECTED` and root blocker codes, stay inside PROFILE & RUNTIME DETAILS and ROOT BLOCKER DETAILS. The repeated explanation that MM OFF is not TRADING READY stays in that details region.
+
+PROP protection, Hyro, and PROP LIVE are separate cells. Japanese labels are 未適用, 未確認, or 未接続. Raw status values remain in the collapsed reading note. Production runtime stays NOT_APPLIED until an explicit PROP_PAPER authority exists.
+
+`REAL_ORDER_EXECUTED=NO`
