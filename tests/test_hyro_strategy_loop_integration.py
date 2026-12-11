@@ -210,6 +210,39 @@ def _tmp_journal_dir():
     return Path(tempfile.mkdtemp(prefix="hyro-journal-")) / "journal"
 
 
+def _bound_store(directory):
+    """Explicit operation-account binding for the synthetic run.
+
+    The automation service refuses to start when a durable root exists but no
+    account has been bound, so the test must make the same explicit choice an
+    operator would.
+    """
+
+    from backend.accounts.models import (
+        AccountType,
+        ExecutionMode,
+        ExecutionVenue,
+        PropPhase,
+        PropProgram,
+    )
+    from backend.prop_trading.execution_account_binding import (
+        ExecutionAccountBindingStore,
+    )
+
+    store = ExecutionAccountBindingStore(Path(directory) / "binding.json")
+    status, _snapshot = store.bind(
+        account_id="acc_20000000000040008000000000000002",
+        account_type=AccountType.PROP,
+        execution_mode=ExecutionMode.EXTERNAL_SIMULATION,
+        execution_venue=ExecutionVenue.HYRO_MCP,
+        prop_program=PropProgram.HYROTRADER,
+        prop_phase=PropPhase.FREE_TRIAL,
+        expected_revision=0,
+    )
+    assert status.value == "SAVED"
+    return store
+
+
 def hyro_identity(account_id=None):
     return AccountIdentity(
         schema_version="tradingai-account-identity/v1",
@@ -545,6 +578,7 @@ def test_normal_bot_manager_start_strategy_hyro_reconcile_and_stop_path():
         # Isolated journal: the durable marker from this synthetic run must
         # never leak into the shared runtime state or a later test run.
         journal=HyroExecutionJournal(_tmp_journal_dir()),
+        binding_store=_bound_store(_tmp_journal_dir().parent),
     )
 
     try:

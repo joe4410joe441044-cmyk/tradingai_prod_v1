@@ -21,8 +21,38 @@ EXEC_TEST_ID = "hyro-exec-test-0001"
 
 @pytest.fixture(autouse=True)
 def _isolated_hyro_state(tmp_path, monkeypatch):
-    """Never leave a durable journal marker in the worktree."""
-    monkeypatch.setenv("TRADINGAI_HYRO_STATE_DIR", str(tmp_path / "hyro-state"))
+    """Never leave a durable journal marker in the worktree.
+
+    The fixture also makes the explicit operation-account choice the real
+    driver now requires: a durable root without a bound account refuses to
+    start.
+    """
+    state_root = tmp_path / "hyro-state"
+    # The operator-owned durable root must already exist; the binding store
+    # deliberately refuses to invent a directory it was pointed at.
+    state_root.mkdir(mode=0o700, exist_ok=True)
+    monkeypatch.setenv("TRADINGAI_HYRO_STATE_DIR", str(state_root))
+    from backend.accounts.models import (
+        AccountType,
+        ExecutionMode,
+        ExecutionVenue,
+        PropPhase,
+        PropProgram,
+    )
+    from backend.prop_trading.execution_account_binding import resolve_store
+
+    store = resolve_store()
+    assert store is not None
+    status, _snapshot = store.bind(
+        account_id="acc_20000000000040008000000000000002",
+        account_type=AccountType.PROP,
+        execution_mode=ExecutionMode.EXTERNAL_SIMULATION,
+        execution_venue=ExecutionVenue.HYRO_MCP,
+        prop_program=PropProgram.HYROTRADER,
+        prop_phase=PropPhase.FREE_TRIAL,
+        expected_revision=0,
+    )
+    assert status.value == "SAVED"
 
 
 def confirmed_capabilities():

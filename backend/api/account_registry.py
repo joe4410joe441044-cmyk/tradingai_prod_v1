@@ -55,6 +55,17 @@ def _default_service() -> AccountManagementService:
     return AccountManagementService(registry)
 
 
+def build_default_account_management_service() -> AccountManagementService:
+    """Public alias used by sibling routers that must read, not mutate.
+
+    Kept as a separate name so the account-registry router keeps its own
+    service instance identity and existing tests can still patch
+    ``_default_service``.
+    """
+
+    return _default_service()
+
+
 def create_account_registry_router(
     service: AccountManagementService | None = None,
 ) -> APIRouter:

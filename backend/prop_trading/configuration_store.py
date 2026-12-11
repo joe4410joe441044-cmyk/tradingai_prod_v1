@@ -7,14 +7,20 @@ NORMAL money-management configuration file.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
+import hmac
 import json
 import os
+import stat as stat_module
 import tempfile
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterator, Mapping, Optional, Tuple
 
 from .configuration import (
     PROP_CONFIGURATION_STORE_SCHEMA_VERSION,
@@ -64,6 +70,19 @@ def resolve_default_store_path() -> Path:
     if override and override.strip():
         return Path(override.strip())
     return Path(__file__).resolve().parents[2].joinpath(*DEFAULT_CONFIG_RELATIVE_PATH)
+
+
+def _canonical(payload: Mapping[str, Any]) -> bytes:
+    return json.dumps(
+        payload,
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def _digest(configurations: Mapping[str, Mapping[str, Any]]) -> str:
+    return hashlib.sha256(_canonical(dict(configurations))).hexdigest()
 
 
 def _fsync_directory(directory: Path) -> None:
@@ -129,7 +148,7 @@ def _atomic_write(path: Path, payload: bytes) -> None:
 class PropConfigurationStore:
     """Atomic, per-account PROP configuration store."""
 
-    def __init__(self, path=None, timestamp_source=None):
+    def __init__(self, path=None, timestamp_source=None, *, lock_timeout: float = 10.0):
         self._path = Path(path if path is not None else resolve_default_store_path())
         self._timestamp_source = timestamp_source or (
             lambda: datetime.now(timezone.utc)
@@ -137,10 +156,62 @@ class PropConfigurationStore:
         if not callable(self._timestamp_source):
             raise TypeError("timestamp source must be callable")
         self._lock = RLock()
+        self._lock_path = self._path.with_name(f".{self._path.name}.lock")
+        self._lock_timeout = float(lock_timeout)
 
     @property
     def path(self) -> Path:
         return self._path
+
+    @contextmanager
+    def _cross_process_lock(self) -> Iterator[None]:
+        """Exclusive advisory lock so two workers cannot lose a write.
+
+        The in-process ``RLock`` alone only serialises threads inside one
+        interpreter.  ``flock`` on a dedicated lock file covers the multi
+        process case (uvicorn workers, a maintenance script) that would
+        otherwise read-modify-write the same document concurrently and drop a
+        configuration.
+        """
+
+        directory = self._path.parent
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise PropConfigurationStoreError(
+                "PROP_CONFIGURATION_DIRECTORY_UNAVAILABLE"
+            ) from exc
+        flags = os.O_WRONLY | os.O_CREAT
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            descriptor = os.open(str(self._lock_path), flags, 0o600)
+        except OSError as exc:
+            raise PropConfigurationStoreError(
+                "PROP_CONFIGURATION_LOCK_UNAVAILABLE"
+            ) from exc
+        try:
+            deadline = time.monotonic() + self._lock_timeout
+            while True:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise PropConfigurationStoreError(
+                            "PROP_CONFIGURATION_LOCK_TIMEOUT"
+                        ) from None
+                    time.sleep(0.05)
+            yield
+        finally:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
 
     def _now(self) -> datetime:
         value = self._timestamp_source()
@@ -154,9 +225,21 @@ class PropConfigurationStore:
 
     def _read_envelope(self) -> Dict[str, PropConfiguration]:
         try:
-            raw = self._path.read_text(encoding="utf-8")
+            info = os.lstat(self._path)
         except FileNotFoundError:
             return {}
+        except OSError as exc:
+            raise PropConfigurationCorruptError(
+                "PROP_CONFIGURATION_UNREADABLE"
+            ) from exc
+        if stat_module.S_ISLNK(info.st_mode) or not stat_module.S_ISREG(info.st_mode):
+            # A symlink could redirect the durable store outside the runtime
+            # volume, so it is treated as corruption rather than followed.
+            raise PropConfigurationCorruptError(
+                "PROP_CONFIGURATION_UNSAFE_PATH"
+            )
+        try:
+            raw = self._path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise PropConfigurationCorruptError(
                 "PROP_CONFIGURATION_UNREADABLE"
@@ -180,6 +263,15 @@ class PropConfigurationStore:
             raise PropConfigurationCorruptError(
                 "PROP_CONFIGURATION_INVALID_ENVELOPE"
             )
+        recorded = envelope.get("payloadSha256")
+        if not isinstance(recorded, str):
+            raise PropConfigurationCorruptError(
+                "PROP_CONFIGURATION_UNVERIFIED_DOCUMENT"
+            )
+        if not hmac.compare_digest(recorded, _digest(configurations)):
+            raise PropConfigurationCorruptError(
+                "PROP_CONFIGURATION_DIGEST_MISMATCH"
+            )
         parsed: Dict[str, PropConfiguration] = {}
         for key, value in configurations.items():
             if not isinstance(key, str):
@@ -201,23 +293,20 @@ class PropConfigurationStore:
         return parsed
 
     def _write(self, configurations: Mapping[str, PropConfiguration]) -> None:
+        serialized = {
+            key: configuration.to_dict()
+            for key, configuration in configurations.items()
+        }
         envelope = {
             "schemaVersion": PROP_CONFIGURATION_STORE_SCHEMA_VERSION,
-            "configurations": {
-                key: configuration.to_dict()
-                for key, configuration in configurations.items()
-            },
+            "payloadSha256": _digest(serialized),
+            "configurations": serialized,
         }
-        payload = json.dumps(
-            envelope,
-            ensure_ascii=True,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        payload = _canonical(envelope)
         _atomic_write(self._path, payload)
 
     def load(self) -> PropConfigurationStoreSnapshot:
-        with self._lock:
+        with self._lock, self._cross_process_lock():
             return PropConfigurationStoreSnapshot(self._read_envelope())
 
     def get(
@@ -233,7 +322,7 @@ class PropConfigurationStore:
             phase_id,
             normalize_account_id(account_id),
         )
-        with self._lock:
+        with self._lock, self._cross_process_lock():
             return self._read_envelope().get(key)
 
     def accounts(self) -> Tuple[str, ...]:
@@ -259,7 +348,7 @@ class PropConfigurationStore:
             or expected_revision < 0
         ):
             raise ValueError("expectedRevision must be a non-negative integer")
-        with self._lock:
+        with self._lock, self._cross_process_lock():
             existing = self._read_envelope()
             key = configuration_key(
                 provider_id,

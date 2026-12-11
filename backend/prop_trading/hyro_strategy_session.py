@@ -88,6 +88,7 @@ from backend.prop_trading.hyro_session_runner import (
     new_session_state,
 )
 from backend.prop_trading.hyro_strategy_order_bridge import HyroExecutionAdapter
+from backend.prop_trading.hyro_execution_journal import HyroExecutionJournal
 
 
 SESSION_MODE_OBSERVATION = "observation"
@@ -263,6 +264,7 @@ class HyroStrategySessionPorts(CycleExecutionPort):
         clock: Callable[[], datetime],
         allow_mutations: bool,
         capabilities: AdapterCapabilities | None = None,
+        journal: HyroExecutionJournal | None = None,
     ) -> None:
         self.transport = transport
         self.trial_public_id = trial_public_id
@@ -270,6 +272,10 @@ class HyroStrategySessionPorts(CycleExecutionPort):
         self.clock = clock
         self.allow_mutations = bool(allow_mutations)
         self.mutations_attempted = 0
+        # A mutating session must have the same durable pre-send record as the
+        # engine route.  Without it a crash between send and result could
+        # resend an ambiguous order, so mutation is refused instead.
+        self._journal = journal
         self._started = False
         self._mcp = HyroMcpTradingAdapter(
             config=HyroTradingConfig(True, TRADING_TOKEN_ENV, trial_public_id),
@@ -278,7 +284,7 @@ class HyroStrategySessionPorts(CycleExecutionPort):
         )
         self._execution = HyroExecutionAdapter(
             self._mcp, identity, trial_public_id=trial_public_id, clock=clock,
-            capabilities=capabilities,
+            capabilities=capabilities, journal=journal,
         )
 
     def start(self) -> None:
@@ -408,6 +414,9 @@ class HyroStrategySessionPorts(CycleExecutionPort):
     ) -> SubmissionView:
         if not self.allow_mutations:
             self._forbid()
+        if self._journal is None:
+            self.mutations_attempted += 1
+            raise MutationForbidden("DURABLE_JOURNAL_REQUIRED")
         self.start()
         intent = ExecutionIntent(
             account_id=self._execution.binding.identity.account_id,

@@ -63,7 +63,10 @@ def create_prop_configuration_router(
         return _store_from(request.app, store if store is not None else fallback_store)
 
     @router.get("/providers")
-    def get_providers(request: Request):
+    def get_providers(
+        request: Request,
+        _identity: str = Depends(require_operator_session),
+    ):
         return {
             "ok": True,
             "catalog": provider_catalog(),
@@ -75,7 +78,11 @@ def create_prop_configuration_router(
         }
 
     @router.get("/challenges")
-    def get_challenges(request: Request, providerId: str):
+    def get_challenges(
+        request: Request,
+        providerId: str,
+        _identity: str = Depends(require_operator_session),
+    ):
         try:
             return {
                 "ok": True,
@@ -89,7 +96,12 @@ def create_prop_configuration_router(
             )
 
     @router.get("/phases")
-    def get_phases(request: Request, providerId: str, challengeId: str):
+    def get_phases(
+        request: Request,
+        providerId: str,
+        challengeId: str,
+        _identity: str = Depends(require_operator_session),
+    ):
         try:
             return {
                 "ok": True,
@@ -110,6 +122,7 @@ def create_prop_configuration_router(
         challengeId: str,
         phaseId: str,
         accountId: str = "UNLINKED",
+        _identity: str = Depends(require_operator_session),
     ):
         try:
             validate_profile(providerId, challengeId, phaseId)
@@ -146,7 +159,10 @@ def create_prop_configuration_router(
         return {"ok": True, "configuration": configuration.to_dict()}
 
     @router.get("/status")
-    def get_status(request: Request):
+    def get_status(
+        request: Request,
+        _identity: str = Depends(require_operator_session),
+    ):
         try:
             snapshot = store_for(request).load()
         except PropConfigurationCorruptError:

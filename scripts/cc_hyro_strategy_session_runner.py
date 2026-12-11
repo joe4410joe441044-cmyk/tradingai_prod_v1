@@ -486,6 +486,7 @@ def build_dependencies_from_fixture(
     store: SessionStore | None = None,
     clock=lambda: datetime.now(timezone.utc),
     capabilities=None,
+    journal=None,
 ) -> StrategySessionDependencies:
     transport = FixtureTransport(fixture)
     trial = str(fixture.get("trialPublicId") or "fixture-trial")
@@ -564,10 +565,25 @@ def build_dependencies_from_fixture(
             allowlist=policy.symbol_allowlist,
             leverage=policy.leverage,
         )
+    # A mutating session carries the same durable pre-send record as the
+    # engine route.  Without a configured Hyro root the session can still run
+    # read-only, but mutation is refused by the ports themselves.
+    session_journal = journal
+    if mutable and session_journal is None:
+        from backend.prop_trading.hyro_execution_journal import HyroExecutionJournal
+        from backend.prop_trading.hyro_state_paths import (
+            hyro_state_root,
+            hyro_state_root_is_configured,
+        )
+
+        if hyro_state_root_is_configured():
+            session_journal = HyroExecutionJournal(
+                hyro_state_root() / "strategy_session"
+            )
     ports = HyroStrategySessionPorts(
         transport=wrapped, trial_public_id=trial, identity=identity,
         producer=producer, clock=clock, allow_mutations=mutable,
-        capabilities=capabilities,
+        capabilities=capabilities, journal=session_journal,
     )
     return StrategySessionDependencies(
         store=store or SessionStore(STRATEGY_SESSION_ROOT),

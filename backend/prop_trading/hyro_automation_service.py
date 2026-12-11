@@ -33,6 +33,13 @@ from backend.prop_trading.hyro_state_paths import (
     hyro_state_root_is_configured,
 )
 from backend.prop_trading.hyro_execution_journal import HyroExecutionJournal
+from backend.prop_trading.execution_account_binding import (
+    BindingSnapshot,
+    BindingState,
+    ExecutionAccountBindingStore,
+    resolve_store as resolve_binding_store,
+    unconfigured_snapshot,
+)
 
 
 HYRO_AUTOMATION_ACCOUNT_ID = "acc_20000000000040008000000000000002"
@@ -40,7 +47,19 @@ HYRO_AUTOMATION_ACCOUNT_ID = "acc_20000000000040008000000000000002"
 # the coordinator.  The API /start ingress must fail closed on an unresolved
 # prior execution just like the coordinator does.  The location is resolved
 # through the shared Hyro state root so a release switch cannot reset it.
-_HYRO_JOURNAL_DIR = hyro_state_root()
+#
+# ``None`` means "resolve from the environment at call time".  Resolving once
+# at import time would freeze whatever ``TRADINGAI_HYRO_STATE_DIR`` happened to
+# be during import, so a later configuration change (or a test that sets it)
+# would scan the wrong directory for an unresolved prior execution.
+_HYRO_JOURNAL_DIR = None
+
+
+def _trial_journal_dir():
+    """Directory scanned for prior bounded-trial markers, resolved per call."""
+
+    override = _HYRO_JOURNAL_DIR
+    return override if override is not None else hyro_state_root()
 
 
 class HyroAutomationService:
@@ -53,10 +72,18 @@ class HyroAutomationService:
         config: HyroTradingConfig | None = None,
         capabilities: AdapterCapabilities | None = None,
         journal: HyroExecutionJournal | None = None,
+        binding_store: ExecutionAccountBindingStore | None = None,
     ) -> None:
         self._config = config or HyroTradingConfig.from_environment()
         self._adapter = adapter or HyroMcpTradingAdapter(config=self._config)
         self._lock = RLock()
+        # The execution account is an *explicit* durable choice.  When a
+        # durable Hyro root is configured the choice is mandatory: an
+        # unbound route refuses to start instead of silently executing
+        # against a constant identifier.
+        self._binding_store = (
+            binding_store if binding_store is not None else resolve_binding_store()
+        )
         # Absent an independently confirmed capability set the service stays
         # fail-closed: the shared-contract adapter it builds rejects new
         # entries at the final send boundary.
@@ -105,6 +132,40 @@ class HyroAutomationService:
             prop_phase=PropPhase.FREE_TRIAL,
         )
 
+    # ------------------------------------------------------- account binding
+    def execution_binding(self) -> BindingSnapshot:
+        """Current explicit binding; never raises, always fail-closed."""
+
+        store = self._binding_store
+        if store is None:
+            return unconfigured_snapshot()
+        try:
+            return store.read()
+        except Exception:
+            return BindingSnapshot(
+                state=BindingState.UNSAFE,
+                binding=None,
+                binding_revision=0,
+                detail="HYRO_EXECUTION_BINDING_UNREADABLE",
+            )
+
+    def _resolve_identity(self) -> tuple[AccountIdentity | None, str]:
+        """Resolve the account the route would execute against.
+
+        Returns ``(identity, source)``.  ``identity`` is None when the durable
+        store exists but holds no usable choice, in which case the caller must
+        refuse to start.
+        """
+
+        snapshot = self.execution_binding()
+        if snapshot.state is BindingState.BOUND and snapshot.binding is not None:
+            return snapshot.binding.identity(), "EXPLICIT_BINDING"
+        if snapshot.state is BindingState.UNCONFIGURED:
+            # No durable root at all: the journal check already refuses start,
+            # so the legacy projection is only used for status transparency.
+            return self._default_identity(), "LEGACY_DEFAULT"
+        return None, snapshot.state.value
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             result = self._adapter.status()
@@ -122,6 +183,8 @@ class HyroAutomationService:
                 except Exception:
                     journal_state = "UNREADABLE"
                     unresolved = -1
+            binding_snapshot = self.execution_binding()
+            identity, identity_source = self._resolve_identity()
             return {
                 **result,
                 "configured": self._config.ready,
@@ -131,6 +194,12 @@ class HyroAutomationService:
                 "persistentJournal": journal_state,
                 "journalRoot": self._journal_root,
                 "unresolvedExecutionCount": unresolved,
+                "executionAccountSource": identity_source,
+                "executionAccountId": (
+                    identity.account_id.value if identity is not None else None
+                ),
+                "executionBinding": binding_snapshot.to_dict(),
+                "executionAccountResolved": identity is not None,
                 "reconciliationStatus": (
                     "UNRESOLVED_PRIOR_EXECUTION"
                     if unresolved
@@ -203,7 +272,7 @@ class HyroAutomationService:
                     unresolved_prior_execution,
                 )
                 blocker = unresolved_prior_execution(
-                    _HYRO_JOURNAL_DIR,
+                    _trial_journal_dir(),
                     binding=target_binding_key(trial_id),
                 )
                 if blocker is not None:
@@ -222,6 +291,14 @@ class HyroAutomationService:
                         ) from None
                     if route_blocker is not None:
                         raise HyroTradingError("HYRO_PRIOR_EXECUTION_UNRESOLVED")
+            # The account the route executes against must be an explicit,
+            # durable operator choice.  A configured store with no binding
+            # refuses to start; it never falls back to a constant identifier.
+            # This is checked after the prior-execution scan so an ambiguous
+            # earlier order is always reported first.
+            identity, _identity_source = self._resolve_identity()
+            if identity is None:
+                raise HyroTradingError("HYRO_EXECUTION_ACCOUNT_UNBOUND")
             manager = manager or self._default_manager()
             engine = getattr(manager, "engine", None)
             if (
@@ -237,7 +314,7 @@ class HyroAutomationService:
             try:
                 self._adapter.start()
                 sink = self.install_engine_route(
-                    engine, self._default_identity(), client_order_id=client_order_id,
+                    engine, identity, client_order_id=client_order_id,
                 )
                 loop_result = manager.start_loop()
                 if loop_result.get("success") is not True:
@@ -374,10 +451,14 @@ class HyroAutomationService:
             add("automationRoute", "BLOCKED", "HYRO_AUTOMATION_ROUTE_NOT_BOUND")
 
         trial_id = self._config.trial_public_id
-        if isinstance(trial_id, str) and trial_id.strip():
-            add("accountIdentity", "READY")
-        else:
+        has_trial = isinstance(trial_id, str) and trial_id.strip()
+        resolved_identity, _identity_source = self._resolve_identity()
+        if not has_trial:
             add("accountIdentity", "BLOCKED", "HYRO_TRIAL_ID_UNAVAILABLE")
+        elif resolved_identity is None:
+            add("accountIdentity", "BLOCKED", "HYRO_EXECUTION_ACCOUNT_UNBOUND")
+        else:
+            add("accountIdentity", "READY")
 
         if str(getattr(manager, "control_authority", "")).strip().upper() == "MANUAL":
             add("executionControl", "READY")
@@ -431,6 +512,12 @@ class HyroAutomationService:
             "available": not blockers,
             "checks": checks,
             "blockers": blockers,
+            "accountSource": _identity_source,
+            "accountId": (
+                resolved_identity.account_id.value
+                if resolved_identity is not None
+                else None
+            ),
             "grantsAuthority": False,
         }
 

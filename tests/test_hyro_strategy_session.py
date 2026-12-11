@@ -151,10 +151,15 @@ def _fixture(
 
 
 def _deps(tmp_path, fixture, *, session_mode, clock=lambda: NOW):
+    # A mutating session must carry a durable pre-send journal.  The fixture
+    # run injects an isolated one so nothing leaks into the shared runtime.
+    from backend.prop_trading.hyro_execution_journal import HyroExecutionJournal
+
     return build_dependencies_from_fixture(
         fixture, session_mode=session_mode,
         store=SessionStore(tmp_path / "sessions"), clock=clock,
         capabilities=_confirmed_capabilities(),
+        journal=HyroExecutionJournal(tmp_path / "journal"),
     )
 
 

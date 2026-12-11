@@ -170,6 +170,14 @@ class NormalBotManagerDriver:
         # declare the shared root; the runner never falls back silently.
         if not hyro_state_root_is_configured():
             raise BoundedTrialError("HYRO_STATE_DIR_NOT_CONFIGURED")
+        # The route executes against an explicitly bound account.  A runner
+        # with no binding would otherwise name a constant identifier, so it
+        # refuses before the manager is built.
+        from backend.prop_trading.execution_account_binding import resolve_store
+
+        binding_store = resolve_store()
+        if binding_store is None or not binding_store.read().bound:
+            raise BoundedTrialError("HYRO_EXECUTION_ACCOUNT_UNBOUND")
         self.manager = BotManager()
         # Absent an independently confirmed capability set the driver stays
         # fail-closed: the shared-contract adapter rejects unprotected entries.

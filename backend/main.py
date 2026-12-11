@@ -80,6 +80,7 @@ from backend.api.prop_paper_protection import create_prop_paper_protection_route
 from backend.api.hyro_trial_read import create_hyro_trial_read_router
 from backend.api.hyro_observation_read import create_hyro_observation_read_router
 from backend.api.account_registry import create_account_registry_router
+from backend.api.execution_binding import create_execution_binding_router
 from backend.api.hyro_automation import create_hyro_automation_router
 from backend.money_management.loss_application_registration import (
     get_money_management_config,
@@ -785,6 +786,9 @@ if _auth_configured:
         "/api/accounts/registry/verify",
         "/api/accounts/registry/refresh",
         "/api/accounts/registry/lifecycle",
+        # Explicit Hyro execution-account binding (operator session + CSRF).
+        "/api/prop-accounts/execution-binding",
+        "/api/prop-accounts/execution-binding/clear",
         # Knowledge Hub operator-login maintenance (write authorization).
         "/api/knowledge-hub/g12/approve",
         "/api/knowledge-hub/g12/import",
@@ -886,6 +890,9 @@ app.include_router(create_prop_paper_protection_router())
 app.include_router(create_hyro_trial_read_router())
 app.include_router(create_hyro_observation_read_router())
 app.include_router(create_account_registry_router())
+# Explicit operation-account binding for the Hyro route.  It names one
+# registered PROP account; it starts nothing and grants no authority.
+app.include_router(create_execution_binding_router())
 # PROP BOT lifecycle (BOT / MANUAL shared execution boundary). The service is
 # fail-closed: /start requires a RUNNING paper BotManager with execution
 # disabled, no unresolved prior journal entry, and provider capabilities that
