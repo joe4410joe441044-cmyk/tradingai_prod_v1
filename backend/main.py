@@ -756,6 +756,12 @@ if _auth_configured:
         "/api/bot/live-order-entry/disarm",
         "/api/bot/control",
         "/api/bot/manual-trade",
+        # FIX-R5: execution read surfaces are operator-session protected.  They
+        # are GET-only, so the CSRF layer never applies to them (safe methods
+        # bypass it); they are listed so this set stays a superset of the
+        # operator-protected surface, which keeps the invariant test exact.
+        "/api/bot/status",
+        "/api/bot/manual-trade/preparation",
         "/api/bot/saved-mode",
         "/api/bot/set_mode",
         "/api/bot/paper-account/capital",
@@ -789,6 +795,14 @@ if _auth_configured:
         # Explicit Hyro execution-account binding (operator session + CSRF).
         "/api/prop-accounts/execution-binding",
         "/api/prop-accounts/execution-binding/clear",
+        # Hyro automation lifecycle (operator session + CSRF).  START/STOP and
+        # reconcile change runtime authority, so they are protected exactly like
+        # the BOT lifecycle routes above.
+        "/api/prop-accounts/hyro-automation/start",
+        "/api/prop-accounts/hyro-automation/stop",
+        "/api/prop-accounts/hyro-automation/reconcile",
+        # PROP runtime application record (operator session + CSRF).
+        "/api/prop-configuration/configuration/apply",
         # Knowledge Hub operator-login maintenance (write authorization).
         "/api/knowledge-hub/g12/approve",
         "/api/knowledge-hub/g12/import",
@@ -898,6 +912,35 @@ app.include_router(create_execution_binding_router())
 # disabled, no unresolved prior journal entry, and provider capabilities that
 # admit entries. Mounting the router does not grant any execution authority.
 app.include_router(create_hyro_automation_router())
+
+# FIX-R2 wiring: a Hyro-routed MANUAL entry must name the PROP configuration
+# revision it was built against.  The provider resolves at most one
+# applied-and-verified configuration; anything else (none, several, unreadable)
+# returns None and the entry is denied instead of executing against an unknown
+# contract.  Import-time wiring is guarded so a partially configured
+# environment cannot fail the whole application.
+try:
+    from backend.bot_manager import get_bot_manager as _get_bot_manager
+    from backend.prop_trading.configuration_store import (
+        PropConfigurationStore as _PropConfigurationStore,
+    )
+    from backend.prop_trading.prop_runtime_application import (
+        resolve_application_store as _resolve_application_store,
+    )
+    from backend.prop_trading.prop_runtime_authority import (
+        build_configuration_authority_provider as _build_config_authority,
+    )
+
+    _get_bot_manager().set_configuration_authority_provider(
+        _build_config_authority(
+            configuration_store=_PropConfigurationStore(),
+            application_store=_resolve_application_store(),
+        )
+    )
+except Exception:
+    # The manager keeps its fail-closed default (no provider => Hyro MANUAL
+    # entries are denied).
+    pass
 
 app.include_router(trading_trace_router)
 

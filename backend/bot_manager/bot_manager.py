@@ -368,6 +368,11 @@ class BotManager:
         self.close_reservation = None
         self.manual_trade_requests = {}
         self.manual_trade_sequence = 0
+        # FIX-R2: the PROP configuration revision the operator's MANUAL intent
+        # was built against.  ``None`` means no authority is wired, in which
+        # case a Hyro-routed MANUAL entry fails closed rather than executing
+        # against an unknown configuration.
+        self._configuration_authority_provider = None
         governance_state["control_authority"] = self.control_authority
         governance_state["control_revision"] = self.control_revision
 
@@ -3760,6 +3765,84 @@ class BotManager:
     # common entry reservation, the approved-quantity binding and the shared
     # close boundary. The frontend never sends quantity or operation type.
 
+    def set_configuration_authority_provider(self, provider):
+        """Wire the PROP configuration revision authority (FIX-R2).
+
+        ``provider`` is a zero-argument callable returning either
+        ``{"key": str, "revision": int}`` for the configuration the runtime is
+        bound to, or ``None`` when no configuration is bound.  The manager
+        never invents a revision: without a provider a Hyro-routed MANUAL entry
+        is denied rather than executed against an unknown configuration.
+        """
+
+        self._configuration_authority_provider = provider
+
+    def _manual_trade_configuration_block(self, engine, request):
+        """Return a deny result for a stale/unknown configuration, else None.
+
+        Only the Hyro route requires the context.  The KuCoin PAPER/LIVE route
+        is governed by the existing control-revision contract and is left
+        untouched, so this check cannot change NORMAL behaviour.
+        """
+
+        venue = str(
+            getattr(engine, "external_execution_venue", "") or ""
+        ).strip().upper()
+        if venue != "HYRO_MCP":
+            return None
+        provider = self._configuration_authority_provider
+        if provider is None:
+            return self._manual_trade_deny(
+                "CONFIGURATION_CONTEXT_UNAVAILABLE",
+                request_id=request.get("requestId"),
+            )
+        try:
+            current = provider()
+        except Exception:
+            return self._manual_trade_deny(
+                "CONFIGURATION_CONTEXT_UNAVAILABLE",
+                request_id=request.get("requestId"),
+            )
+        if not isinstance(current, dict):
+            return self._manual_trade_deny(
+                "CONFIGURATION_CONTEXT_UNAVAILABLE",
+                request_id=request.get("requestId"),
+            )
+        expected_key = request.get("expectedConfigurationKey")
+        expected_revision = request.get("expectedConfigurationRevision")
+        if (
+            not isinstance(expected_key, str)
+            or not expected_key.strip()
+            or type(expected_revision) is not int
+            or expected_revision < 0
+        ):
+            return self._manual_trade_deny(
+                "CONFIGURATION_CONTEXT_REQUIRED",
+                request_id=request.get("requestId"),
+            )
+        current_key = str(current.get("key") or "").strip()
+        current_revision = current.get("revision")
+        if not current_key or type(current_revision) is not int:
+            return self._manual_trade_deny(
+                "CONFIGURATION_CONTEXT_UNAVAILABLE",
+                request_id=request.get("requestId"),
+            )
+        if expected_key.strip() != current_key:
+            return self._manual_trade_deny(
+                "CONFIGURATION_CONTEXT_MISMATCH",
+                request_id=request.get("requestId"),
+                expectedConfigurationKey=expected_key.strip(),
+                currentConfigurationKey=current_key,
+            )
+        if expected_revision != current_revision:
+            return self._manual_trade_deny(
+                "DENY_STALE_CONFIGURATION_REVISION",
+                request_id=request.get("requestId"),
+                expectedConfigurationRevision=expected_revision,
+                currentConfigurationRevision=current_revision,
+            )
+        return None
+
     @staticmethod
     def _manual_trade_deny(
         reason,
@@ -3781,10 +3864,8 @@ class BotManager:
 
     @staticmethod
     def _classify_manual_operation(position_state, action):
-
         action = str(action or "").strip().upper()
         state = str(position_state or "").strip().upper()
-
         if state == "FLAT":
             if action == "BUY":
                 return MANUAL_OPERATION_ENTRY_LONG
@@ -4489,6 +4570,11 @@ class BotManager:
                 if expected_position_id is not None
                 else None
             ),
+            # FIX-R2: the configuration context is part of the request
+            # identity, so a replay carrying a different (e.g. older) context
+            # is refused instead of returning a stale success.
+            request.get("expectedConfigurationKey"),
+            request.get("expectedConfigurationRevision"),
         )
 
         with self.execution_authority_lock:
@@ -4578,6 +4664,17 @@ class BotManager:
                         "RUNTIME_NOT_READY",
                         request_id=request_id,
                     ),
+                )
+
+            # FIX-R2: on the Hyro route the human intent is only valid for the
+            # PROP configuration revision it was built against.  A stale or
+            # missing context is denied before any admission or send.
+            configuration_block = self._manual_trade_configuration_block(
+                engine, request
+            )
+            if configuration_block is not None:
+                return self._record_manual_trade(
+                    request_id, signature, configuration_block
                 )
 
             # AUTO Market Selection may change the active symbol at runtime.

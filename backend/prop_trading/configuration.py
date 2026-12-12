@@ -64,6 +64,11 @@ class ContractVerificationStatus(str, Enum):
 
 class RuntimeConnectionStatus(str, Enum):
     NOT_CONNECTED = "NOT_CONNECTED"
+    # A saved revision was explicitly applied to the runtime boundary and the
+    # saved revision has not moved since.
+    APPLIED = "APPLIED"
+    # An older revision was applied and the saved document has since advanced.
+    APPLICATION_STALE = "APPLICATION_STALE"
     UNKNOWN = "UNKNOWN"
 
 
@@ -694,28 +699,51 @@ class PropConfiguration:
             == ContractVerificationStatus.VERIFIED.value
         )
 
-    def authority(self) -> Dict[str, Any]:
+    def authority(
+        self, application: Mapping[str, Any] | None = None
+    ) -> Dict[str, Any]:
         """Return the explicit SAVED / VALIDATED / VERIFIED separation.
 
-        Runtime application and execution are deliberately ``NOT_CONNECTED``;
-        V5 never claims a saved configuration is in force.
+        ``runtimeEffective`` is only ``APPLIED`` when an explicit application
+        record names this exact configuration revision.  Without such a record
+        the value stays ``NOT_CONNECTED``: saving a document never claims it is
+        in force.  Execution is never reported from this projection at all.
         """
         configured = (
             self.configuration_status
             != PropConfigurationStatus.NOT_CONFIGURED.value
         )
+        runtime_effective = self._runtime_effective(application)
         return {
             "saved": configured,
             "validated": self.configuration_status
             == PropConfigurationStatus.VALIDATED.value,
             "contractVerified": self.is_contract_verified,
             "contractVerificationStatus": self.contract_verification_status,
-            "runtimeEffective": RuntimeConnectionStatus.NOT_CONNECTED.value,
+            "runtimeEffective": runtime_effective,
             "executed": RuntimeConnectionStatus.NOT_CONNECTED.value,
-            "runtimeConnection": RuntimeConnectionStatus.NOT_CONNECTED.value,
+            "runtimeConnection": runtime_effective,
         }
 
-    def to_dict(self) -> Dict[str, Any]:
+    def _runtime_effective(self, application: Mapping[str, Any] | None) -> str:
+        if not isinstance(application, Mapping):
+            return RuntimeConnectionStatus.NOT_CONNECTED.value
+        applied_revision = application.get("appliedRevision")
+        if not isinstance(applied_revision, int) or isinstance(applied_revision, bool):
+            return RuntimeConnectionStatus.NOT_CONNECTED.value
+        if application.get("state") != "APPLIED":
+            return RuntimeConnectionStatus.NOT_CONNECTED.value
+        if applied_revision == self.configuration_revision:
+            return RuntimeConnectionStatus.APPLIED.value
+        if applied_revision < self.configuration_revision:
+            return RuntimeConnectionStatus.APPLICATION_STALE.value
+        # An applied revision ahead of the saved one means the two documents
+        # disagree; never guess which one is authoritative.
+        return RuntimeConnectionStatus.UNKNOWN.value
+
+    def to_dict(
+        self, application: Mapping[str, Any] | None = None
+    ) -> Dict[str, Any]:
         return {
             "schemaVersion": self.schema_version,
             "providerId": self.provider_id,
@@ -733,7 +761,7 @@ class PropConfiguration:
                 "verifiedAt": self.contract_verified_at,
                 "effectiveDate": self.contract_effective_date,
             },
-            "configurationAuthority": self.authority(),
+            "configurationAuthority": self.authority(application),
             "createdAt": _format_timestamp(self.created_at),
             "updatedAt": _format_timestamp(self.updated_at),
         }

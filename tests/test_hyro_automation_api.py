@@ -42,8 +42,14 @@ class Service:
         }
 
 
-def app(service):
+def app(service, *, csrf: bool = True):
     subject = FastAPI()
+    from backend.auth.dependencies import require_csrf
+
+    if csrf:
+        # FIX-R5: the lifecycle routes now enforce the double-submit contract.
+        subject.dependency_overrides[require_csrf] = lambda: "fixture"
+
     @subject.middleware("http")
     async def inject_operator(request: Request, call_next):
         request.scope["operator_session"] = {
@@ -84,6 +90,19 @@ def test_reconcile_is_same_origin_and_never_a_send_route():
     )
     assert accepted.status_code == 200
     assert accepted.json()["reconciliation"]["unresolvedCount"] == 0
+
+
+def test_lifecycle_routes_require_csrf_double_submit():
+    """FIX-R5: a same-origin POST alone is not enough to move authority."""
+
+    service = Service()
+    client = TestClient(app(service, csrf=False), base_url="http://testserver")
+    blocked = client.post(
+        "/api/prop-accounts/hyro-automation/start",
+        headers={"origin": "http://testserver"},
+    )
+    assert blocked.status_code == 403
+    assert service.value["runtimeState"] == "STOPPED"
 
 
 def test_mutations_require_same_origin_and_stop_revokes_new_order_authority():

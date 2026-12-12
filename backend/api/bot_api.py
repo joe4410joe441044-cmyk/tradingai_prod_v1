@@ -80,6 +80,12 @@ class ManualTradeRequest(BaseModel):
     expectedSymbol: str = Field(..., min_length=1, max_length=32)
     expectedMode: Literal["paper", "live"]
     expectedPositionId: Optional[str] = Field(None, max_length=128)
+    # FIX-R2: the PROP configuration the human intent was built against.  They
+    # are optional here because the NORMAL KuCoin route does not use them; the
+    # manager requires them for a Hyro-routed entry and fails closed when they
+    # are missing or stale.
+    expectedConfigurationKey: Optional[str] = Field(None, max_length=256)
+    expectedConfigurationRevision: Optional[int] = Field(None, ge=0, strict=True)
 
 
 # =========================
@@ -676,7 +682,9 @@ def manual_trade(
 
 
 @router.get("/manual-trade/preparation")
-def manual_trade_preparation():
+def manual_trade_preparation(
+    _operator: str = Depends(require_operator_session),
+):
     return get_bot_manager().get_manual_trade_preparation()
 
 
@@ -684,7 +692,7 @@ def manual_trade_preparation():
 # STATUS
 # =========================
 @router.get("/status", response_model=StatusResponse)
-def get_status():
+def get_status(_operator: str = Depends(require_operator_session)):
 
     bot_manager = get_bot_manager()
     status = bot_manager.get_status()

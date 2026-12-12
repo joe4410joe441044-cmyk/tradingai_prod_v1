@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any
+from uuid import uuid4
 
 from backend.accounts.models import (
     ACCOUNT_IDENTITY_SCHEMA_VERSION,
@@ -40,6 +41,14 @@ from backend.prop_trading.execution_account_binding import (
     resolve_store as resolve_binding_store,
     unconfigured_snapshot,
 )
+from backend.prop_trading.hyro_runtime_coordination import (
+    HyroRuntimeLeaseStore,
+    RuntimeLeaseError,
+    RuntimeLeaseSnapshot,
+    RuntimeLeaseState,
+    coordination_lock,
+    resolve_lease_store,
+)
 
 
 HYRO_AUTOMATION_ACCOUNT_ID = "acc_20000000000040008000000000000002"
@@ -73,6 +82,7 @@ class HyroAutomationService:
         capabilities: AdapterCapabilities | None = None,
         journal: HyroExecutionJournal | None = None,
         binding_store: ExecutionAccountBindingStore | None = None,
+        lease_store: HyroRuntimeLeaseStore | None = None,
     ) -> None:
         self._config = config or HyroTradingConfig.from_environment()
         self._adapter = adapter or HyroMcpTradingAdapter(config=self._config)
@@ -108,6 +118,19 @@ class HyroAutomationService:
         self._bound_manager = None
         self._bound_engine = None
         self._bound_sink = None
+        # The identity the route actually executes against.  Captured once at
+        # START and never re-read from the document, so a later binding edit
+        # cannot silently redirect (or misdescribe) a live route.
+        self._bound_identity = None
+        self._bound_binding_revision: int | None = None
+        self._bound_runtime_id: str | None = None
+        self._lease_store = (
+            lease_store
+            if lease_store is not None
+            else resolve_lease_store(
+                binding_store.path if binding_store is not None else None
+            )
+        )
 
     @staticmethod
     def _default_manager():
@@ -166,6 +189,229 @@ class HyroAutomationService:
             return self._default_identity(), "LEGACY_DEFAULT"
         return None, snapshot.state.value
 
+    # -------------------------------------------------- runtime coordination
+    def runtime_lease(self) -> RuntimeLeaseSnapshot | None:
+        """Durable runtime lease, or ``None`` when no durable root exists."""
+
+        store = self._lease_store
+        if store is None:
+            return None
+        try:
+            return store.read()
+        except Exception:
+            return RuntimeLeaseSnapshot(
+                RuntimeLeaseState.UNSAFE, detail="LEASE_READ_FAILED"
+            )
+
+    @property
+    def runtime_bound(self) -> bool:
+        """True when this process currently holds a bound execution runtime."""
+
+        return self._bound_manager is not None
+
+    def binding_mutation_block(self, manager: object | None = None) -> str | None:
+        """Block code for a binding mutation, or ``None`` when it is allowed.
+
+        The gate is a whitelist: the runtime must be proven stopped (no durable
+        lease) *and* this process must hold no bound manager.  Nothing else is
+        accepted, so neither a live runtime, an orphaned runtime, nor an
+        unreadable lease can be mutated under.
+
+        Deliberately lock-free: the HTTP binding boundary calls this while it
+        already holds the cross-process coordination lock, and taking the
+        service lock here would invert the ``service -> coordination`` order
+        that ``start`` uses.  Both reads are single attribute loads, and the
+        durable lease remains the authoritative cross-process signal.
+        """
+
+        bound = manager if manager is not None else self._bound_manager
+        lease = self.runtime_lease()
+        if bound is not None:
+            return "HYRO_EXECUTION_BINDING_RUNTIME_ACTIVE"
+        if lease is None:
+            return "HYRO_EXECUTION_BINDING_COORDINATION_UNAVAILABLE"
+        if lease.state is RuntimeLeaseState.ABSENT:
+            return None
+        if lease.state is RuntimeLeaseState.ACTIVE:
+            return "HYRO_EXECUTION_BINDING_RUNTIME_ACTIVE"
+        if lease.state is RuntimeLeaseState.ORPHANED:
+            return "HYRO_EXECUTION_RUNTIME_LEASE_ORPHANED"
+        return "HYRO_EXECUTION_RUNTIME_LEASE_UNTRUSTED"
+
+    def _lease_directory(self) -> Path | None:
+        store = self._lease_store
+        return store.path.parent if store is not None else None
+
+    def _reset_bound_state(self) -> None:
+        self._bound_manager = None
+        self._bound_engine = None
+        self._bound_sink = None
+        self._bound_identity = None
+        self._bound_binding_revision = None
+        self._bound_runtime_id = None
+
+    def entry_authority_block(self) -> str | None:
+        """Final pre-send authority re-check for the live route.
+
+        Evaluated at the send boundary, not at START.  It answers one question:
+        is the account this route captured still the account the operator has
+        configured?  Any doubt — no runtime, an unexpected lease, a cleared or
+        re-pointed binding, or a revision change — refuses the entry before a
+        journal marker is written, so a blocked entry never dirties the
+        durable journal.
+        """
+
+        with self._lock:
+            manager = self._bound_manager
+            captured = self._bound_identity
+            if manager is None or captured is None:
+                return "HYRO_ENTRY_RUNTIME_NOT_BOUND"
+            lease = self.runtime_lease()
+            if lease is None:
+                return "HYRO_ENTRY_RUNTIME_LEASE_INVALID"
+            if lease.state is not RuntimeLeaseState.ACTIVE or lease.lease is None:
+                return "HYRO_ENTRY_RUNTIME_LEASE_INVALID"
+            if lease.lease.account_id != captured.account_id.value:
+                return "HYRO_ENTRY_RUNTIME_LEASE_MISMATCH"
+            if (
+                self._bound_runtime_id is not None
+                and lease.lease.runtime_id != self._bound_runtime_id
+            ):
+                return "HYRO_ENTRY_RUNTIME_LEASE_MISMATCH"
+            snapshot = self.execution_binding()
+            if snapshot.state is not BindingState.BOUND or snapshot.binding is None:
+                return "HYRO_ENTRY_ACCOUNT_UNRESOLVED"
+            if snapshot.binding.account_id != captured.account_id.value:
+                return "HYRO_ENTRY_ACCOUNT_MISMATCH"
+            if (
+                self._bound_binding_revision is not None
+                and snapshot.binding.binding_revision != self._bound_binding_revision
+            ):
+                return "HYRO_ENTRY_BINDING_REVISION_CHANGED"
+            return None
+
+    def _configured_account(self) -> dict[str, Any]:
+        snapshot = self.execution_binding()
+        identity, source = self._resolve_identity()
+        return {
+            "state": snapshot.state.value,
+            "accountId": identity.account_id.value if identity is not None else None,
+            "bindingRevision": snapshot.binding_revision,
+            "source": "BINDING_DOCUMENT",
+            "resolved": identity is not None,
+            "resolutionSource": source,
+            "grantsAuthority": False,
+            "displaySelectionBound": False,
+        }
+
+    def _effective_account(self) -> dict[str, Any]:
+        """The account the live route captured, from durable state only.
+
+        While this process holds a bound manager the captured identity is
+        authoritative.  After a restart the durable lease answers instead, so
+        the projection survives a page reload and does not depend on any
+        client-held reference.
+        """
+
+        with self._lock:
+            manager = self._bound_manager
+            captured = self._bound_identity
+            lease = self.runtime_lease()
+            if manager is not None and captured is not None:
+                return {
+                    "state": "RUNNING",
+                    "accountId": captured.account_id.value,
+                    "bindingRevision": self._bound_binding_revision,
+                    "runtimeId": self._bound_runtime_id,
+                    "source": "CAPTURED_AT_START",
+                    "capturedAt": (
+                        lease.lease.acquired_at
+                        if lease is not None and lease.lease is not None
+                        else None
+                    ),
+                    "grantsAuthority": False,
+                }
+            if lease is not None and lease.state is RuntimeLeaseState.ACTIVE:
+                payload = {
+                    "state": "RUNNING",
+                    "accountId": lease.lease.account_id if lease.lease else None,
+                    "bindingRevision": (
+                        lease.lease.binding_revision if lease.lease else None
+                    ),
+                    "runtimeId": lease.lease.runtime_id if lease.lease else None,
+                    "source": "DURABLE_LEASE",
+                    "capturedAt": lease.lease.acquired_at if lease.lease else None,
+                    "grantsAuthority": False,
+                }
+                return payload
+            state = "UNBOUND"
+            if lease is not None:
+                state = {
+                    RuntimeLeaseState.ORPHANED: "LEASE_ORPHANED",
+                    RuntimeLeaseState.CORRUPT: "LEASE_UNTRUSTED",
+                    RuntimeLeaseState.UNSAFE: "LEASE_UNTRUSTED",
+                    RuntimeLeaseState.INCOMPATIBLE: "LEASE_UNTRUSTED",
+                }.get(lease.state, "UNBOUND")
+            return {
+                "state": state,
+                "accountId": None,
+                "bindingRevision": None,
+                "runtimeId": None,
+                "source": "NONE",
+                "capturedAt": None,
+                "grantsAuthority": False,
+            }
+
+    def _divergence(self, block: str | None) -> str:
+        if self._bound_manager is None:
+            lease = self.runtime_lease()
+            if lease is not None and lease.state is not RuntimeLeaseState.ABSENT:
+                if lease.state is RuntimeLeaseState.ACTIVE:
+                    return "RUNTIME_NOT_IN_THIS_PROCESS"
+                if lease.state is RuntimeLeaseState.ORPHANED:
+                    return "LEASE_ORPHANED"
+                return "LEASE_UNTRUSTED"
+            return "NOT_RUNNING"
+        if block is None:
+            return "NONE"
+        return {
+            "HYRO_ENTRY_ACCOUNT_MISMATCH": "ACCOUNT_MISMATCH",
+            "HYRO_ENTRY_BINDING_REVISION_CHANGED": "BINDING_REVISION_CHANGED",
+            "HYRO_ENTRY_ACCOUNT_UNRESOLVED": "RUNTIME_ACCOUNT_UNRESOLVED",
+            "HYRO_ENTRY_RUNTIME_LEASE_INVALID": "LEASE_INVALID",
+            "HYRO_ENTRY_RUNTIME_LEASE_MISMATCH": "LEASE_MISMATCH",
+            "HYRO_ENTRY_RUNTIME_NOT_BOUND": "RUNTIME_NOT_BOUND",
+        }.get(block, "UNKNOWN")
+
+    def _release_lease(self, runtime_id: str | None) -> None:
+        """Release the durable lease under the coordination lock.
+
+        Best effort by design: a release failure must never mask the stop that
+        already revoked authority, and a stale lease can only ever *block*
+        mutations (fail-closed), never enable one.
+
+        If the coordination lock cannot be taken (another process is mid
+        mutation) the owning runtime still releases directly: its own lease
+        file is the only thing being removed, so no reader can observe a
+        mutation it did not already refuse.
+        """
+
+        store = self._lease_store
+        if store is None:
+            return
+        try:
+            with coordination_lock(store.path.parent):
+                store.release(runtime_id=runtime_id)
+            return
+        except RuntimeLeaseError:
+            pass
+        except Exception:
+            return
+        try:
+            store.release(runtime_id=runtime_id)
+        except Exception:
+            pass
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             result = self._adapter.status()
@@ -185,6 +431,12 @@ class HyroAutomationService:
                     unresolved = -1
             binding_snapshot = self.execution_binding()
             identity, identity_source = self._resolve_identity()
+            block = self.entry_authority_block()
+            configured = self._configured_account()
+            effective = self._effective_account()
+            lease_snapshot = self.runtime_lease()
+            mutation_block = self.binding_mutation_block(manager)
+            mutation_allowed = mutation_block is None
             return {
                 **result,
                 "configured": self._config.ready,
@@ -194,12 +446,27 @@ class HyroAutomationService:
                 "persistentJournal": journal_state,
                 "journalRoot": self._journal_root,
                 "unresolvedExecutionCount": unresolved,
-                "executionAccountSource": identity_source,
+                # ``executionAccountId`` is retained for compatibility and is
+                # the *configured document* value.  It is not the executing
+                # account; use ``effectiveExecutionAccount`` for that.
                 "executionAccountId": (
                     identity.account_id.value if identity is not None else None
                 ),
-                "executionBinding": binding_snapshot.to_dict(),
+                "executionAccountSource": identity_source,
                 "executionAccountResolved": identity is not None,
+                "executionAccountProjection": "CONFIGURED_DOCUMENT",
+                "configuredExecutionAccount": configured,
+                "effectiveExecutionAccount": effective,
+                "executionAccountDivergence": self._divergence(block),
+                "entryAuthorityBlock": block,
+                "runtimeLease": (
+                    lease_snapshot.to_dict()
+                    if lease_snapshot is not None
+                    else {"state": "UNCONFIGURED", "active": False, "grantsAuthority": False}
+                ),
+                "bindingMutationAllowed": mutation_allowed,
+                "bindingMutationBlock": mutation_block,
+                "executionBinding": binding_snapshot.to_dict(),
                 "reconciliationStatus": (
                     "UNRESOLVED_PRIOR_EXECUTION"
                     if unresolved
@@ -300,6 +567,40 @@ class HyroAutomationService:
             if identity is None:
                 raise HyroTradingError("HYRO_EXECUTION_ACCOUNT_UNBOUND")
             manager = manager or self._default_manager()
+            # The runtime slot and the captured identity are taken under the
+            # cross-process coordination lock, *before* any authority exists.
+            # A binding mutation takes the same lock, so the pair is atomic:
+            # START cannot capture an account that a concurrent bind is
+            # changing, and a bind cannot slip in between the capture and the
+            # lease that proves it.
+            runtime_id = f"hyro-runtime-{uuid4().hex}"
+            lease_store = self._lease_store
+            if lease_store is None:
+                raise HyroTradingError("HYRO_EXECUTION_BINDING_COORDINATION_UNAVAILABLE")
+            binding_snapshot = self.execution_binding()
+            if (
+                binding_snapshot.state is not BindingState.BOUND
+                or binding_snapshot.binding is None
+            ):
+                raise HyroTradingError("HYRO_EXECUTION_ACCOUNT_UNBOUND")
+            captured_revision = binding_snapshot.binding.binding_revision
+            try:
+                with coordination_lock(lease_store.path.parent):
+                    # Re-read inside the lock: the identity used must be the
+                    # one the lease records.
+                    fresh = self.execution_binding()
+                    if fresh.state is not BindingState.BOUND or fresh.binding is None:
+                        raise HyroTradingError("HYRO_EXECUTION_ACCOUNT_UNBOUND")
+                    if fresh.binding.account_id != identity.account_id.value:
+                        raise HyroTradingError("HYRO_EXECUTION_ACCOUNT_CHANGED")
+                    captured_revision = fresh.binding.binding_revision
+                    lease_store.acquire(
+                        account_id=identity.account_id.value,
+                        binding_revision=captured_revision,
+                        runtime_id=runtime_id,
+                    )
+            except RuntimeLeaseError as error:
+                raise HyroTradingError(error.safe_code) from None
             engine = getattr(manager, "engine", None)
             if (
                 getattr(manager, "lifecycle_state", None) != "RUNNING"
@@ -307,9 +608,11 @@ class HyroAutomationService:
                 or str(getattr(engine, "mode", "")).strip().lower() != "paper"
                 or getattr(manager, "loop_state", None) != "STOPPED"
             ):
+                self._release_lease(runtime_id)
                 raise HyroTradingError("HYRO_BOT_MANAGER_MONITORING_START_REQUIRED")
             from backend.runtime.governance_runtime import governance_state
             if governance_state.get("execution_enabled") is not False:
+                self._release_lease(runtime_id)
                 raise HyroTradingError("HYRO_BOT_MANAGER_EXECUTION_MUST_BE_DISABLED")
             try:
                 self._adapter.start()
@@ -325,6 +628,9 @@ class HyroAutomationService:
                 self._bound_manager = manager
                 self._bound_engine = engine
                 self._bound_sink = sink
+                self._bound_identity = identity
+                self._bound_binding_revision = captured_revision
+                self._bound_runtime_id = runtime_id
                 setattr(manager, "_hyro_automation_service", self)
                 return self.status()
             except Exception as error:
@@ -336,6 +642,11 @@ class HyroAutomationService:
                     pass
                 from backend.prop_trading.hyro_strategy_order_bridge import remove_hyro_execution_route
                 remove_hyro_execution_route(engine)
+                self._reset_bound_state()
+                try:
+                    self._release_lease(runtime_id)
+                except Exception:
+                    pass
                 if isinstance(error, HyroTradingError):
                     raise
                 raise HyroTradingError("HYRO_BOT_MANAGER_WIRING_FAILED") from None
@@ -353,9 +664,11 @@ class HyroAutomationService:
                 remove_hyro_execution_route(engine)
             if manager is not None and getattr(manager, "_hyro_automation_service", None) is self:
                 delattr(manager, "_hyro_automation_service")
-            self._bound_manager = None
-            self._bound_engine = None
-            self._bound_sink = None
+            runtime_id = self._bound_runtime_id
+            # Release the runtime slot only after authority is revoked, so the
+            # durable lease never outlives the authority it describes.
+            self._release_lease(runtime_id)
+            self._reset_bound_state()
             return self.status()
 
     def submit_strategy_order(self, intent: HyroStrategyOrder):
@@ -385,6 +698,16 @@ class HyroAutomationService:
                     ),
                     observed_at=datetime.now(timezone.utc),
                 )
+            # M7: the internal ingress enforces the same account/lease
+            # re-check as the engine sink, so no second path can bypass it.
+            block = self.entry_authority_block()
+            if block:
+                return HyroOrderResult(
+                    client_order_id=intent.client_order_id,
+                    state=HyroOrderState.REJECTED,
+                    safe_code=block,
+                    observed_at=datetime.now(timezone.utc),
+                )
             return self._adapter.submit_strategy_order(intent)
 
     def build_execution_adapter(self, identity: AccountIdentity):
@@ -400,6 +723,7 @@ class HyroAutomationService:
             trial_public_id=self._config.trial_public_id or "",
             capabilities=self._capabilities,
             journal=self._journal,
+            entry_authority_check=self.entry_authority_block,
         )
 
     def install_engine_route(
@@ -518,6 +842,10 @@ class HyroAutomationService:
                 if resolved_identity is not None
                 else None
             ),
+            # FIX-R4: readiness distinguishes the configured document from the
+            # account a live route actually captured.
+            "effectiveAccountId": self._effective_account()["accountId"],
+            "accountDivergence": self._divergence(self.entry_authority_block()),
             "grantsAuthority": False,
         }
 
@@ -534,9 +862,9 @@ class HyroAutomationService:
                 remove_hyro_execution_route(self._bound_engine)
             if getattr(manager, "_hyro_automation_service", None) is self:
                 delattr(manager, "_hyro_automation_service")
-            self._bound_manager = None
-            self._bound_engine = None
-            self._bound_sink = None
+            runtime_id = self._bound_runtime_id
+            self._release_lease(runtime_id)
+            self._reset_bound_state()
             return True
 
 

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from backend.auth.dependencies import require_operator_session
+from backend.auth.dependencies import require_csrf, require_operator_session
 from backend.execution.hyro_mcp_trading_adapter import HyroTradingError
 from backend.prop_trading.hyro_automation_service import (
     HyroAutomationService,
@@ -57,6 +57,7 @@ def create_hyro_automation_router(
     def reconcile(
         request: Request,
         _identity: str = Depends(require_operator_session),
+        _csrf: str = Depends(require_csrf),
     ) -> JSONResponse:
         """Read-only reconciliation of ambiguous prior submissions.
 
@@ -87,6 +88,7 @@ def create_hyro_automation_router(
     def start(
         request: Request,
         _identity: str = Depends(require_operator_session),
+        _csrf: str = Depends(require_csrf),
     ) -> JSONResponse:
         return mutate(request, runtime.start)
 
@@ -94,6 +96,7 @@ def create_hyro_automation_router(
     def stop(
         request: Request,
         _identity: str = Depends(require_operator_session),
+        _csrf: str = Depends(require_csrf),
     ) -> JSONResponse:
         return mutate(request, runtime.stop)
 

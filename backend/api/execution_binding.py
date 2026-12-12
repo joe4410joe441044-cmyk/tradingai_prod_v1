@@ -35,11 +35,47 @@ from backend.prop_trading.execution_account_binding import (
     resolve_store,
     unconfigured_snapshot,
 )
+from backend.prop_trading.hyro_runtime_coordination import (
+    HyroRuntimeLeaseStore,
+    RuntimeLeaseError,
+    RuntimeLeaseSnapshot,
+    RuntimeLeaseState,
+    binding_mutation_block,
+    coordination_lock,
+    resolve_runtime_lease_path,
+)
 
 MAX_REQUEST_BYTES = 8 * 1024
 
 EXECUTION_BINDING_STATE_ATTRIBUTE = "execution_account_binding_store"
 EXECUTION_BINDING_ACCOUNT_SERVICE_ATTRIBUTE = "execution_binding_account_service"
+
+
+def _runtime_block(store: ExecutionAccountBindingStore) -> str | None:
+    """Gate a binding mutation on a proven-stopped runtime.
+
+    The durable lease is authoritative across processes; the in-process
+    automation service adds the case where a manager is bound but the lease
+    write has not landed yet.  Both must say "stopped" for a mutation to pass.
+    """
+
+    lease_path = resolve_runtime_lease_path(store.path)
+    lease: RuntimeLeaseSnapshot | None = None
+    if lease_path is not None:
+        try:
+            lease = HyroRuntimeLeaseStore(lease_path).read()
+        except Exception:
+            lease = RuntimeLeaseSnapshot(
+                RuntimeLeaseState.UNSAFE, detail="LEASE_READ_FAILED"
+            )
+    from backend.prop_trading.hyro_automation_service import (
+        get_existing_hyro_automation_service,
+    )
+
+    service = get_existing_hyro_automation_service()
+    bound = bool(service is not None and service.runtime_bound)
+    return binding_mutation_block(lease=lease, in_process_bound=bound)
+
 
 
 def _safe_error(status: int, code: str) -> JSONResponse:
@@ -118,10 +154,16 @@ def create_execution_binding_router(
         if store is None:
             payload = unconfigured_snapshot().to_dict()
             payload["configuredPath"] = None
+            payload["mutationAllowed"] = False
+            payload["mutationBlock"] = "HYRO_EXECUTION_BINDING_UNCONFIGURED"
             return payload
         snapshot = store.read()
         payload = snapshot.to_dict()
         payload["configuredPath"] = str(store.path)
+        block = _runtime_block(store)
+        # Binding mutation is a whitelist: no live runtime, proven stopped.
+        payload["mutationAllowed"] = block is None
+        payload["mutationBlock"] = block
         if snapshot.bound:
             payload["eligibility"] = _eligibility(accounts, snapshot.binding)
         return payload
@@ -217,16 +259,25 @@ def create_execution_binding_router(
         if not program or not phase:
             return _safe_error(409, "HYRO_EXECUTION_ACCOUNT_IDENTITY_INCOMPLETE")
 
+        # M7: the write is only legal while no runtime is live.  The check and
+        # the write happen under one cross-process lock so a concurrent START
+        # cannot capture the account between them.
         try:
-            status, snapshot = store.bind(
-                account_id=projection["accountId"],
-                account_type=AccountType(projection["accountType"]),
-                execution_mode=ExecutionMode(projection["executionMode"]),
-                execution_venue=ExecutionVenue(projection["executionVenue"]),
-                prop_program=PropProgram(program),
-                prop_phase=PropPhase(phase),
-                expected_revision=expected_revision,
-            )
+            with coordination_lock(store.path.parent, timeout=store.lock_timeout):
+                block = _runtime_block(store)
+                if block is not None:
+                    return _safe_error(409, block)
+                status, snapshot = store.bind(
+                    account_id=projection["accountId"],
+                    account_type=AccountType(projection["accountType"]),
+                    execution_mode=ExecutionMode(projection["executionMode"]),
+                    execution_venue=ExecutionVenue(projection["executionVenue"]),
+                    prop_program=PropProgram(program),
+                    prop_phase=PropPhase(phase),
+                    expected_revision=expected_revision,
+                )
+        except RuntimeLeaseError as error_value:
+            return _safe_error(409, error_value.safe_code)
         except ExecutionAccountBindingError as error_value:
             return _safe_error(409, error_value.safe_code)
 
@@ -265,7 +316,13 @@ def create_execution_binding_router(
         ):
             return _safe_error(400, "INVALID_EXPECTED_REVISION")
         try:
-            status, snapshot = store.clear(expected_revision=expected_revision)
+            with coordination_lock(store.path.parent, timeout=store.lock_timeout):
+                block = _runtime_block(store)
+                if block is not None:
+                    return _safe_error(409, block)
+                status, snapshot = store.clear(expected_revision=expected_revision)
+        except RuntimeLeaseError as error_value:
+            return _safe_error(409, error_value.safe_code)
         except ExecutionAccountBindingError as error_value:
             return _safe_error(409, error_value.safe_code)
         if status is BindingMutationStatus.REVISION_MISMATCH:

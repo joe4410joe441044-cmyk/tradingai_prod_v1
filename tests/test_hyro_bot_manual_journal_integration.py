@@ -55,6 +55,11 @@ from backend.runtime.governance_runtime import (
 SYMBOL = "BTCUSDT"
 TRIAL = "trial-public-id-fixture"
 NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
+# FIX-R2: the PROP configuration the MANUAL intent was built against.  The
+# Hyro route requires it; the fixture installs a provider so the happy path
+# stays reachable without touching a real configuration store.
+CONFIG_KEY = "HYROTRADER|challenge-fixture|FREE_TRIAL|acc_fixture"
+CONFIG_REVISION = 4
 
 
 @pytest.fixture(autouse=True)
@@ -284,17 +289,24 @@ def build_manual_manager(*, journal, capabilities, transport=None):
     }
     result = manager.set_execution_control(CONTROL_AUTHORITY_MANUAL)
     assert result["success"] is True
+    manager.set_configuration_authority_provider(
+        lambda: {"key": CONFIG_KEY, "revision": CONFIG_REVISION}
+    )
     return manager, engine, transport, mcp, recorder
 
 
-def manual_trade(manager, action="BUY", request_id="manual-1"):
-    return manager.execute_manual_trade({
+def manual_trade(manager, action="BUY", request_id="manual-1", **overrides):
+    request = {
         "action": action,
         "requestId": request_id,
         "expectedMode": "paper",
         "expectedSymbol": SYMBOL,
         "expectedControlRevision": manager.control_revision,
-    })
+        "expectedConfigurationKey": CONFIG_KEY,
+        "expectedConfigurationRevision": CONFIG_REVISION,
+    }
+    request.update(overrides)
+    return manager.execute_manual_trade(request)
 
 
 def test_manual_entry_requires_manual_control_authority(tmp_path):

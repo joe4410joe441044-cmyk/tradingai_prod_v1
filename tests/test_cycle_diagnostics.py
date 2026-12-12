@@ -452,6 +452,10 @@ def test_status_api_preserves_provenance_and_boolean_values(monkeypatch, cycle_i
                    runtimeSynchronizationState="OFFLINE", tradingCycleDiagnostics=diagnostics)
     monkeypatch.setattr(bot_api, "get_bot_manager", lambda: SimpleNamespace(get_status=lambda: payload))
     app = FastAPI()
+    # FIX-R5: /api/bot/status now requires an operator session.
+    from backend.auth.dependencies import require_operator_session
+
+    app.dependency_overrides[require_operator_session] = lambda: "fixture-operator"
     app.include_router(bot_api.router, prefix="/api/bot")
     with TestClient(app) as client:
         response = client.get("/api/bot/status")

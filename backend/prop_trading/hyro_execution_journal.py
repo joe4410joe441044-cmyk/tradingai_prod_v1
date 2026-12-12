@@ -32,6 +32,8 @@ import re
 import stat
 from typing import Any, Callable, Mapping
 
+from backend.prop_trading.hyro_venue_reader import validate_observation
+
 JOURNAL_VERSION = 1
 JOURNAL_PREFIX = "cc_hyro_exec_"
 JOURNAL_SUFFIX = "_send_attempt.json"
@@ -381,9 +383,13 @@ class HyroExecutionJournal:
     ) -> ReconciliationReport:
         """Resolve ambiguous markers against a complete venue order read.
 
-        ``reader`` must return ``{"observed": bool, "readComplete": bool,
-        "venueOrderId": str|None, "status": str}``.  Any exception, a partial
-        read, or an unreadable journal leaves the entry unresolved.
+        ``reader`` must return a mapping validated by
+        :func:`backend.prop_trading.hyro_venue_reader.validate_observation`:
+        ``readComplete`` must be exactly ``True``, ``observed`` must be a real
+        boolean, a confirmed-open observation must carry a venue order id, and a
+        partial/full fill claim must be backed by an explicit
+        ``fillContract == "CONFIRMED"``.  Any exception, partial read, or
+        unsupported claim leaves the entry unresolved.
         """
 
         outcomes: list[ReconciliationOutcome] = []
@@ -416,18 +422,23 @@ class HyroExecutionJournal:
                 )
                 unresolved_count += 1
                 continue
-            if not isinstance(observation, Mapping) or observation.get("readComplete") is not True:
+            # FIX-R6: a loose Mapping was accepted before, so a string
+            # "true", an id-less "observed", or an unbacked partial fill could
+            # all be recorded as a resolution.  The contract now validates
+            # every field and returns a code when nothing may be concluded.
+            validated, rejection = validate_observation(observation)
+            if validated is None:
                 outcomes.append(
                     ReconciliationOutcome(
                         client_order_id=client_order_id,
                         status=RECONCILIATION_UNRESOLVED,
-                        code="RECONCILIATION_READ_PARTIAL",
+                        code=rejection or "RECONCILIATION_READ_PARTIAL",
                     )
                 )
                 unresolved_count += 1
                 continue
-            observed = observation.get("observed") is True
-            venue_order_id = _text(observation.get("venueOrderId"))
+            observed = validated.observed
+            venue_order_id = validated.venue_order_id
             code = (
                 RECONCILIATION_CONFIRMED_OPEN
                 if observed
@@ -442,6 +453,8 @@ class HyroExecutionJournal:
                         "reconciledAt": _utc(recorded_at),
                         "reconciliation": code,
                         "venueOrderId": venue_order_id,
+                        "observedFillState": validated.fill_state,
+                        "observedStatus": validated.status,
                     }
                 )
                 self._write(self.path_for(client_order_id), updated)

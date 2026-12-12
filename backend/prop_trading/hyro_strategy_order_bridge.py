@@ -118,6 +118,7 @@ class HyroExecutionAdapter:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         capabilities: AdapterCapabilities | None = None,
         journal: HyroExecutionJournal | None = None,
+        entry_authority_check: Callable[[], str | None] | None = None,
     ) -> None:
         if not isinstance(identity, AccountIdentity):
             raise HyroAccountBindingError("HYRO_ACCOUNT_IDENTITY_REQUIRED")
@@ -141,6 +142,14 @@ class HyroExecutionAdapter:
         # preceded by an exclusive marker so a restart can never resend an
         # ambiguous prior attempt.
         self._journal = journal
+        # Optional final authority re-check owned by the automation service.
+        # It answers "is the account this route captured still the configured
+        # account, and is the runtime lease that proves it intact?"  Any doubt
+        # rejects the entry *before* the journal marker, so a blocked entry
+        # never leaves a durable trace that later blocks a legitimate one.
+        self._entry_authority_check = entry_authority_check
+        self.last_authority_block: str | None = None
+        self.last_authority_code: str | None = None
 
     @property
     def binding(self) -> AdapterBinding:
@@ -196,6 +205,21 @@ class HyroExecutionAdapter:
                 request, AdapterResultStatus.REJECTED,
                 AdapterErrorCode.PERMISSION_DENIED,
             )
+        # M7 (account divergence): the capture is only trustworthy while the
+        # configured binding still names the same account and the durable
+        # runtime lease still records this runtime.  Evaluated before the
+        # journal marker so a refusal leaves no durable residue.
+        if self._entry_authority_check is not None:
+            block = self._entry_authority_check()
+            self.last_authority_block = block
+            if block:
+                self.last_authority_code = block
+                return self._failure(
+                    request, AdapterResultStatus.REJECTED,
+                    AdapterErrorCode.EXECUTION_AUTHORITY_INVALID,
+                )
+        else:
+            self.last_authority_block = None
         # Durable pre-send barrier: an unresolved prior attempt for the same
         # trial binding blocks a new submission, and the marker itself is
         # written with O_EXCL before the single transport call.
@@ -429,6 +453,13 @@ class HyroEngineOrderSink:
             failure_code = getattr(failure, "code", None)
             if failure_code is AdapterErrorCode.PRIOR_EXECUTION_UNRESOLVED:
                 reason = "HYRO_PRIOR_EXECUTION_UNRESOLVED"
+            elif failure_code is AdapterErrorCode.EXECUTION_AUTHORITY_INVALID:
+                # Preserve the precise block (account mismatch, revision
+                # change, lease invalid, ...) instead of a generic refusal.
+                reason = (
+                    getattr(self._adapter, "last_authority_code", None)
+                    or "HYRO_ENTRY_AUTHORITY_INVALID"
+                )
             elif status is AdapterResultStatus.UNKNOWN:
                 reason = "HYRO_ORDER_RESULT_UNKNOWN_RECONCILE_REQUIRED"
             else:
