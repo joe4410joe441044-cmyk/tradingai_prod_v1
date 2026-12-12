@@ -235,6 +235,8 @@ export const normalizeCandidateComparison = (value) => {
             featureNames: asArray(similar.featureNames).map(String),
             missingFeatures: asArray(similar.missingFeatures).map(String),
             normalization: present(similar.normalization) ? String(similar.normalization) : null,
+            maximumDistance: present(similar.maximumDistance) ? String(similar.maximumDistance) : null,
+            matchedCount: similar.matchedCount ?? null,
             items: asArray(similar.items).map((item) => ({
                 symbol: present(item?.symbol) ? String(item.symbol) : "UNAVAILABLE",
                 distance: present(item?.distance) ? String(item.distance) : "UNAVAILABLE",

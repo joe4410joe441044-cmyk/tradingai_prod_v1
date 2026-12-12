@@ -345,3 +345,27 @@ test("FF03 with no executable selection the blocking reason stays primary", asyn
     assert.ok(reasonCard.includes("LIQUIDITY_INSUFFICIENT"));
     assert.ok(reasonCard.includes("NO ACTIVE SELECTION / 有効な選定なし"));
 });
+
+test("FF03-R1 a complete similarity result with zero matches names the threshold", async () => {
+    // Production shape: observations are plentiful, but nothing is within the
+    // distance threshold. An empty list labelled AVAILABLE plus an unrelated
+    // correlation code told the operator nothing.
+    const html = await render({
+        ...ff03Status,
+        candidateComparison: {
+            ...ff03Status.candidateComparison,
+            similarMarkets: {
+                status: "AVAILABLE", method: "RANKING_FEATURE_VECTOR_V1",
+                observations: 346, minimumObservations: 5, matchedCount: 0,
+                maximumDistance: "0.25", items: [], correlationAvailable: false,
+                evidenceScope: "SINGLE_CYCLE",
+                reasonCodes: ["RETURN_CORRELATION_UNAVAILABLE", "NO_SIMILAR_MARKET_WITHIN_THRESHOLD"],
+            },
+        },
+    }, { expand: true });
+    assert.ok(html.includes('data-testid="ams-similar-none-in-threshold"'));
+    assert.ok(html.includes("距離しきい値内に類似銘柄なし"));
+    assert.ok(html.includes("評価 346"));
+    assert.ok(html.includes("0.2500"));
+    assert.ok(html.includes("MAX DISTANCE / 最大距離"));
+});

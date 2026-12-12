@@ -57,6 +57,7 @@ class ComparisonReason(str, Enum):
     RANKING_UNAVAILABLE = "RANKING_UNAVAILABLE"
     NO_SELECTION_ANCHOR = "NO_SELECTION_ANCHOR"
     RETURN_CORRELATION_UNAVAILABLE = "RETURN_CORRELATION_UNAVAILABLE"
+    NO_SIMILAR_MARKET_WITHIN_THRESHOLD = "NO_SIMILAR_MARKET_WITHIN_THRESHOLD"
 
 
 def _encoded(value: object) -> object:
@@ -224,6 +225,10 @@ class SimilarMarkets:
     evidence_scope: str = "SINGLE_CYCLE"
     feature_names: Tuple[str, ...] = ()
     missing_features: Tuple[str, ...] = ()
+    # Distance threshold actually applied, and how many observations met it.
+    # Reported so that "no similar market" is explainable rather than blank.
+    maximum_distance: Optional[Decimal] = None
+    matched_count: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -241,6 +246,8 @@ class SimilarMarkets:
             "normalization": "MIN_MAX_WITHIN_CYCLE_0_1",
             "informationalOnly": True,
             "overridesExecutionEligibility": False,
+            "maximumDistance": _encoded(self.maximum_distance) if self.maximum_distance is not None else None,
+            "matchedCount": self.matched_count,
         }
 
 
@@ -427,13 +434,21 @@ def _similar_markets(anchor_symbol: Optional[str], entries: Tuple[dict, ...], ev
             scored.append((distance, item))
     scored.sort(key=lambda pair: (pair[0], str(pair[1].get("symbol"))))
     window = _window_seconds(evaluated_at)
+    # "No market is similar" is a real, complete result — not missing evidence.
+    # It is named explicitly so the UI never has to explain a blank list with an
+    # unrelated correlation code.
+    reasons = [ComparisonReason.RETURN_CORRELATION_UNAVAILABLE.value]
+    if not scored:
+        reasons.append(ComparisonReason.NO_SIMILAR_MARKET_WITHIN_THRESHOLD.value)
     return SimilarMarkets(
         status=SimilarityStatus.AVAILABLE,
         method=SIMILARITY_METHOD,
         window_seconds=window,
         minimum_observations=SIMILARITY_MINIMUM_OBSERVATIONS,
         observations=len(reference),
-        reason_codes=(ComparisonReason.RETURN_CORRELATION_UNAVAILABLE.value,),
+        reason_codes=tuple(reasons),
+        maximum_distance=SIMILARITY_MAXIMUM_DISTANCE,
+        matched_count=len(scored),
         items=tuple(
             SimilarMarket(
                 symbol=str(item.get("symbol")),

@@ -77,6 +77,21 @@ export const SELECTION_REASON_LABELS = Object.freeze({
         ja: "証跡が古い",
         sentence: "証跡が古いため、最新サイクルの再評価が必要です。",
     },
+    NO_SIMILAR_MARKET_WITHIN_THRESHOLD: {
+        en: "NO SIMILAR MARKET WITHIN THRESHOLD",
+        ja: "距離しきい値内に類似銘柄なし",
+        sentence: "評価対象は十分にありますが、距離しきい値以内に類似する銘柄はありませんでした。",
+    },
+    SIMILARITY_EVIDENCE_INSUFFICIENT: {
+        en: "SIMILARITY EVIDENCE INSUFFICIENT",
+        ja: "類似評価の観測数不足",
+        sentence: "比較可能な観測数が不足しているため、類似銘柄を算出できません。",
+    },
+    SIMILARITY_ANCHOR_FEATURES_INCOMPLETE: {
+        en: "SIMILARITY ANCHOR FEATURES INCOMPLETE",
+        ja: "基準銘柄の特徴量不足",
+        sentence: "基準銘柄の特徴量が不足しているため、類似銘柄を算出できません。",
+    },
     PROP_RULE_REJECTED: {
         en: "PROP RULE REJECTED",
         ja: "PROPルールにより不可",

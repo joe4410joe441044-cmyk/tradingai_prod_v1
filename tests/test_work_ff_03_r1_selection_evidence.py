@@ -421,3 +421,45 @@ def test_unverified_hyro_observation_capability_fails_closed():
     assert registration.observation_capability is CapabilityStatus.UNKNOWN
     assert registration.instrument_universe_capability is CapabilityStatus.UNKNOWN
     assert registration.instrument_metadata_capability is CapabilityStatus.UNKNOWN
+
+
+def test_similarity_reports_an_empty_result_as_a_threshold_fact_not_a_blank_list():
+    """Live production shape: 346 comparable observations, zero within 0.25.
+
+    The result is complete evidence, not missing evidence, so the reason must
+    name the threshold instead of reusing the unrelated correlation code.
+    """
+
+    entries = [{
+        "symbol": "BTCUSDT",
+        "rank": 1,
+        "rankingScore": D("0.9"),
+        "rankingFeatures": {"spreadScore": D("1"), "liquidityScore": D("1")},
+    }]
+    for index, symbol in enumerate(("ETHUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT", "DOTUSDT")):
+        entries.append({
+            "symbol": symbol,
+            "rank": index + 2,
+            "rankingScore": D("0.5"),
+            "rankingFeatures": {"spreadScore": D("0"), "liquidityScore": D("0")},
+        })
+    similar = build_comparison(entries).similar_markets
+
+    assert similar.status is SimilarityStatus.AVAILABLE
+    assert similar.items == ()
+    assert similar.matched_count == 0
+    assert similar.maximum_distance == D("0.25")
+    assert similar.observations == 5
+    assert "NO_SIMILAR_MARKET_WITHIN_THRESHOLD" in similar.reason_codes
+    payload = similar.to_dict()
+    assert payload["maximumDistance"] == "0.25"
+    assert payload["matchedCount"] == 0
+
+
+def test_similarity_counts_the_matches_it_returns():
+    similar = build_comparison(comparison_entries()).similar_markets
+
+    assert similar.status is SimilarityStatus.AVAILABLE
+    assert similar.matched_count == len(similar.items) > 0
+    assert "NO_SIMILAR_MARKET_WITHIN_THRESHOLD" not in similar.reason_codes
+    assert similar.to_dict()["maximumDistance"] == "0.25"

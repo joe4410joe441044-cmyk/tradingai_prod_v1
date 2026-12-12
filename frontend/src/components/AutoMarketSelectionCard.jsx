@@ -637,6 +637,13 @@ export default function AutoMarketSelectionCard({
                                 <Field label={bi("OBSERVATIONS", "観測数")} value={`${displayAmsValue(similarMarkets?.observations)} / ${displayAmsValue(similarMarkets?.minimumObservations)}`} wrap />
                                 <Field label={bi("WINDOW", "評価窓")} value={similarMarkets?.evidenceScope} wrap />
                                 <Field label={bi("CORRELATION", "相関")} value={similarMarkets?.correlationAvailable ? "AVAILABLE" : "UNAVAILABLE"} className={similarMarkets?.correlationAvailable ? "" : "status-warning"} wrap />
+                                {similarMarkets?.maximumDistance && (
+                                    <Field
+                                        label={bi("MAX DISTANCE", "最大距離")}
+                                        value={`${formatScore(similarMarkets.maximumDistance)} · ${displayAmsValue(similarMarkets.matchedCount)} ${bi("MATCHES", "件一致")}`}
+                                        wrap
+                                    />
+                                )}
                                 {similarMarkets?.items?.length > 0 ? (
                                     <ul className="ams-similar-list" data-testid="ams-similar-markets">
                                         {similarMarkets.items.map((item) => (
@@ -646,6 +653,14 @@ export default function AutoMarketSelectionCard({
                                             </li>
                                         ))}
                                     </ul>
+                                ) : similarMarkets?.reasonCodes?.includes("NO_SIMILAR_MARKET_WITHIN_THRESHOLD") ? (
+                                    // R1-08: a complete result with zero matches is a
+                                    // threshold fact, not missing evidence.
+                                    <p className="ams-note" data-testid="ams-similar-none-in-threshold">
+                                        {bi("NO SIMILAR MARKET WITHIN THRESHOLD", "距離しきい値内に類似銘柄なし")}
+                                        {` · ${bi("EVALUATED", "評価")} ${displayAmsValue(similarMarkets.observations)}`}
+                                        {similarMarkets.maximumDistance ? ` · ${bi("MAX DISTANCE", "最大距離")} ${formatScore(similarMarkets.maximumDistance)}` : ""}
+                                    </p>
                                 ) : (
                                     <p className="ams-note">
                                         {similarMarkets?.reasonCodes?.length
