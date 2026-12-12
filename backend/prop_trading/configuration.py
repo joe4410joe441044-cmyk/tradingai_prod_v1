@@ -42,6 +42,11 @@ class PropChallenge(str, Enum):
     ONE_STEP = "ONE_STEP"
     TWO_STEP = "TWO_STEP"
     INSTANT = "INSTANT"
+    # The free trial is its own product with its own published rules; it is not
+    # a renamed paid challenge.  Before this existed a trial account could only
+    # be configured under a paid challenge id, which recorded another
+    # product's contract values against it.
+    FREE_TRIAL = "FREE_TRIAL"
 
 
 class PropChallengePhase(str, Enum):
@@ -291,6 +296,26 @@ _PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
                     ),
                 },
             },
+            # Published free-trial terms (read 2026-12-12, see
+            # ``hyro_trading_rules.OFFICIAL_SOURCE_URLS``): 5% profit target, 5%
+            # daily loss limit, 10% maximum loss, seven-day trial, no payouts.
+            # The trial publishes no minimum-trading-day figure, so that rule
+            # stays UNKNOWN rather than borrowing a paid programme's number.
+            PropChallenge.FREE_TRIAL.value: {
+                "phases": [PropChallengePhase.PHASE_1.value],
+                "contractRules": {
+                    PropChallengePhase.PHASE_1.value: _reference(
+                        maximumLossLimit="10",
+                        dailyLossLimit="5",
+                        maximumLossPerTrade=CONTRACT_NONE,
+                        profitTarget="5",
+                        minimumTradingDays=CONTRACT_UNKNOWN,
+                        profitSplit=CONTRACT_UNKNOWN,
+                        profitDistribution=CONTRACT_UNKNOWN,
+                        fundedFromDayOne=CONTRACT_NO,
+                    ),
+                },
+            },
         },
         "contractVersion": _HYRO_REFERENCE_VERSION,
         "contractSource": _HYRO_REFERENCE_SOURCE,
@@ -319,7 +344,7 @@ class PropConfigurationError(ValueError):
 
 OFFICIAL_CONTRACT_VERIFICATION_CONFIRMATION = "RECORD_OFFICIAL_CONTRACT_VERIFICATION"
 OFFICIAL_CONTRACT_VERIFICATION_SCHEMA_VERSION = (
-    "tradingai-prop-contract-verification-evidence/v1"
+    "tradingai-prop-contract-verification-evidence/v2"
 )
 ODD_EVIDENCE_FIELDS = frozenset(
     {
@@ -445,6 +470,56 @@ def validate_contract_verification_evidence(
         "verifiedBy": verifier.strip(),
         "confirmation": OFFICIAL_CONTRACT_VERIFICATION_CONFIRMATION,
     }
+
+
+# A recorded verification is not a permanent fact.  ``apply`` may only declare
+# it "in force" while the observation behind it is recent enough that the
+# provider document it cites can be assumed unchanged.  This window is shorter
+# than the 365-day limit that bounds the observation at recording time: a
+# verification accepted in December must not still arm a route the next autumn
+# without anyone re-reading the contract.
+CONTRACT_VERIFICATION_MAX_AGE_DAYS = 180
+
+
+def contract_verification_age_days(
+    configuration: Any, *, now: datetime
+) -> Optional[int]:
+    """Whole days since the verification was recorded, or ``None`` if unusable.
+
+    A missing, malformed, offset-less or future timestamp returns ``None``, so a
+    caller can never treat an unreadable record as fresh.
+    """
+
+    text = getattr(configuration, "contract_verified_at", None)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        verified_at = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if verified_at.tzinfo is None or verified_at.utcoffset() is None:
+        return None
+    verified_at = verified_at.astimezone(timezone.utc)
+    moment = _utc(now)
+    if verified_at > moment:
+        return None
+    return (moment - verified_at).days
+
+
+def contract_verification_is_fresh(
+    configuration: Any,
+    *,
+    now: datetime,
+    max_age_days: int = CONTRACT_VERIFICATION_MAX_AGE_DAYS,
+) -> bool:
+    """Whether the recorded verification may still authorise ``apply``."""
+
+    if not getattr(configuration, "is_contract_verified", False):
+        return False
+    age = contract_verification_age_days(configuration, now=now)
+    if age is None:
+        return False
+    return age <= max_age_days
 
 
 def provider_ids():

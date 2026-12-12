@@ -23,6 +23,7 @@ from threading import RLock
 from typing import Any, Dict, Iterator, Mapping, Optional, Tuple
 
 from .configuration import (
+    CONTRACT_VERIFICATION_MAX_AGE_DAYS,
     OFFICIAL_CONTRACT_VERIFICATION_SCHEMA_VERSION,
     PROP_CONFIGURATION_STORE_SCHEMA_VERSION,
     ContractVerificationStatus,
@@ -430,11 +431,12 @@ class PropConfigurationStore:
             raise ValueError("max_age_days must be a positive integer")
         with self._lock, self._cross_process_lock():
             configurations = self._read_envelope()
+            validated_account = normalize_account_id(account_id)
             key = configuration_key(
                 provider_id,
                 challenge_id,
                 phase_id,
-                normalize_account_id(account_id),
+                validated_account,
             )
             current = configurations.get(key)
             if current is None:
@@ -476,9 +478,17 @@ class PropConfigurationStore:
                 {
                     "schemaVersion": OFFICIAL_CONTRACT_VERIFICATION_SCHEMA_VERSION,
                     "configurationKey": key,
+                    # Identity is written out rather than left implicit in the
+                    # composite key, so an auditor can read the record without
+                    # parsing it and cannot attribute it to another account.
+                    "providerId": provider_id,
+                    "challengeId": challenge_id,
+                    "phaseId": phase_id,
+                    "accountId": validated_account,
                     "configurationRevision": verified.configuration_revision,
                     "contractRulesSha256": _digest(validated_rules),
                     "verifiedAt": now.isoformat().replace("+00:00", "Z"),
+                    "verificationMaxAgeDays": CONTRACT_VERIFICATION_MAX_AGE_DAYS,
                     "evidence": dict(recorded),
                     "grantsExecutionAuthority": False,
                 }

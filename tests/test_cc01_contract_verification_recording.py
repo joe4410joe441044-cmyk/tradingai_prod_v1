@@ -265,7 +265,7 @@ def test_evidence_is_kept_beside_the_store_with_private_permissions(tmp_path):
     assert path.parent == tmp_path
     assert oct(path.stat().st_mode & 0o777) == "0o600"
     record = json.loads(path.read_text(encoding="utf-8"))
-    assert record["schemaVersion"] == "tradingai-prop-contract-verification-evidence/v1"
+    assert record["schemaVersion"] == "tradingai-prop-contract-verification-evidence/v2"
     assert record["configurationRevision"] == 2
     assert record["evidence"]["documentSha256"] == "a" * 64
     assert record["grantsExecutionAuthority"] is False

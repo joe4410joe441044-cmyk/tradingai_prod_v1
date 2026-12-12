@@ -15,12 +15,15 @@ from fastapi.responses import JSONResponse
 
 from backend.auth.dependencies import require_csrf, require_operator_session
 from backend.prop_trading.configuration import (
+    CONTRACT_VERIFICATION_MAX_AGE_DAYS,
     PROP_CONFIGURATION_STORE_SCHEMA_VERSION,
     UNLINKED_ACCOUNT_ID,
     ContractVerificationStatus,
+    PropChallenge,
     PropConfigurationError,
     RuntimeConnectionStatus,
     challenge_ids,
+    contract_verification_is_fresh,
     default_configuration,
     normalize_account_id,
     phase_ids,
@@ -192,7 +195,63 @@ def create_prop_configuration_router(
             "accountType": projection.get("accountType"),
             "executionVenue": projection.get("executionVenue"),
             "lifecycleState": projection.get("lifecycleState"),
+            # Read-only identity facts used to bind a contract to the account it
+            # actually describes.  ``phase`` is the operator-claimed prop phase
+            # ("FREE_TRIAL", "CHALLENGE", "VERIFICATION", "FUNDED", "UNKNOWN").
+            "program": projection.get("program"),
+            "phase": projection.get("phase"),
         }
+
+    def contract_account_binding_refusal(
+        request: Request, *, account_id: str, challenge_id: str
+    ) -> JSONResponse | None:
+        """Refuse a contract that contradicts the linked account's phase.
+
+        The free trial is a different product from every paid programme: its
+        published rules are 5% target / 5% daily / 10% maximum loss, against
+        10% / 3% / 5% on Hyro Core.  Filing trial rules under a paid challenge
+        id (or paid rules under a trial account) would record terms the account
+        does not carry, so the link is checked rather than assumed.
+
+        An unlinked configuration has no account identity to contradict and is
+        left to the existing UNLINKED rules.  A registry that cannot be read is
+        a 503, because "cannot verify" is not "verified".
+        """
+
+        if account_id == UNLINKED_ACCOUNT_ID:
+            return None
+        resolution = account_resolution(request, account_id)
+        if resolution["state"] == "ACCOUNT_REGISTRY_UNAVAILABLE":
+            return _safe_error(
+                503,
+                "ACCOUNT_REGISTRY_UNAVAILABLE",
+                "The account registry is unavailable; the contract binding cannot be verified.",
+                fields={"accountId": account_id},
+            )
+        if resolution["state"] != "RESOLVED":
+            return _safe_error(
+                409,
+                "PROP_CONFIGURATION_ACCOUNT_UNKNOWN",
+                "accountId does not exist in the account registry.",
+                fields={"accountId": account_id},
+            )
+        account_phase = resolution.get("phase")
+        if account_phase is None:
+            # No claimed phase: nothing to contradict, and nothing to assert.
+            return None
+        trial_contract = challenge_id == PropChallenge.FREE_TRIAL.value
+        trial_account = account_phase == "FREE_TRIAL"
+        if trial_contract != trial_account:
+            return _safe_error(
+                409,
+                "PROP_CONFIGURATION_CHALLENGE_ACCOUNT_MISMATCH",
+                "The configuration's challenge does not match the linked account's phase.",
+                fields={
+                    "challengeId": challenge_id,
+                    "accountPhase": account_phase,
+                },
+            )
+        return None
 
     @router.get("/providers")
     def get_providers(
@@ -454,6 +513,25 @@ def create_prop_configuration_router(
                     "accountId does not exist in the account registry.",
                     fields={"accountId": normalized_account},
                 )
+        # Validate the profile before the contract/account binding check, so an
+        # unknown challenge id is a 400 rather than being misread as a product
+        # mismatch.
+        try:
+            validate_profile(
+                payload["providerId"], payload["challengeId"], payload["phaseId"]
+            )
+        except PropConfigurationError as error:
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "error": error.to_dict()},
+            )
+        binding_refusal = contract_account_binding_refusal(
+            request,
+            account_id=normalized_account,
+            challenge_id=payload["challengeId"],
+        )
+        if binding_refusal is not None:
+            return binding_refusal
         try:
             saved = store_for(request).save(
                 provider_id=payload["providerId"],
@@ -606,6 +684,23 @@ def create_prop_configuration_router(
                     "PROP_CONFIGURATION_CONTRACT_UNVERIFIED",
                     "An unverified contract cannot be applied to the runtime.",
                 )
+            binding_refusal = contract_account_binding_refusal(
+                request,
+                account_id=configuration.account_id,
+                challenge_id=configuration.challenge_id,
+            )
+            if binding_refusal is not None:
+                return binding_refusal
+            if not contract_verification_is_fresh(configuration, now=_now()):
+                return _safe_error(
+                    409,
+                    "PROP_CONFIGURATION_CONTRACT_VERIFICATION_STALE",
+                    "The recorded contract verification is too old to apply; re-verify it first.",
+                    fields={
+                        "verifiedAt": configuration.contract_verified_at or "",
+                        "maxAgeDays": str(CONTRACT_VERIFICATION_MAX_AGE_DAYS),
+                    },
+                )
             return None
 
         def store_error_reply(error: Exception) -> JSONResponse:
@@ -743,10 +838,18 @@ def create_prop_configuration_router(
                         ),
                     )
                 except PropRuntimeApplicationError as error:
-                    return _safe_error(409, error.safe_code)
+                    return _safe_error(
+                        409,
+                        error.safe_code,
+                        "The runtime application was refused.",
+                    )
         except RuntimeLeaseError as error:
             # Cannot prove the runtime is stopped, so the revision is not promoted.
-            return _safe_error(409, error.safe_code)
+            return _safe_error(
+                409,
+                error.safe_code,
+                "The runtime lease cannot be read, so the revision is not promoted.",
+            )
         projection = applications.get(configuration.key)
         return {
             "ok": True,

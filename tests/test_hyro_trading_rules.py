@@ -32,6 +32,8 @@ def test_program_rules_match_official_trading_rules_page():
 
     assert resolve_program_rules("HYRO_TWO_STEP").daily_loss_pct == Decimal("5")
     assert resolve_program_rules("HYRO_TWO_STEP").max_loss_pct == Decimal("10")
+    # The 40%-per-day distribution rule applies to Two-Step too.
+    assert resolve_program_rules("HYRO_TWO_STEP").per_day_profit_cap_pct == Decimal("40")
 
 
 def test_instant_and_legacy_zero_step_rules():
@@ -80,7 +82,7 @@ def test_invalid_balance_does_not_fabricate_a_limit():
 
 
 def test_sources_and_confirmation_date_are_recorded():
-    assert CONFIRMED_AT == "2026-12-06"
+    assert CONFIRMED_AT == "2026-12-12"
     assert any("hyrotrader.com" in url for url in OFFICIAL_SOURCE_URLS)
     assert all(url.startswith("https://") for url in OFFICIAL_SOURCE_URLS)
     assert len(HYRO_PROGRAM_RULES) >= 5

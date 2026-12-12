@@ -74,7 +74,7 @@ def test_catalog_separates_provider_challenge_and_phase():
     assert [entry["providerId"] for entry in catalog["providers"]] == ["HYROTRADER"]
     hyro = catalog["providers"][0]
     challenge_ids = {entry["challengeId"] for entry in hyro["challenges"]}
-    assert challenge_ids == {"CORE", "ONE_STEP", "TWO_STEP", "INSTANT"}
+    assert challenge_ids == {"CORE", "ONE_STEP", "TWO_STEP", "INSTANT", "FREE_TRIAL"}
     two_step = next(
         entry for entry in hyro["challenges"] if entry["challengeId"] == "TWO_STEP"
     )
@@ -257,6 +257,7 @@ def test_read_endpoints(tmp_path):
         "ONE_STEP",
         "TWO_STEP",
         "INSTANT",
+        "FREE_TRIAL",
     ]
     phases = api.get(
         "/api/prop-configuration/phases",
