@@ -293,14 +293,45 @@ const normalizeExecutionEligibility = (execution) => {
 };
 
 export function buildAutoMarketSelectionReasons(model) {
+    // Work FF-03: an execution rejection code belongs to the candidate that was
+    // rejected, not to a candidate that is execution eligible.  When the engine
+    // has actually selected an executable symbol, the aggregated rejection
+    // codes must not be presented as the selected instrument's current reason.
+    const execution = model?.executionEligibility || {};
+    const selectedSymbol = present(execution.selectedSymbol) ? String(execution.selectedSymbol) : null;
+    const executionStatus = String(execution.status || "").toUpperCase();
+    const hasSelectedCandidate = Boolean(selectedSymbol)
+        && !["NO_EXECUTABLE_SYMBOL", "NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET", "UNAVAILABLE"].includes(executionStatus);
+    const executionReasons = uniqueReasons([...(execution.reasonCodes || [])]);
+    const switchReasons = uniqueReasons([...(model?.switch?.reasonCodes || [])]);
+    const providerReasons = uniqueReasons([...(model?.providerSelection?.reasonCodes || [])]);
+    const snapshotReasons = uniqueReasons([...(model?.reasons || [])]);
+    const current = uniqueReasons([
+        ...switchReasons,
+        ...(hasSelectedCandidate ? [] : executionReasons),
+        ...providerReasons,
+        ...snapshotReasons,
+    ]).slice(0, 3);
+    // Which domain the first current reason belongs to.  The card shows this so
+    // an account/provider condition is never read as the selected market's
+    // rejection reason.
+    const firstReason = current[0] || null;
+    const reasonScope = firstReason === null
+        ? "NONE"
+        : switchReasons.includes(firstReason)
+            ? "SYMBOL_SWITCH"
+            : providerReasons.includes(firstReason)
+                ? "ACCOUNT_PROVIDER"
+                : snapshotReasons.includes(firstReason)
+                    ? "SELECTION"
+                    : "EXECUTION";
     return {
         historical: uniqueReasons([...(model?.autoRuntime?.reasonCodes || [])]).slice(0, 3),
-        current: uniqueReasons([
-            ...(model?.switch?.reasonCodes || []),
-            ...(model?.executionEligibility?.reasonCodes || []),
-            ...(model?.providerSelection?.reasonCodes || []),
-            ...(model?.reasons || []),
-        ]).slice(0, 3),
+        current,
+        reasonScope,
+        // Explicitly scoped to rejected candidates; never mixed into `current`.
+        rejectedCandidateReasons: hasSelectedCandidate ? executionReasons.slice(0, 5) : [],
+        selectionSubject: hasSelectedCandidate ? selectedSymbol : null,
     };
 }
 

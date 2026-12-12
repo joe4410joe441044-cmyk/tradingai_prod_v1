@@ -289,3 +289,59 @@ test("FF03 card exposes no mutating control other than SKIP / RESELECT", async (
     assert.ok(!/onClick=\{[^}]*setActiveSymbol|onClick=\{[^}]*startBot/.test(source));
     assert.ok(!/localStorage|sessionStorage/.test(source));
 });
+
+test("FF03 a rejected candidate's code is never shown as the selected instrument's reason", async () => {
+    // Live production shape: GALAUSDT is execution eligible, while the
+    // aggregated execution reasons still carry a different candidate's
+    // liquidity rejection.  The primary card must not conflate the two.
+    const live = {
+        ...ff03Status,
+        executionEligibility: {
+            ...ff03Status.executionEligibility,
+            selectedSymbol: "GALAUSDT",
+            status: "EXECUTABLE_CANDIDATE_AVAILABLE",
+            marketTopSymbol: "GALAUSDT",
+            reasonCodes: ["LIQUIDITY_INSUFFICIENT", "MARKET_METADATA_INCOMPLETE"],
+            selectedCandidate: { symbol: "GALAUSDT", liquidityStatus: "SUFFICIENT" },
+        },
+        switch: { state: "IDLE", reasonCodes: [] },
+        providerSelection: { status: "UNAVAILABLE", reasonCodes: ["ACCOUNT_IDENTITY_UNAVAILABLE"] },
+        topCandidate: { symbol: "GALAUSDT", score: "0.9" },
+    };
+    const html = await render(live);
+    const reasonCard = html.slice(
+        html.indexOf('data-testid="auto-market-selection-current-reason"'),
+        html.indexOf('data-testid="auto-market-selection-current-reason"') + 600,
+    );
+    assert.ok(reasonCard.includes("ACCOUNT_IDENTITY_UNAVAILABLE"));
+    assert.ok(!reasonCard.includes("LIQUIDITY_INSUFFICIENT"), "rejected candidate code leaked into the current reason");
+    assert.ok(reasonCard.includes("SUBJECT / 対象"));
+    assert.ok(reasonCard.includes("GALAUSDT"));
+    assert.ok(reasonCard.includes("ACCOUNT / PROVIDER / 口座・プロバイダー"));
+    // The rejected candidate reasons remain available, explicitly scoped.
+    const expanded = await render(live, { expand: true });
+    assert.ok(expanded.includes("REJECTED CANDIDATE REASONS / 除外候補の理由"));
+    assert.ok(expanded.includes("LIQUIDITY_INSUFFICIENT"));
+});
+
+test("FF03 with no executable selection the blocking reason stays primary", async () => {
+    const live = {
+        ...ff03Status,
+        executionEligibility: {
+            ...ff03Status.executionEligibility,
+            selectedSymbol: null,
+            status: "NO_EXECUTABLE_SYMBOL",
+            reasonCodes: ["LIQUIDITY_INSUFFICIENT"],
+            selectedCandidate: {},
+        },
+        switch: { state: "IDLE", reasonCodes: [] },
+        providerSelection: null,
+    };
+    const html = await render(live);
+    const reasonCard = html.slice(
+        html.indexOf('data-testid="auto-market-selection-current-reason"'),
+        html.indexOf('data-testid="auto-market-selection-current-reason"') + 600,
+    );
+    assert.ok(reasonCard.includes("LIQUIDITY_INSUFFICIENT"));
+    assert.ok(reasonCard.includes("NO ACTIVE SELECTION / 有効な選定なし"));
+});

@@ -83,10 +83,11 @@ const Field = ({ label, value, className = "", wrap = false, title }) => (
     </div>
 );
 
-const PrimaryCard = ({ label, value, className = "", wide = false, testId }) => (
+const PrimaryCard = ({ label, value, className = "", wide = false, testId, hint = null }) => (
     <div className={`ams-primary-card${wide ? " ams-primary-card--wide" : ""}`} data-testid={testId}>
         <span className="ams-primary-label">{label}</span>
         <strong className={`ams-primary-value ${className}`}>{displayAmsValue(value)}</strong>
+        {hint && <span className="ams-primary-hint">{hint}</span>}
     </div>
 );
 
@@ -139,7 +140,7 @@ export default function AutoMarketSelectionCard({
     const providerMarketData = provider
         ? `${displayAmsValue(provider.marketDataSource)}${provider.marketDataAvailable === true ? "" : " / UNAVAILABLE"}`
         : null;
-    const { historical: lastCycleReasons, current: currentReasons } = buildAutoMarketSelectionReasons(model);
+    const { historical: lastCycleReasons, current: currentReasons, rejectedCandidateReasons = [], selectionSubject, reasonScope } = buildAutoMarketSelectionReasons(model);
     const reselect = deriveReselectControl(status, {
         disabled: reselectDisabled,
         reason: reselectReason,
@@ -169,6 +170,18 @@ export default function AutoMarketSelectionCard({
     const availableCapital = execution.availableCapital ?? capital.availableCapital;
     const riskBudget = execution.riskBudget ?? capital.riskBudget;
     const currentReason = currentReasons[0] || bi("NONE REPORTED", "報告なし");
+    const REASON_SCOPE_LABELS = {
+        ACCOUNT_PROVIDER: bi("ACCOUNT / PROVIDER", "口座・プロバイダー"),
+        SYMBOL_SWITCH: bi("SYMBOL SWITCH", "銘柄切替"),
+        SELECTION: bi("SELECTION", "選定"),
+        EXECUTION: bi("EXECUTION", "実行"),
+    };
+    const currentReasonHint = [
+        selectionSubject
+            ? `${bi("SUBJECT", "対象")}: ${selectionSubject}`
+            : `${bi("SUBJECT", "対象")}: ${bi("NO ACTIVE SELECTION", "有効な選定なし")}`,
+        reasonScope && reasonScope !== "NONE" ? `${bi("SCOPE", "範囲")}: ${REASON_SCOPE_LABELS[reasonScope] || reasonScope}` : null,
+    ].filter(Boolean).join(" · ");
     const warnings = buildPrimaryWarnings({
         execution, capital, freshness: model.freshness || {}, selected: selectedExecution,
     });
@@ -268,7 +281,14 @@ export default function AutoMarketSelectionCard({
                     <PrimaryCard label={bi("EXECUTION ELIGIBILITY", "実行適格性")} value={primaryExecution} className={statusClass(primaryExecution)} testId="auto-market-selection-evaluation" />
                     <PrimaryCard label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={capitalValue(availableCapital)} />
                     <PrimaryCard label={bi("RISK BUDGET", "リスク予算")} value={capitalValue(riskBudget)} />
-                    <PrimaryCard label={bi("CURRENT REASON", "現在の理由")} value={currentReason} className="ams-current-reason" wide testId="auto-market-selection-current-reason" />
+                    <PrimaryCard
+                        label={bi("CURRENT REASON", "現在の理由")}
+                        value={currentReason}
+                        className="ams-current-reason"
+                        wide
+                        testId="auto-market-selection-current-reason"
+                        hint={currentReasonHint}
+                    />
                 </div>
 
                 {explanationSummary && (
@@ -450,6 +470,11 @@ export default function AutoMarketSelectionCard({
                             <Field label={bi("RANKING STATUS", "ランキング状態")} value={model.ranking.status} className={statusClass(model.ranking.status)} wrap />
                             <Field label={bi("RANKED CANDIDATES", "ランク対象")} value={model.ranking.rankedCount} />
                             <Field label={bi("TOP SCORE", "最高スコア")} value={top.score} />
+                            <Field
+                                label={bi("REJECTED CANDIDATE REASONS", "除外候補の理由")}
+                                value={rejectedCandidateReasons.length ? rejectedCandidateReasons.join(" · ") : "—"}
+                                wrap
+                            />
                         </div>
 
                         <div className="ams-section ams-section--candidates">
