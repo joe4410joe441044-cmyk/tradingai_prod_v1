@@ -784,12 +784,16 @@ def _capability_registration(request):
 
 
 def _effective_asset_class(instrument, registration) -> AssetClass:
-    """Adapter-declared asset class, else the provider's registered scope."""
+    """Declared asset class only.
+
+    An undeclared asset class stays ``UNKNOWN`` so the capability gate fails
+    closed.  It is never promoted to the first class the provider happens to
+    support, because that would let an unidentified instrument pass an
+    asset-class check it was never verified against.
+    """
 
     if instrument.has_declared_asset_class:
         return instrument.asset_class
-    if registration is not None and registration.supported_asset_classes:
-        return registration.supported_asset_classes[0]
     return AssetClass.UNKNOWN
 
 

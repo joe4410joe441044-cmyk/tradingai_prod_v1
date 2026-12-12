@@ -287,13 +287,19 @@ def build_ff03_selection_view(
             "providerResolutionStatus", "evaluationId",
         ):
             value = selection.get(key)
-            if value not in (None, "", "UNKNOWN"):
+            # ``UNKNOWN`` is a fact and must survive the merge; only absence is
+            # skipped.  Otherwise an explicit unknown becomes indistinguishable
+            # from "never evaluated".
+            if value is not None and value != "":
                 merged[key] = value
         counts = dict(derived.get("counts") or {})
         for key, value in (selection.get("counts") or {}).items():
             if counts.get(key) is None and value is not None:
                 counts[key] = value
         merged["counts"] = counts
+        resolution = _mapping(selection.get("providerResolution"))
+        if resolution.get("status") and not merged.get("providerResolutionStatus"):
+            merged["providerResolutionStatus"] = resolution.get("status")
         merged["reasonCodes"] = list(dict.fromkeys(
             list(derived.get("reasonCodes") or ())
             + [str(item) for item in (selection.get("reasonCodes") or ()) if item]
@@ -332,6 +338,11 @@ def build_ff03_selection_view(
         previous_symbol=previous_symbol,
         subject=_derive_subject(
             selected_for_subject, normalized_active, previous_symbol
+        ),
+        subject_symbol=(
+            selected_for_subject
+            or normalized_active
+            or (str(previous_symbol).upper() if previous_symbol else None)
         ),
     )
     comparison_model = build_candidate_comparison(

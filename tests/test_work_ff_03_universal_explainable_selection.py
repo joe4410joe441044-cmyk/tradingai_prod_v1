@@ -1460,3 +1460,169 @@ def test_no_selection_keeps_rejection_codes_on_the_subject():
     assert explanation["subject"] == "NO_ACTIVE_SELECTION"
     assert "LIQUIDITY_INSUFFICIENT" in explanation["reasonCodes"]
     assert explanation["structured"].get("blockingReasons") in (None, [])
+
+
+# ---------------------------------------------------------------------------
+# Independent-audit regressions (WORK FF03 audit, 2026-12-12)
+# ---------------------------------------------------------------------------
+
+
+def _selection_doc(**overrides):
+    document = {
+        "status": "SELECTED",
+        "selectedSymbol": "BTCUSDT",
+        "provider": "KUCOIN_FUTURES",
+        "evaluatedAt": "2026-12-12T00:00:00Z",
+        "evaluationId": "KUCOIN_FUTURES:2026-12-12T00:00:00Z:BTCUSDT",
+        "fallbackApplied": False,
+        "counts": {"universeCount": 3, "evaluatedCount": 3, "executionEligibleCount": 1},
+        "reasonCodes": [],
+    }
+    document.update(overrides)
+    return document
+
+
+def _ranking_doc():
+    return {
+        "rankingCycleId": "rank-1",
+        "evaluatedAt": "2026-12-12T00:00:00Z",
+        "rankedCandidates": [
+            {"symbol": "BTCUSDT", "rank": 1, "rankingScore": Decimal("0.9")},
+            {"symbol": "ETHUSDT", "rank": 2, "rankingScore": Decimal("0.7")},
+        ],
+        "evaluatedCandidates": [
+            {"symbol": "BTCUSDT", "rank": 1, "scannerEligible": True, "executionEligible": True},
+            {"symbol": "ETHUSDT", "rank": 2, "scannerEligible": True,
+             "executionEligible": False, "rejectionReasons": ["MIN_NOTIONAL_UNMET"]},
+        ],
+    }
+
+
+def test_rejected_candidate_subject_uses_its_own_symbol():
+    scanner = {
+        "candidates": [],
+        "rejections": [{
+            "symbol": "ETHUSDT", "marketEligible": True, "executionEligible": False,
+            "rejectionReasons": ["MIN_NOTIONAL_UNMET"],
+        }],
+    }
+    explanation = build_selection_explanation(
+        _selection_doc(),
+        ranking=_ranking_doc(),
+        scanner=scanner,
+        subject=ExplanationSubject.REJECTED_CANDIDATE,
+        subject_symbol="ETHUSDT",
+    )
+    read = explanation.to_read_model()
+    assert read["subject"] == "REJECTED_CANDIDATE"
+    assert read["subjectSymbol"] == "ETHUSDT"
+    assert "ETHUSDT was rejected" in read["summary"]
+    assert "MIN_NOTIONAL_UNMET" in read["summary"]
+    assert "BTCUSDT" not in read["summary"]
+
+
+def test_unidentified_rejected_candidate_is_not_fabricated():
+    explanation = build_selection_explanation(
+        _selection_doc(),
+        ranking=_ranking_doc(),
+        subject=ExplanationSubject.REJECTED_CANDIDATE,
+    )
+    read = explanation.to_read_model()
+    assert read["subjectSymbol"] is None
+    assert "no candidate identity" in read["summary"]
+    assert "SUBJECT_SYMBOL_UNRESOLVED" in read["reasonCodes"]
+
+
+def test_summary_never_claims_eligibility_the_evidence_denies():
+    scanner = {
+        "candidates": [],
+        "rejections": [{
+            "symbol": "ETHUSDT", "marketEligible": True, "executionEligible": False,
+            "rejectionReasons": ["MIN_NOTIONAL_UNMET"],
+        }],
+    }
+    explanation = build_selection_explanation(
+        _selection_doc(),
+        ranking=_ranking_doc(),
+        scanner=scanner,
+        subject=ExplanationSubject.TOP_CANDIDATE_PREVIEW,
+        subject_symbol="ETHUSDT",
+    )
+    read = explanation.to_read_model()
+    assert "not execution eligible" in read["summary"]
+    assert "market and execution eligible" not in read["summary"]
+
+
+def test_provider_stage_uses_resolution_status():
+    explanation = build_selection_explanation(
+        _selection_doc(providerResolutionStatus="UNRESOLVED"),
+        ranking=_ranking_doc(),
+        subject=ExplanationSubject.ACTIVE_SELECTED_INSTRUMENT,
+        subject_symbol="BTCUSDT",
+    )
+    stages = {item["stage"]: item["outcome"] for item in explanation.to_read_model()["stages"]}
+    assert stages["PROVIDER_RESOLUTION"] == "REJECT"
+
+
+def test_zero_universe_count_is_real_evidence():
+    explanation = build_selection_explanation(
+        _selection_doc(counts={"universeCount": 0, "evaluatedCount": 0}),
+        ranking={"rankingCycleId": "r", "rankedCandidates": [], "evaluatedCandidates": []},
+        subject=ExplanationSubject.NO_ACTIVE_SELECTION,
+    )
+    stages = {item["stage"]: item["outcome"] for item in explanation.to_read_model()["stages"]}
+    assert stages["INSTRUMENT_UNIVERSE"] == "REJECT"
+
+
+def test_neighbour_limit_is_hard_capped_at_five():
+    ranking = {
+        "rankingCycleId": "rank-many",
+        "rankedCandidates": [
+            {"symbol": f"SYM{i}USDT", "rank": i, "rankingScore": Decimal("0.9") - Decimal(i) / 100}
+            for i in range(1, 21)
+        ],
+    }
+    comparison = build_candidate_comparison(
+        _selection_doc(selectedSymbol="SYM1USDT"), ranking=ranking, limit=20,
+    )
+    assert comparison.returned <= 5
+    assert comparison.to_read_model()["limit"] <= 5
+
+
+def test_unknown_market_data_status_survives_projection_merge():
+    provider_selection = {
+        "provider": "KUCOIN_FUTURES",
+        "status": "UNAVAILABLE",
+        "reasonCodes": ["ACCOUNT_IDENTITY_UNAVAILABLE"],
+        "marketDataStatus": "UNKNOWN",
+        "providerResolution": {"status": "UNRESOLVED"},
+    }
+    view = build_ff03_selection_view(
+        provider_selection=provider_selection,
+        ranking_result=_ranking_doc(),
+        selected_symbol="BTCUSDT",
+        market_top_symbol="BTCUSDT",
+        status="SELECTED",
+        provider="KUCOIN_FUTURES",
+    )
+    assert view["providerSelection"]["marketDataStatus"] == "UNKNOWN"
+    assert view["providerSelection"]["providerResolutionStatus"] == "UNRESOLVED"
+
+
+def test_undeclared_asset_class_is_not_promoted():
+    from backend.auto_market_selection.provider_selection import _effective_asset_class
+    from backend.auto_market_selection.provider_universe import (
+        AssetClass,
+        ProviderInstrument,
+        ProviderUniverseSnapshot,
+        UniverseCompleteness,
+        QuantityUnit,
+    )
+    instrument = ProviderInstrument(
+        symbol="XAUUSD",
+        exchange_symbol="XAUUSD",
+        quantity_unit=QuantityUnit.CONTRACT,
+        asset_class=AssetClass.UNKNOWN,
+    )
+    registration = synthetic_fx_registration()
+    assert _effective_asset_class(instrument, registration) is AssetClass.UNKNOWN

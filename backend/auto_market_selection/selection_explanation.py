@@ -205,7 +205,21 @@ class SelectionExplanation:
 
 
 def _format_decimal(value: object, places: int = 6) -> Optional[str]:
-    if not isinstance(value, Decimal) or not value.is_finite():
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = Decimal(value)
+        except (ArithmeticError, ValueError):
+            return None
+    elif not isinstance(value, Decimal):
+        if isinstance(value, int):
+            value = Decimal(value)
+        elif isinstance(value, float):
+            value = Decimal(str(value))
+        else:
+            return None
+    if not value.is_finite():
         return None
     quantized = format(value, "f")
     if "." in quantized:
@@ -405,6 +419,7 @@ def build_selection_explanation(
     active_symbol: Optional[str] = None,
     previous_symbol: Optional[str] = None,
     subject: Optional[ExplanationSubject] = None,
+    subject_symbol: Optional[str] = None,
     micro_edge_available: Optional[bool] = None,
 ) -> SelectionExplanation:
     """Build the deterministic three-level explanation from actual evidence."""
@@ -431,7 +446,13 @@ def build_selection_explanation(
     ranking_index = _ranking_index(ranking)
     scanner_index = _scanner_index(scanner)
 
-    subject_symbol = selected
+    requested_symbol = (
+        str(subject_symbol).upper().strip() if subject_symbol else None
+    )
+    # An explicit subject must not inherit another subject's symbol: falling
+    # back to the selected instrument here is exactly how a rejected
+    # candidate ends up described with the selected candidate's evidence.
+    subject_symbol = requested_symbol or (selected if subject is None else None)
     if subject is None:
         normalized_active = str(active_symbol).upper() if active_symbol else None
         if selected and normalized_active == selected:
@@ -460,10 +481,35 @@ def build_selection_explanation(
     result_reasons = _unique(list(read.get("reasonCodes") or ()) + skipped_reasons)
 
     # ---- LEVEL 1: summary -------------------------------------------------
+    market_eligible = _scanner_value(anchor_scanner, "marketEligible")
+    execution_eligible = _scanner_value(anchor_scanner, "executionEligible")
+    selected_candidate = read.get("selectedCandidate")
+    if isinstance(selected_candidate, Mapping) and subject_symbol and str(
+        selected_candidate.get("symbol") or ""
+    ).upper() == subject_symbol:
+        if execution_eligible is None and selected_candidate.get("executionEligible") is not None:
+            execution_eligible = bool(selected_candidate.get("executionEligible"))
+        if market_eligible is None and selected_candidate.get("marketEligible") is not None:
+            market_eligible = bool(selected_candidate.get("marketEligible"))
+    anchor_rejections = _unique(_reason_from(anchor_scanner))
+    committed = bool(subject_symbol) and subject_symbol == selected and status in {
+        "SELECTED", "FALLBACK_SELECTED", "EXECUTABLE_CANDIDATE_AVAILABLE",
+    }
+    if execution_eligible is True or (execution_eligible is None and committed):
+        eligibility_phrase = "market and execution eligible"
+    elif execution_eligible is False:
+        eligibility_phrase = "not execution eligible"
+        if anchor_rejections:
+            eligibility_phrase += f" ({', '.join(anchor_rejections)})"
+    elif market_eligible is False:
+        eligibility_phrase = "not market eligible"
+    else:
+        eligibility_phrase = "execution eligibility unknown"
+
     top_skipped = next(
         (item for item in skipped if item.get("outcome") in {"REJECT", "UNKNOWN"}), None
     )
-    if subject is ExplanationSubject.ACTIVE_SELECTED_INSTRUMENT or subject is ExplanationSubject.TOP_CANDIDATE_PREVIEW:
+    if subject in (ExplanationSubject.ACTIVE_SELECTED_INSTRUMENT, ExplanationSubject.TOP_CANDIDATE_PREVIEW):
         score = _format_decimal(anchor_ranking.get("rankingScore"))
         rank = anchor_ranking.get("rank") or read.get("selectedRank")
         if subject is ExplanationSubject.ACTIVE_SELECTED_INSTRUMENT:
@@ -482,12 +528,35 @@ def build_selection_explanation(
             if top_skipped:
                 summary += f" ({top_skipped.get('symbol')}: {', '.join(top_skipped.get('reasonCodes') or ['UNSPECIFIED'])})"
         else:
-            summary += " — market and execution eligible"
+            summary += f" — {eligibility_phrase}"
         if subject is ExplanationSubject.TOP_CANDIDATE_PREVIEW:
             summary += " (preview only — not the active instrument)"
+    elif subject is ExplanationSubject.CURRENT_EVALUATED_CANDIDATE:
+        if not subject_symbol:
+            summary = "Evaluated candidate explanation unavailable: no candidate identity was supplied"
+        else:
+            rank = anchor_ranking.get("rank")
+            summary = (
+                f"{subject_symbol} was evaluated"
+                f"{f' at rank {rank}' if rank is not None else ''}"
+                f" — {eligibility_phrase}"
+            )
     elif subject is ExplanationSubject.REJECTED_CANDIDATE:
-        reasons = _reason_from(anchor_scanner) or tuple(read.get("reasonCodes") or ())
-        summary = f"{subject_symbol} was rejected: {', '.join(reasons) if reasons else 'NO_REASON_RECORDED'}"
+        if not subject_symbol:
+            summary = "Rejected candidate explanation unavailable: no candidate identity was supplied"
+        else:
+            reasons = anchor_rejections or tuple(read.get("reasonCodes") or ())
+            summary = f"{subject_symbol} was rejected: {', '.join(reasons) if reasons else 'NO_REASON_RECORDED'}"
+    elif subject is ExplanationSubject.MARKET_VIEW_INSTRUMENT:
+        if not subject_symbol:
+            summary = "Market view instrument explanation unavailable: no instrument identity was supplied"
+        else:
+            summary = f"{subject_symbol} is the instrument shown in the market view — {eligibility_phrase}"
+    elif subject is ExplanationSubject.PREVIOUS_SELECTED_INSTRUMENT:
+        if not subject_symbol:
+            summary = "Previous selection explanation unavailable: no instrument identity was supplied"
+        else:
+            summary = f"{subject_symbol} was the previously selected instrument — {eligibility_phrase}"
     else:
         evaluated_label = evaluated_count if evaluated_count is not None else "UNKNOWN"
         eligible_label = (
@@ -506,6 +575,10 @@ def build_selection_explanation(
             summary = f"Selection unavailable ({status})"
         if result_reasons:
             summary += f" ({', '.join(list(result_reasons)[:4])})"
+
+    # A subject that is not identified cannot carry another candidate's outcome.
+    if subject_symbol is None and subject is not ExplanationSubject.NO_ACTIVE_SELECTION:
+        result_reasons = _unique(list(result_reasons) + ["SUBJECT_SYMBOL_UNRESOLVED"])
 
     # ---- LEVEL 2: structured ---------------------------------------------
     checks = []
@@ -564,15 +637,35 @@ def build_selection_explanation(
         ),
     }
 
+    resolution_status = str(read.get("providerResolutionStatus") or "").upper()
+    if resolution_status in ("RESOLVED", "AVAILABLE"):
+        provider_outcome = StageOutcome.PASS
+    elif resolution_status in ("UNAVAILABLE", "UNRESOLVED", "FAILED"):
+        provider_outcome = StageOutcome.REJECT
+    else:
+        provider_outcome = StageOutcome.UNKNOWN
+    if universe_count is None:
+        universe_outcome = StageOutcome.NOT_EVALUATED
+    elif universe_count == 0:
+        universe_outcome = StageOutcome.REJECT
+    else:
+        universe_outcome = StageOutcome.PASS
+    if execution_eligible is True or status in ("SELECTED", "FALLBACK_SELECTED", "EXECUTABLE_CANDIDATE_AVAILABLE"):
+        execution_outcome = StageOutcome.PASS
+    elif execution_eligible is False or status == "EXECUTION_INELIGIBLE":
+        execution_outcome = StageOutcome.REJECT
+    else:
+        execution_outcome = StageOutcome.UNKNOWN
+
     stages = []
     for stage, outcome, detail, reasons in (
-        (EvaluationStage.PROVIDER_RESOLUTION, StageOutcome.PASS if provider else StageOutcome.UNKNOWN, provider or "UNRESOLVED", ()),
-        (EvaluationStage.INSTRUMENT_UNIVERSE, StageOutcome.PASS if universe_count else StageOutcome.NOT_EVALUATED, f"{universe_count} instruments" if universe_count is not None else "UNAVAILABLE", ()),
+        (EvaluationStage.PROVIDER_RESOLUTION, provider_outcome, f"{provider or 'UNRESOLVED'} ({resolution_status or 'UNRESOLVED'})", ()),
+        (EvaluationStage.INSTRUMENT_UNIVERSE, universe_outcome, f"{universe_count} instruments" if universe_count is not None else "UNAVAILABLE", ()),
         (EvaluationStage.MARKET_DATA_COMPATIBILITY, StageOutcome.PASS if read.get("marketDataStatus") == "AVAILABLE" else (StageOutcome.UNKNOWN if read.get("marketDataStatus") in (None, "UNKNOWN") else StageOutcome.REJECT), str(read.get("marketDataStatus") or "NOT_EVALUATED"), ()),
         (EvaluationStage.MARKET_RANKING, StageOutcome.PASS if ranking_index else StageOutcome.NOT_EVALUATED, f"{len(ranking_index)} ranked" if ranking_index else "UNAVAILABLE", ()),
         (EvaluationStage.CAPITAL_AND_MM, StageOutcome.PASS if capital is not None else StageOutcome.UNKNOWN, "MM authority consumed" if capital is not None else "UNAVAILABLE", ()),
         (EvaluationStage.PROP_RULES, StageOutcome.PASS if read.get("propEligible") else (StageOutcome.REJECT if read.get("propRequired") else StageOutcome.NOT_APPLICABLE), stage_label or "", ()),
-        (EvaluationStage.EXECUTION_ELIGIBILITY, StageOutcome.PASS if status == "SELECTED" else StageOutcome.REJECT, status, result_reasons),
+        (EvaluationStage.EXECUTION_ELIGIBILITY, execution_outcome, status, result_reasons),
         (EvaluationStage.SELECTION, StageOutcome.PASS if selected else StageOutcome.REJECT, selected or status, ()),
         (EvaluationStage.MICROSTRUCTURE_EDGE, StageOutcome.NOT_EVALUATED, "DOWNSTREAM_OF_SELECTION", ()),
     ):

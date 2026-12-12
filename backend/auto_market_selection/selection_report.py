@@ -194,9 +194,9 @@ class SelectionReportBuilder:
         if summary_symbol is None:
             ranked = list(result.ranked_symbols)
             summary_symbol = ranked[0] if ranked else None
+        # Only the summary symbol's own resolution may be reported.  Borrowing
+        # another instrument's document would describe a different instrument.
         summary_resolution = market_data_by_symbol.get(summary_symbol) if summary_symbol else None
-        if summary_resolution is None and market_data_by_symbol:
-            summary_resolution = next(iter(market_data_by_symbol.values()))
         market_data_status = (
             summary_resolution.status.value
             if summary_resolution is not None

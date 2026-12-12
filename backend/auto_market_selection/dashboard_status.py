@@ -186,9 +186,9 @@ def build_auto_market_selection_status(
         # no selected symbol). Never fall back to the ineligible market top.
         selected_symbol = execution_data.get("selectedSymbol")
     elif evaluation_completed:
-        selected_symbol = (
-            proposal_data.get("proposedSymbol") or top.get("symbol")
-        )
+        # Only an actual proposal counts as a selection.  The market top is a
+        # ranking result, not a committed selection, so it is never promoted.
+        selected_symbol = proposal_data.get("proposedSymbol")
     else:
         selected_symbol = None
     selected_entry = next(

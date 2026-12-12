@@ -229,7 +229,11 @@ class ProviderRegistration:
             name=key,
             status=status,
             evidence=self.provenance,
-            reason_code=None if status is CapabilityStatus.AVAILABLE else f"{key}_UNAVAILABLE",
+            reason_code=(
+                None if status is CapabilityStatus.AVAILABLE
+                else f"{key}_UNKNOWN" if status is CapabilityStatus.UNKNOWN
+                else f"{key}_UNAVAILABLE"
+            ),
         )
 
     def to_dict(self) -> dict:
