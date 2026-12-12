@@ -91,6 +91,39 @@ def _decimal(value: object) -> float | None:
     return float(number) if number.is_finite() else None
 
 
+def _rule_sheet_diagnostic(challenge: Mapping[str, Any]) -> dict[str, Any]:
+    """Describe the *shape* of the provider's rule sheet without reading it.
+
+    The real provider response for this field has never been observed, so its
+    schema is unknown.  The previous check asked ``isinstance(rule_sheet,
+    list)`` and answered "not present" for anything else, which conflates an
+    absent field, an explicit null, an object and a scalar.  This reports the
+    type and nothing more: no member is interpreted, no unit is assumed and no
+    value is normalised.  ``present`` means "the key exists and is not null",
+    which is true for both an array and an object.
+    """
+
+    present_key = "ruleSheet" in challenge
+    value = challenge.get("ruleSheet")
+    if not present_key:
+        shape = "MISSING"
+    elif value is None:
+        shape = "NULL"
+    elif isinstance(value, list):
+        shape = "ARRAY"
+    elif isinstance(value, Mapping):
+        shape = "OBJECT"
+    else:
+        shape = "SCALAR"
+    return {
+        "present": shape in {"ARRAY", "OBJECT", "SCALAR"},
+        "shape": shape,
+        "entryCount": len(value) if isinstance(value, (list, Mapping)) else None,
+        "parsed": False,
+        "analysis": "NOT_ATTEMPTED",
+    }
+
+
 def _nested_number(payload: Mapping[str, Any], *paths: tuple[str, ...]) -> float | None:
     for path in paths:
         current: object = payload
@@ -249,10 +282,38 @@ class HyroTrialReadService:
         observed_at = self._clock().astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         status = challenge.get("status")
         stage_type = stage.get("type") if isinstance(stage, Mapping) else None
-        rule_sheet = challenge.get("ruleSheet")
+        rule_sheet = _rule_sheet_diagnostic(challenge)
+        # C-1: the four balances answer different questions and are kept
+        # apart.  ``initialBalance`` is the only one that describes the account
+        # scale the rules are written against; the others are observations.
+        # None of them is substituted for another, and a missing one stays
+        # ``None`` (serialised as UNKNOWN by the caller) instead of being
+        # derived from the product's marketing name.
+        initial_balance = _nested_number(
+            metrics, ("initialBalance",), ("equityMetrics", "initialBalance")
+        )
+        current_equity = _nested_number(
+            metrics,
+            ("equity",),
+            ("currentEquity",),
+            ("equityMetrics", "equity"),
+            ("equityMetrics", "currentEquity"),
+        )
+        wallet_balance = _nested_number(
+            metrics, ("walletBalance",), ("balances", "walletBalance")
+        )
+        available_balance = _nested_number(
+            metrics,
+            ("availableBalance",),
+            ("balances", "availableBalance"),
+            ("availableMargin",),
+        )
         return {
             "id": "hyro-issued-trial-redacted",
-            "accountName": "Hyro Terminal 無料Trial — 25,000 USDT",
+            # C-1: no figure in the display name.  "25,000 USDT" came from the
+            # product name, not from the account, and a name is not evidence of
+            # scale.  The measured fields below carry the numbers.
+            "accountName": "Hyro Terminal 無料Trial（表示名は未取得）",
             "plan": "FREE TRIAL（購入予定のHyro Coreとは別口座）",
             "stage": stage_type.upper() if isinstance(stage_type, str) else "UNKNOWN",
             "period": "swing",
@@ -266,18 +327,36 @@ class HyroTrialReadService:
             "dataQuality": "READY" if trades_complete else "PARTIAL",
             "stagePublicIdVerified": True,
             "rules": {
-                "ruleSheetPresent": isinstance(rule_sheet, list),
-                "ruleSheetEntryCount": len(rule_sheet) if isinstance(rule_sheet, list) else None,
+                "ruleSheetPresent": rule_sheet["present"],
+                "ruleSheetShape": rule_sheet["shape"],
+                "ruleSheetEntryCount": rule_sheet["entryCount"],
+                "ruleSheetParsed": rule_sheet["parsed"],
+                "ruleSheetAnalysis": rule_sheet["analysis"],
                 "adoptedRuleValueCount": 0,
                 "minimumTradingDays": None,
                 "minimumTradingDaysUnit": None,
                 "note": "Trial rule values are not adopted without a confirmed type/unit contract",
             },
+            "accountScale": {
+                "status": "UNKNOWN" if initial_balance is None else "OBSERVED",
+                "basis": "PROVIDER_METRICS",
+                "initialBalance": initial_balance,
+                "currentEquity": current_equity,
+                "walletBalance": wallet_balance,
+                "availableBalance": available_balance,
+                "note": (
+                    "initialBalance defines the account scale; equity, wallet and "
+                    "available balance are observations and are never substituted "
+                    "for it. A product name is not scale evidence."
+                ),
+            },
             "metrics": {
                 "source": "GET_STAGE_METRICS_AND_GET_STAGE_TRADES",
                 "observedAt": observed_at,
-                "initialBalance": _nested_number(metrics, ("initialBalance",), ("equityMetrics", "initialBalance")),
-                "currentEquity": _nested_number(metrics, ("equity",), ("currentEquity",), ("equityMetrics", "equity"), ("equityMetrics", "currentEquity")),
+                "initialBalance": initial_balance,
+                "currentEquity": current_equity,
+                "walletBalance": wallet_balance,
+                "availableBalance": available_balance,
                 "currentDrawdown": _nested_number(metrics, ("equityMetrics", "currentDrawdown")),
                 "currentLoss": _nested_number(metrics, ("equityMetrics", "currentLoss")),
                 "utcDayStartEquity": None,

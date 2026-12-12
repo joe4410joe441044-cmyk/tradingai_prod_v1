@@ -80,6 +80,24 @@ def _configuration(
     )
 
 
+APPLY_ACCOUNT = ACCOUNT_A
+
+
+def _apply_configuration(revision: int = 3) -> PropConfiguration:
+    """FIX-U2: only a formally bound account can adopt a contract.
+
+    ``apply`` refuses an ``UNLINKED`` draft outright, so every test that
+    exercises application state (not the draft path) files the contract
+    against a registry-issued account.
+    """
+
+    return _configuration(revision, account_id=APPLY_ACCOUNT)
+
+
+def _bound_registry() -> "_Registry":
+    return _Registry(known=(APPLY_ACCOUNT,))
+
+
 class _Registry:
     def __init__(self, known=()) -> None:
         self.known = set(known)
@@ -368,11 +386,11 @@ def test_apply_endpoint_refuses_an_unverified_contract(tmp_path):
 
 
 def test_apply_endpoint_records_a_verified_revision(tmp_path):
-    configuration = _configuration(revision=3)
+    configuration = _apply_configuration(3)
     applications = PropRuntimeApplicationStore(tmp_path / "application.json")
     client = _client(
         config_store=_FakeConfigStore(configuration),
-        registry=_Registry(),
+        registry=_bound_registry(),
         applications=applications,
     )
     response = client.post(
@@ -394,10 +412,10 @@ def test_apply_endpoint_records_a_verified_revision(tmp_path):
 
 
 def test_apply_endpoint_rejects_a_stale_expected_revision(tmp_path):
-    configuration = _configuration(revision=3)
+    configuration = _apply_configuration(3)
     client = _client(
         config_store=_FakeConfigStore(configuration),
-        registry=_Registry(),
+        registry=_bound_registry(),
         applications=PropRuntimeApplicationStore(tmp_path / "application.json"),
     )
     response = client.post(
@@ -426,10 +444,10 @@ def test_apply_endpoint_refuses_while_a_runtime_is_live(tmp_path, monkeypatch):
         "get_existing_hyro_automation_service",
         lambda: _LiveRuntime(),
     )
-    configuration = _configuration(revision=3)
+    configuration = _apply_configuration(3)
     client = _client(
         config_store=_FakeConfigStore(configuration),
-        registry=_Registry(),
+        registry=_bound_registry(),
         applications=PropRuntimeApplicationStore(tmp_path / "application.json"),
     )
     response = client.post(
@@ -445,7 +463,7 @@ def test_apply_endpoint_refuses_while_a_runtime_is_live(tmp_path, monkeypatch):
 
 
 def test_get_configuration_projects_the_application(tmp_path):
-    configuration = _configuration(revision=3)
+    configuration = _apply_configuration(3)
     applications = PropRuntimeApplicationStore(tmp_path / "application.json")
     applications.apply(
         configuration_key=configuration.key,
@@ -455,7 +473,7 @@ def test_get_configuration_projects_the_application(tmp_path):
     )
     client = _client(
         config_store=_FakeConfigStore(configuration),
-        registry=_Registry(),
+        registry=_bound_registry(),
         applications=applications,
     )
     payload = client.get(
@@ -475,11 +493,13 @@ def test_get_configuration_projects_the_application(tmp_path):
 def test_status_reports_the_derived_runtime_connection(tmp_path):
     """FIX-R1: /status must never emit a literal NOT_CONNECTED."""
 
-    configuration = _configuration(revision=2)
+    # FIX-U2: the store-wide projection only counts a formally bound contract;
+    # an UNLINKED draft is not adoptable, so it is not used here.
+    configuration = _apply_configuration(2)
     applications = PropRuntimeApplicationStore(tmp_path / "application.json")
     client = _client(
         config_store=_FakeConfigStore(configuration),
-        registry=_Registry(),
+        registry=_bound_registry(),
         applications=applications,
     )
     unapplied = client.get("/api/prop-configuration/status").json()
@@ -628,7 +648,7 @@ def test_manual_trade_is_denied_before_any_send_on_a_stale_context():
 def test_configuration_gets_require_an_operator_session(tmp_path, path, params):
     client = _client(
         config_store=PropConfigurationStore(path=tmp_path / "config.json"),
-        registry=_Registry(),
+        registry=_bound_registry(),
         authenticated=False,
         csrf=False,
     )
@@ -646,8 +666,8 @@ def test_bot_status_requires_an_operator_session():
 
 def test_apply_endpoint_requires_csrf(tmp_path):
     client = _client(
-        config_store=_FakeConfigStore(_configuration(revision=3)),
-        registry=_Registry(),
+        config_store=_FakeConfigStore(_apply_configuration(3)),
+        registry=_bound_registry(),
         applications=PropRuntimeApplicationStore(tmp_path / "application.json"),
         csrf=False,
     )
@@ -758,8 +778,8 @@ def test_apply_is_refused_when_another_process_holds_the_lease(
     )
     applications = PropRuntimeApplicationStore(tmp_path / "application.json")
     client = _client(
-        config_store=_FakeConfigStore(_configuration(revision=3)),
-        registry=_Registry(),
+        config_store=_FakeConfigStore(_apply_configuration(3)),
+        registry=_bound_registry(),
         applications=applications,
     )
     response = _apply_request(client)
@@ -768,7 +788,7 @@ def test_apply_is_refused_when_another_process_holds_the_lease(
     assert body["code"] == "PROP_RUNTIME_APPLICATION_RUNTIME_ACTIVE"
     assert body["fields"]["block"] == "HYRO_EXECUTION_BINDING_RUNTIME_ACTIVE"
     # Nothing was promoted.
-    assert applications.get(_configuration(revision=3).key)["state"] == "ABSENT"
+    assert applications.get(_apply_configuration(3).key)["state"] == "ABSENT"
 
 
 def test_apply_is_refused_when_the_lease_appears_while_it_waits(
@@ -807,14 +827,14 @@ def test_apply_is_refused_when_the_lease_appears_while_it_waits(
     monkeypatch.setattr(coordination, "coordination_lock", racing_lock)
     applications = PropRuntimeApplicationStore(tmp_path / "application.json")
     client = _client(
-        config_store=_FakeConfigStore(_configuration(revision=3)),
-        registry=_Registry(),
+        config_store=_FakeConfigStore(_apply_configuration(3)),
+        registry=_bound_registry(),
         applications=applications,
     )
     response = _apply_request(client)
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "PROP_RUNTIME_APPLICATION_RUNTIME_ACTIVE"
-    assert applications.get(_configuration(revision=3).key)["state"] == "ABSENT"
+    assert applications.get(_apply_configuration(3).key)["state"] == "ABSENT"
     assert entered
 
 
@@ -829,8 +849,8 @@ def test_apply_is_refused_when_the_lease_is_untrusted(tmp_path, lease_root, monk
     (lease_root / "hyro_runtime_lease.json").write_text("{not json", encoding="utf-8")
     applications = PropRuntimeApplicationStore(tmp_path / "application.json")
     client = _client(
-        config_store=_FakeConfigStore(_configuration(revision=3)),
-        registry=_Registry(),
+        config_store=_FakeConfigStore(_apply_configuration(3)),
+        registry=_bound_registry(),
         applications=applications,
     )
     response = _apply_request(client)
@@ -838,7 +858,7 @@ def test_apply_is_refused_when_the_lease_is_untrusted(tmp_path, lease_root, monk
     body = response.json()
     assert body["code"] == "PROP_RUNTIME_APPLICATION_RUNTIME_ACTIVE"
     assert body["fields"]["block"] == "HYRO_EXECUTION_RUNTIME_LEASE_UNTRUSTED"
-    assert applications.get(_configuration(revision=3).key)["state"] == "ABSENT"
+    assert applications.get(_apply_configuration(3).key)["state"] == "ABSENT"
 
 
 def test_apply_decides_under_the_coordination_lock(
@@ -877,10 +897,231 @@ def test_apply_decides_under_the_coordination_lock(
     monkeypatch.setattr(coordination, "coordination_lock", watched_lock)
     monkeypatch.setattr(Store, "apply", watched_apply)
     client = _client(
-        config_store=_FakeConfigStore(_configuration(revision=3)),
-        registry=_Registry(),
+        config_store=_FakeConfigStore(_apply_configuration(3)),
+        registry=_bound_registry(),
         applications=PropRuntimeApplicationStore(tmp_path / "application.json"),
     )
     response = _apply_request(client)
     assert response.status_code == 200, response.text
     assert state["write_while_held"] is True
+
+
+# --------------------------------------------------------------------------- #
+# FIX-U2: an UNLINKED draft is saveable, verifiable and never adoptable
+# --------------------------------------------------------------------------- #
+
+
+def test_unlinked_draft_is_still_saved_and_verified(tmp_path):
+    """Saving is deliberately kept: the draft is how a contract is prepared."""
+
+    store = PropConfigurationStore(path=tmp_path / "config.json")
+    client = _client(config_store=store, registry=_Registry())
+    response = client.put(
+        "/api/prop-configuration/configuration", json=_body(), headers=_headers()
+    )
+    assert response.status_code == 200, response.text
+    authority = response.json()["configuration"]["configurationAuthority"]
+    assert response.json()["configuration"]["accountId"] == "UNLINKED"
+    assert authority["accountBinding"] == "UNLINKED"
+    assert authority["saved"] is True
+    assert authority["runtimeAdopted"] is False
+
+
+def test_apply_refuses_an_unlinked_draft(tmp_path):
+    """FIX-U2: UNLINKED is never adopted as *the* runtime contract."""
+
+    configuration = _configuration(revision=3)  # account_id defaults to UNLINKED
+    applications = PropRuntimeApplicationStore(tmp_path / "application.json")
+    client = _client(
+        config_store=_FakeConfigStore(configuration),
+        registry=_Registry(),
+        applications=applications,
+    )
+    response = _apply_request(client)
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["code"] == "PROP_CONFIGURATION_UNLINKED_NOT_ADOPTABLE"
+    assert body["fields"]["accountId"] == "UNLINKED"
+    # Nothing was promoted, so the projection cannot claim application.
+    assert applications.get(configuration.key)["state"] == "ABSENT"
+    assert (
+        configuration.authority(applications.get(configuration.key))[
+            "runtimeEffective"
+        ]
+        == "NOT_CONNECTED"
+    )
+
+
+def test_unlinked_projection_separates_recorded_from_adopted():
+    """A pre-existing UNLINKED application record is reported, not obeyed."""
+
+    configuration = _configuration(revision=3)  # UNLINKED
+    record = {"state": "APPLIED", "appliedRevision": 3}
+    authority = configuration.authority(record)
+    assert authority["runtimeEffective"] == "APPLIED"
+    assert authority["runtimeAdopted"] is False
+    assert authority["accountBinding"] == "UNLINKED"
+    assert authority["executed"] == "NOT_CONNECTED"
+
+    bound = _apply_configuration(3)
+    bound_authority = bound.authority({"state": "APPLIED", "appliedRevision": 3})
+    assert bound_authority["runtimeEffective"] == "APPLIED"
+    assert bound_authority["runtimeAdopted"] is True
+    assert bound_authority["accountBinding"] == "BOUND"
+
+
+def test_an_unlinked_application_record_cannot_disarm_a_bound_contract():
+    """FIX-U2: a leftover draft records is skipped, not counted."""
+
+    from backend.prop_trading.prop_runtime_authority import (
+        resolve_governing_configuration,
+    )
+
+    bound = _apply_configuration(4)
+    draft = _configuration(revision=2)  # UNLINKED
+    configurations = {bound.key: bound, draft.key: draft}
+    applied = {
+        bound.key: {"state": "APPLIED", "appliedRevision": 4},
+        draft.key: {"state": "APPLIED", "appliedRevision": 2},
+    }
+    assert resolve_governing_configuration(configurations, applied) == {
+        "key": bound.key,
+        "revision": 4,
+    }
+
+    # On its own the draft still governs nothing.
+    assert (
+        resolve_governing_configuration(
+            {draft.key: draft}, {draft.key: applied[draft.key]}
+        )
+        is None
+    )
+
+
+def test_two_bound_accounts_stay_ambiguous_and_never_select_one():
+    from backend.prop_trading.prop_runtime_authority import (
+        resolve_governing_configuration,
+    )
+
+    other = "acc_20000000000040008000000000000009"
+    first = _apply_configuration(4)
+    second = _configuration(5, account_id=other)
+    configurations = {first.key: first, second.key: second}
+    applied = {
+        first.key: {"state": "APPLIED", "appliedRevision": 4},
+        second.key: {"state": "APPLIED", "appliedRevision": 5},
+    }
+    assert resolve_governing_configuration(configurations, applied) is None
+
+    configurations.pop(second.key)
+    applied.pop(second.key)
+    assert resolve_governing_configuration(configurations, applied) == {
+        "key": first.key,
+        "revision": 4,
+    }
+
+
+def test_a_key_without_an_account_segment_never_governs():
+    from backend.prop_trading.prop_runtime_authority import (
+        resolve_governing_configuration,
+    )
+
+    configuration = _apply_configuration(4)
+    key = "HYROTRADER|CORE|PHASE_1"
+    object.__setattr__(configuration, "account_id", ACCOUNT_A)
+    assert (
+        resolve_governing_configuration(
+            {key: configuration},
+            {key: {"state": "APPLIED", "appliedRevision": 4}},
+        )
+        is None
+    )
+
+
+def test_hyro_route_rejects_an_unlinked_governing_key():
+    """BOT and MANUAL answer the same draft the same way."""
+
+    manager = BotManager()
+    manager.set_configuration_authority_provider(
+        lambda: {"key": "HYROTRADER|CORE|PHASE_1|UNLINKED", "revision": 5}
+    )
+    result = manager._manual_trade_configuration_block(
+        _hyro_engine(),
+        {
+            "expectedConfigurationKey": "HYROTRADER|CORE|PHASE_1|UNLINKED",
+            "expectedConfigurationRevision": 5,
+        },
+    )
+    assert result["reason"] == "CONFIGURATION_CONTEXT_UNAVAILABLE"
+
+
+def test_the_wired_provider_ignores_a_legacy_unlinked_application_record(tmp_path):
+    """FIX-U2 end to end: the provider main.py wires skips the draft.
+
+    A record may already be on disk from before this fix.  It is neither
+    deleted nor obeyed: the bound contract is still the single governing
+    configuration, which is what keeps START working.
+    """
+
+    from backend.prop_trading.prop_runtime_authority import (
+        build_configuration_authority_provider,
+    )
+
+    configurations = PropConfigurationStore(path=tmp_path / "config.json")
+    applications = PropRuntimeApplicationStore(tmp_path / "application.json")
+    evidence = {
+        "sourceKind": "OFFICIAL_DOCUMENT",
+        "sourceReference": "https://hyrotrader.example/rules/CORE",
+        "documentSha256": "b" * 64,
+        "observedAt": "2026-12-11T00:00:00+00:00",
+        "verifiedBy": "fixture-operator",
+        "confirmation": "RECORD_OFFICIAL_CONTRACT_VERIFICATION",
+    }
+
+    def verified(account_id: str) -> PropConfiguration:
+        saved = configurations.save(
+            provider_id="HYROTRADER",
+            challenge_id="CORE",
+            phase_id="PHASE_1",
+            account_id=account_id,
+            expected_revision=0,
+            contract_rules=dict(RULES),
+            user_preferences=dict(PREFERENCES),
+        )
+        return configurations.record_official_contract_verification(
+            provider_id="HYROTRADER",
+            challenge_id="CORE",
+            phase_id="PHASE_1",
+            account_id=account_id,
+            expected_revision=saved.configuration_revision,
+            contract_rules=dict(RULES),
+            evidence=evidence,
+        )
+
+    bound = verified(ACCOUNT_A)
+    draft = verified("UNLINKED")
+    for configuration in (bound, draft):
+        applications.apply(
+            configuration_key=configuration.key,
+            expected_revision=configuration.configuration_revision,
+            account_id=configuration.account_id,
+            contract_sha256_value=contract_sha256(configuration.contract_rules),
+        )
+
+    provider = build_configuration_authority_provider(
+        configuration_store=configurations, application_store=applications
+    )
+    assert provider() == {"key": bound.key, "revision": bound.configuration_revision}
+
+    # With only the draft applied, nothing governs.
+    draft_only = PropRuntimeApplicationStore(tmp_path / "draft_only.json")
+    draft_only.apply(
+        configuration_key=draft.key,
+        expected_revision=draft.configuration_revision,
+        account_id=draft.account_id,
+        contract_sha256_value=contract_sha256(draft.contract_rules),
+    )
+    draft_provider = build_configuration_authority_provider(
+        configuration_store=configurations, application_store=draft_only
+    )
+    assert draft_provider() is None

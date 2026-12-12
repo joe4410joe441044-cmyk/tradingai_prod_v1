@@ -29,6 +29,7 @@ from backend.execution.hyro_mcp_trading_adapter import (
     HyroTradingConfig,
     HyroTradingError,
 )
+from backend.prop_trading.configuration import UNLINKED_ACCOUNT_ID
 from backend.prop_trading.hyro_state_paths import (
     hyro_state_root,
     hyro_state_root_is_configured,
@@ -374,19 +375,25 @@ class HyroAutomationService:
             # changes the governing revision, and the BOT must not keep trading
             # against a contract the operator has replaced.
             binding_status = self._configuration_binding
-            if binding_status == "UNAVAILABLE":
+            if binding_status != "BOUND":
+                # FIX-U1: "the authority was never wired" is not "no
+                # configuration is required".  NOT_CONFIGURED (a composition
+                # that never wired the provider, including one whose import
+                # wiring failed), UNAVAILABLE (wired but unanswered/unreadable)
+                # and any status this build does not recognise are all
+                # blocking.  MANUAL already denies when the provider is
+                # absent; this makes the BOT side answer the same way.
                 return "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE"
-            if binding_status == "BOUND":
-                bound = self._bound_configuration or {}
-                current, status = read_configuration_binding(
-                    self._bound_configuration_provider
-                )
-                if status != "BOUND" or current is None:
-                    return "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE"
-                if current["key"] != bound.get("key"):
-                    return "HYRO_ENTRY_CONFIGURATION_CHANGED"
-                if current["revision"] != bound.get("revision"):
-                    return "HYRO_ENTRY_CONFIGURATION_REVISION_CHANGED"
+            bound = self._bound_configuration or {}
+            current, status = read_configuration_binding(
+                self._bound_configuration_provider
+            )
+            if status != "BOUND" or current is None:
+                return "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE"
+            if current["key"] != bound.get("key"):
+                return "HYRO_ENTRY_CONFIGURATION_CHANGED"
+            if current["revision"] != bound.get("revision"):
+                return "HYRO_ENTRY_CONFIGURATION_REVISION_CHANGED"
             return None
 
     def _configured_account(self) -> dict[str, Any]:
@@ -789,18 +796,34 @@ class HyroAutomationService:
                 configuration_binding,
                 configuration_provider,
             ) = self.seek_configuration_binding(manager)
-            if configuration_binding == "UNAVAILABLE":
+            if configuration_binding != "BOUND" or bound_configuration is None:
+                # FIX-U1: arming requires one applied-and-verified configuration
+                # that names this account.  Every other answer refuses:
+                #   NOT_CONFIGURED  the authority was never wired (or its
+                #                   import wiring failed) -- historically this
+                #                   fell through and armed a runtime with no
+                #                   contract at all;
+                #   UNAVAILABLE     wired but answered with nothing, raised, or
+                #                   returned a malformed record;
+                #   anything else   a status this build does not understand.
+                # Treating "we cannot tell" as "no contract needed" is the one
+                # reading that must never be available.
                 raise HyroTradingError("HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED")
-            if configuration_binding == "BOUND" and bound_configuration is not None:
-                contract_account = configuration_key_account(
-                    str(bound_configuration.get("key") or "")
+            contract_account = configuration_key_account(
+                str(bound_configuration.get("key") or "")
+            )
+            if contract_account is None:
+                raise HyroTradingError("HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED")
+            if contract_account == UNLINKED_ACCOUNT_ID:
+                # FIX-U2: a draft contract with no formal account binding is
+                # never the contract a runtime runs under, even if someone
+                # applied it.  The governing provider already refuses to name
+                # it; this is the same answer at the arming boundary.
+                raise HyroTradingError("HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED")
+            if contract_account != identity.account_id.value:
+                raise HyroTradingError(
+                    "HYRO_RUNTIME_CONFIGURATION_ACCOUNT_MISMATCH"
                 )
-                if contract_account is None:
-                    raise HyroTradingError("HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED")
-                if contract_account != identity.account_id.value:
-                    raise HyroTradingError(
-                        "HYRO_RUNTIME_CONFIGURATION_ACCOUNT_MISMATCH"
-                    )
             binding_snapshot = self.execution_binding()
             if (
                 binding_snapshot.state is not BindingState.BOUND
@@ -1072,15 +1095,16 @@ class HyroAutomationService:
         add("propRules", "UNCONFIRMED", "HYRO_PROP_RULES_UNCONFIRMED")
 
         # FIX-R11: report the configuration axis the send boundary enforces.
-        # Only a composition that wired the authority has anything to say here;
-        # NOT_CONFIGURED stays silent rather than inventing a requirement.
+        # FIX-U1: NOT_CONFIGURED is reported as blocked rather than left
+        # silent.  "The authority was never wired" cannot be distinguished
+        # from "the wiring failed", so it must not read as "no requirement".
         if self._configuration_binding == "BOUND":
             block = self.entry_authority_block()
             if block in _CONFIGURATION_BLOCKS:
                 add("propConfiguration", "BLOCKED", block)
             else:
                 add("propConfiguration", "READY")
-        elif self._configuration_binding == "UNAVAILABLE":
+        else:
             add(
                 "propConfiguration",
                 "BLOCKED",

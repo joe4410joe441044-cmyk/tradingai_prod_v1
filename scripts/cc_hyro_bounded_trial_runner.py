@@ -153,11 +153,34 @@ def _strategy_state():
     return strategy, context
 
 
+def _governing_configuration_authority():
+    """The same provider ``main.py`` wires (FIX-U1 / FIX-R2).
+
+    With no applied-and-verified contract this returns a provider that answers
+    ``None``, so the session refuses to arm instead of running against an
+    unknown agreement.
+    """
+
+    from backend.prop_trading.configuration_store import PropConfigurationStore
+    from backend.prop_trading.prop_runtime_application import (
+        resolve_application_store,
+    )
+    from backend.prop_trading.prop_runtime_authority import (
+        build_configuration_authority_provider,
+    )
+
+    return build_configuration_authority_provider(
+        configuration_store=PropConfigurationStore(),
+        application_store=resolve_application_store(),
+    )
+
+
 class NormalBotManagerDriver:
     def __init__(
         self, *, preflight: Preflight, transport, trial_id: str,
         entry_guard=None, mm_config_provider=None,
         capabilities: AdapterCapabilities | None = None,
+        configuration_authority=None,
     ) -> None:
         self.preflight = preflight
         # Defaults preserve the historical one-cycle acceptance behaviour.  A
@@ -188,6 +211,10 @@ class NormalBotManagerDriver:
             ),
             config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", trial_id),
             capabilities=capabilities,
+            # FIX-U1: arming requires a governing PROP configuration.  The
+            # composition decides which provider to obey; with none the service
+            # refuses to start rather than running without a contract.
+            configuration_authority=configuration_authority,
         )
         self._stopped = False
 
@@ -510,6 +537,7 @@ def main() -> int:
             transport=transport, trial_public_id=trial_id, confirmed_expiry=None,
             driver_factory=lambda preflight: NormalBotManagerDriver(
                 preflight=preflight, transport=transport, trial_id=trial_id,
+                configuration_authority=_governing_configuration_authority(),
             ),
             execution_id=validate_execution_id(EXECUTION_ID),
             approved_quantity=APPROVED_QUANTITY,

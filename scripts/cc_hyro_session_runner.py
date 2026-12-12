@@ -63,6 +63,7 @@ from backend.prop_trading.hyro_session_runner import (
 from scripts.cc_hyro_bounded_trial_runner import (
     NormalBotManagerDriver,
     _MemoryCredential,
+    _governing_configuration_authority,
     verify_target_binding,
 )
 
@@ -205,6 +206,9 @@ def build_driver_builder(transport, trial_id: str):
             trial_id=trial_id,
             entry_guard=_session_entry_guard(admission),
             mm_config_provider=lambda: build_isolated_mm_config(),
+            # FIX-U1: the same provider main.py wires.  Without an applied and
+            # verified contract the driver refuses to arm.
+            configuration_authority=_governing_configuration_authority(),
         )
 
     return builder

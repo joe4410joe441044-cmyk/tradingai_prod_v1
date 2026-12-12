@@ -243,6 +243,15 @@ def _bound_store(directory):
     return store
 
 
+def _governing_configuration(account_id: str, revision: int = 1):
+    """FIX-U1: the minimal provider a Hyro route must be armed under."""
+
+    return lambda: {
+        "key": f"HYROTRADER|CORE|PHASE_1|{account_id}",
+        "revision": revision,
+    }
+
+
 def hyro_identity(account_id=None):
     return AccountIdentity(
         schema_version="tradingai-account-identity/v1",
@@ -579,6 +588,12 @@ def test_normal_bot_manager_start_strategy_hyro_reconcile_and_stop_path():
         # never leak into the shared runtime state or a later test run.
         journal=HyroExecutionJournal(_tmp_journal_dir()),
         binding_store=_bound_store(_tmp_journal_dir().parent),
+        # FIX-U1: arming requires a governing configuration that names the
+        # bound account.  This synthetic composition wires one explicitly, the
+        # same way main.py wires the real provider.
+        configuration_authority=_governing_configuration(
+            "acc_20000000000040008000000000000002"
+        ),
     )
 
     try:

@@ -49,6 +49,7 @@ from backend.execution.hyro_mcp_trading_adapter import (
     HyroTradingConfig,
     HyroTradingError,
 )
+from backend.prop_trading.configuration import UNLINKED_ACCOUNT_ID
 from backend.prop_trading.execution_account_binding import (
     BINDING_PATH_ENV,
     BindingState,
@@ -201,13 +202,25 @@ class FakeManager:
         return {"success": True}
 
 
-def _service(root: Path) -> tuple[HyroAutomationService, FakeMcpAdapter]:
+def _service(
+    root: Path,
+    *,
+    configuration_account: str = ACCOUNT_A,
+    configuration_revision: int = 1,
+) -> tuple[HyroAutomationService, FakeMcpAdapter]:
     adapter = FakeMcpAdapter()
     service = HyroAutomationService(
         config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", TRIAL),
         adapter=adapter,
         capabilities=confirmed_capabilities(),
         journal=HyroExecutionJournal(root / "hyro_execution"),
+        # FIX-U1: a runtime cannot arm without a governing configuration, so
+        # every helper that expects a successful START wires one.  Tests that
+        # exercise the refusal clear the provider instead.
+        configuration_authority=lambda: {
+            "key": f"HYROTRADER|CORE|PHASE_1|{configuration_account}",
+            "revision": configuration_revision,
+        },
     )
     return service, adapter
 
@@ -1106,16 +1119,93 @@ def test_stop_clears_the_configuration_binding(state_root):
     assert stopped["boundConfiguration"] is None
 
 
-def test_a_composition_without_the_provider_is_reported_honestly(state_root):
-    """Backward-compatible: no provider wired => nothing is captured.
+def test_a_composition_without_the_provider_refuses_to_start(state_root):
+    """FIX-U1: no provider wired => no START.
 
-    The real composition wires the provider (``main.py``), so this state only
-    arises for a service built by a test or a tool that opted out.  It is
-    reported as ``NOT_CONFIGURED`` rather than silently claiming a binding.
+    The real composition wires the provider (``main.py``).  A service built by
+    a test or a tool that opted out used to arm anyway and report
+    ``NOT_CONFIGURED``, which made "we never wired the authority" and "no
+    contract is required" the same reading.  It now refuses, exactly like a
+    wired provider that answers with nothing.
     """
 
     _bind()
     service, _adapter = _service(state_root)
-    status = service.start(manager=FakeManager())
-    assert status["configurationBinding"] == "NOT_CONFIGURED"
-    assert status["boundConfiguration"] is None
+    service._configuration_authority_override = None
+    with pytest.raises(HyroTradingError) as raised:
+        service.start(manager=FakeManager())
+    assert raised.value.safe_code == "HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED"
+    assert service.runtime_lease().state is RuntimeLeaseState.ABSENT
+    assert service._bound_manager is None
+
+
+def test_an_unlinked_contract_never_governs_start(state_root):
+    """FIX-U2: a draft with no account binding cannot arm a runtime."""
+
+    _bind()
+    service, _adapter = _service(
+        state_root, configuration_account=UNLINKED_ACCOUNT_ID
+    )
+    with pytest.raises(HyroTradingError) as raised:
+        service.start(manager=FakeManager())
+    assert raised.value.safe_code == "HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED"
+    assert service.runtime_lease().state is RuntimeLeaseState.ABSENT
+
+
+# --------------------------------------------------------------------------- #
+# 9. FIX-U1: BOT and MANUAL refuse together when the provider is missing
+# --------------------------------------------------------------------------- #
+
+
+def test_bot_and_manual_refuse_together_when_no_provider_is_wired(state_root):
+    """The two entry authorities must not disagree about "not wired".
+
+    MANUAL denied ``CONFIGURATION_CONTEXT_UNAVAILABLE`` while START armed
+    anyway, which made BOT the weaker gate.  Both now refuse, and neither
+    invents a contract.
+    """
+
+    from backend.bot_manager.bot_manager import BotManager
+
+    _bind()
+    service, _adapter = _service(state_root)
+    service._configuration_authority_override = None
+    with pytest.raises(HyroTradingError) as raised:
+        service.start(manager=FakeManager())
+    assert raised.value.safe_code == "HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED"
+
+    manual = BotManager()._manual_trade_configuration_block(
+        SimpleNamespace(mode="paper", external_execution_venue="HYRO_MCP"), {}
+    )
+    assert manual["reason"] == "CONFIGURATION_CONTEXT_UNAVAILABLE"
+
+    # The NORMAL route is untouched: no Hyro venue, no configuration context.
+    assert (
+        BotManager()._manual_trade_configuration_block(
+            SimpleNamespace(mode="paper", external_execution_venue=None), {}
+        )
+        is None
+    )
+
+
+def test_a_raising_provider_blocks_start_exactly_like_a_missing_one(state_root):
+    _bind()
+    service, _adapter = _service(state_root)
+    service._configuration_authority_override = _raise_provider
+    with pytest.raises(HyroTradingError) as raised:
+        service.start(manager=FakeManager())
+    assert raised.value.safe_code == "HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED"
+    assert service.runtime_lease().state is RuntimeLeaseState.ABSENT
+
+
+def test_a_malformed_provider_answer_blocks_start(state_root):
+    _bind()
+    service, _adapter = _service(state_root)
+    service._configuration_authority_override = lambda: {"key": "k", "revision": "3"}
+    with pytest.raises(HyroTradingError) as raised:
+        service.start(manager=FakeManager())
+    assert raised.value.safe_code == "HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED"
+
+
+def _raise_provider():
+    raise RuntimeError("authority unavailable")

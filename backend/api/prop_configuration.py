@@ -385,6 +385,11 @@ def create_prop_configuration_router(
             configuration = configurations.get(key)
             if configuration is None:
                 continue
+            # FIX-U2: a draft with no formal account binding is never adopted,
+            # so it cannot make the store report a runtime connection.  An older
+            # record of it may still exist and is neither deleted nor obeyed.
+            if not getattr(configuration, "is_formally_bound", True):
+                continue
             applied = True
             if record.applied_revision != configuration.configuration_revision:
                 stale = True
@@ -683,6 +688,18 @@ def create_prop_configuration_router(
                     409,
                     "PROP_CONFIGURATION_CONTRACT_UNVERIFIED",
                     "An unverified contract cannot be applied to the runtime.",
+                )
+            if not configuration.is_formally_bound:
+                # FIX-U2: saving and verifying a draft is deliberate and stays
+                # allowed.  Adopting it as *the* runtime contract is not: an
+                # UNLINKED configuration has no account to govern, so an
+                # "applied" record would describe a contract that can never be
+                # in force.  Refusing here keeps runtimeEffective honest.
+                return _safe_error(
+                    409,
+                    "PROP_CONFIGURATION_UNLINKED_NOT_ADOPTABLE",
+                    "A contract with no formal account binding cannot be adopted as the runtime contract; register the account and file the contract against it.",
+                    fields={"accountId": configuration.account_id},
                 )
             binding_refusal = contract_account_binding_refusal(
                 request,

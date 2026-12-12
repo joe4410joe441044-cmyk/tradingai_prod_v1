@@ -195,3 +195,108 @@ def test_scope_mismatch_configuration_and_concurrency_fail_closed():
         assert busy_error.value.status_code == 409
     finally:
         busy._lock.release()
+
+
+# --------------------------------------------------------------------------- #
+# C-1: display name is not scale evidence; the four balances stay separate
+# --------------------------------------------------------------------------- #
+
+
+class _MetricsTransport(FakeTransport):
+    """A transport whose metrics answer is supplied per test."""
+
+    def __init__(self, metrics, *, rule_sheet=..., **kwargs):
+        super().__init__(**kwargs)
+        self.metrics = metrics
+        self.rule_sheet = rule_sheet
+
+    def call_tool_object(self, name, arguments):
+        if name == "get_challenge":
+            self.calls.append((name, dict(arguments)))
+            payload = {
+                "publicId": TRIAL,
+                "status": "active",
+                "currentStage": {"publicId": STAGE, "type": "evaluation"},
+            }
+            if self.rule_sheet is not ...:
+                payload["ruleSheet"] = self.rule_sheet
+            return payload, "CONTENT_TEXT_JSON_OBJECT"
+        if name == "get_stage_metrics":
+            self.calls.append((name, dict(arguments)))
+            return self.metrics, "CONTENT_TEXT_JSON_OBJECT"
+        return super().call_tool_object(name, arguments)
+
+
+def test_the_account_name_carries_no_scale_claim():
+    result = service(FakeTransport()).refresh()
+    assert "25,000" not in result["accountName"]
+    assert "25000" not in result["accountName"]
+    assert "USDT" not in result["accountName"]
+
+
+def test_only_a_measured_initial_balance_defines_the_scale():
+    """Equity and wallet balance are observations, never substitutes."""
+
+    metrics = {
+        "equityMetrics": {"currentEquity": "25125.5"},
+        "walletBalance": "25000",
+        "availableBalance": "24000",
+    }
+    result = service(_MetricsTransport(metrics)).refresh()
+    assert result["metrics"]["initialBalance"] is None
+    assert result["metrics"]["currentEquity"] == 25125.5
+    assert result["metrics"]["walletBalance"] == 25000
+    assert result["metrics"]["availableBalance"] == 24000
+    assert result["accountScale"]["status"] == "UNKNOWN"
+    assert result["accountScale"]["initialBalance"] is None
+
+    measured = {
+        "equityMetrics": {"initialBalance": "25000"},
+        "walletBalance": "25000",
+        "availableBalance": "24000",
+    }
+    observed = service(_MetricsTransport(measured)).refresh()
+    assert observed["metrics"]["initialBalance"] == 25000
+    assert observed["accountScale"]["status"] == "OBSERVED"
+    assert observed["accountScale"]["basis"] == "PROVIDER_METRICS"
+
+
+# --------------------------------------------------------------------------- #
+# C-2: ruleSheet is classified by shape, never parsed or guessed
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("rule_sheet", "shape", "present", "entry_count"),
+    [
+        ([{"name": "a"}, {"name": "b"}], "ARRAY", True, 2),
+        ({"rules": []}, "OBJECT", True, 1),
+        (None, "NULL", False, None),
+        ("opaque", "SCALAR", True, None),
+        (..., "MISSING", False, None),
+    ],
+)
+def test_rule_sheet_shape_is_reported_without_adoption(
+    rule_sheet, shape, present, entry_count
+):
+    transport = _MetricsTransport(
+        {"equityMetrics": {"initialBalance": "25000"}}, rule_sheet=rule_sheet
+    )
+    rules = service(transport).refresh()["rules"]
+    assert rules["ruleSheetShape"] == shape
+    assert rules["ruleSheetPresent"] is present
+    assert rules["ruleSheetEntryCount"] == entry_count
+    assert rules["ruleSheetParsed"] is False
+    assert rules["ruleSheetAnalysis"] == "NOT_ATTEMPTED"
+    assert rules["adoptedRuleValueCount"] == 0
+
+
+def test_an_object_rule_sheet_is_not_mistaken_for_an_absent_one():
+    transport = _MetricsTransport(
+        {"equityMetrics": {"initialBalance": "25000"}}, rule_sheet={"rules": []}
+    )
+    rules = service(transport).refresh()["rules"]
+    # The old array-only check answered False here, which reads as "the
+    # provider did not send rules" rather than "this shape is unparsed".
+    assert rules["ruleSheetPresent"] is True
+    assert rules["ruleSheetShape"] == "OBJECT"

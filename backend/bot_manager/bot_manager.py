@@ -3827,6 +3827,16 @@ class BotManager:
                 "CONFIGURATION_CONTEXT_UNAVAILABLE",
                 request_id=request.get("requestId"),
             )
+        if current_key.rsplit("|", 1)[-1].strip() == "UNLINKED":
+            # FIX-U2: the governing selector already refuses to name a draft
+            # with no formal account binding.  A provider that returns one
+            # anyway (an injected test provider, or a composition this module
+            # does not own) is answered the same way the BOT arming boundary
+            # answers it: no context, no entry.
+            return self._manual_trade_deny(
+                "CONFIGURATION_CONTEXT_UNAVAILABLE",
+                request_id=request.get("requestId"),
+            )
         if expected_key.strip() != current_key:
             return self._manual_trade_deny(
                 "CONFIGURATION_CONTEXT_MISMATCH",

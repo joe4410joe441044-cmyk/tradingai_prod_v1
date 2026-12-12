@@ -21,12 +21,32 @@ provider grants no authority: it only names the revision a request must match.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Mapping
 
 __all__ = [
     "build_configuration_authority_provider",
     "resolve_governing_configuration",
 ]
+
+# The exact shape a registry-issued account id has (see ``AccountId``).  A
+# segment that does not match is not an account, so it cannot identify the
+# account a contract governs.
+_BOUND_ACCOUNT_SEGMENT = re.compile(r"\Aacc_[0-9a-f]{32}\Z")
+
+
+def _bound_account_segment(key: object) -> str | None:
+    """The account segment of a ``provider|challenge|phase|account`` key.
+
+    Returns ``None`` when the key does not name a formally bound account.  A
+    short or malformed key (``HYROTRADER|CORE|PHASE_1``) and the ``UNLINKED``
+    draft sentinel both answer ``None``: neither identifies an account.
+    """
+
+    if not isinstance(key, str) or "|" not in key:
+        return None
+    segment = key.rsplit("|", 1)[-1].strip()
+    return segment if _BOUND_ACCOUNT_SEGMENT.match(segment) else None
 
 
 def resolve_governing_configuration(
@@ -39,6 +59,14 @@ def resolve_governing_configuration(
     ``configuration_revision`` and ``is_contract_verified``.  ``applied`` maps
     ``configuration_key`` -> application projection with ``state`` and
     ``appliedRevision``.
+
+    FIX-U2: a configuration whose account segment is ``UNLINKED`` (or absent)
+    has no formal account binding and is never eligible.  It is skipped rather
+    than counted, so:
+
+    * an applied ``UNLINKED`` draft can never govern a route, and
+    * a leftover ``UNLINKED`` record cannot make a correctly bound
+      configuration ambiguous by inflating the candidate count.
     """
 
     if not isinstance(configurations, Mapping) or not isinstance(applied, Mapping):
@@ -56,6 +84,17 @@ def resolve_governing_configuration(
         if record.get("appliedRevision") != revision:
             continue
         if not getattr(configuration, "is_contract_verified", False):
+            continue
+        account = getattr(configuration, "account_id", None)
+        segment = _bound_account_segment(key)
+        if segment is None:
+            # Not a registry-issued account: the UNLINKED draft sentinel, a
+            # shortened key, or a segment this build cannot recognise.
+            continue
+        if not isinstance(account, str) or account != segment:
+            # The document must name the same formally bound account its key
+            # names.  A draft, or a pair that disagrees with itself, governs
+            # nothing.
             continue
         governing.append({"key": key, "revision": revision})
     if len(governing) != 1:

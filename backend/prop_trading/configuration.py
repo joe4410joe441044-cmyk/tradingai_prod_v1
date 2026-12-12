@@ -904,6 +904,21 @@ class PropConfiguration:
             == ContractVerificationStatus.VERIFIED.value
         )
 
+    @property
+    def is_formally_bound(self) -> bool:
+        """Whether this configuration names a registry-issued account.
+
+        FIX-U2: ``UNLINKED`` is the draft state.  A draft can be saved and
+        verified, but it has no account to govern, so it can never be the
+        contract a runtime is adopted under.
+        """
+
+        return (
+            isinstance(self.account_id, str)
+            and bool(self.account_id.strip())
+            and self.account_id != UNLINKED_ACCOUNT_ID
+        )
+
     def authority(
         self, application: Mapping[str, Any] | None = None
     ) -> Dict[str, Any]:
@@ -913,19 +928,32 @@ class PropConfiguration:
         record names this exact configuration revision.  Without such a record
         the value stays ``NOT_CONNECTED``: saving a document never claims it is
         in force.  Execution is never reported from this projection at all.
+
+        FIX-U2 adds a second, deliberately distinct field.  ``runtimeEffective``
+        answers "was this revision recorded as applied"; ``runtimeAdopted``
+        answers "is this revision the contract the runtime runs under".  An
+        ``UNLINKED`` draft can answer the first with ``APPLIED`` (such a record
+        may pre-date this fix) while the answer to the second is always
+        ``False`` -- which is what the arming boundary enforces.
         """
         configured = (
             self.configuration_status
             != PropConfigurationStatus.NOT_CONFIGURED.value
         )
         runtime_effective = self._runtime_effective(application)
+        runtime_adopted = (
+            runtime_effective == RuntimeConnectionStatus.APPLIED.value
+            and self.is_formally_bound
+        )
         return {
             "saved": configured,
             "validated": self.configuration_status
             == PropConfigurationStatus.VALIDATED.value,
             "contractVerified": self.is_contract_verified,
             "contractVerificationStatus": self.contract_verification_status,
+            "accountBinding": "BOUND" if self.is_formally_bound else "UNLINKED",
             "runtimeEffective": runtime_effective,
+            "runtimeAdopted": runtime_adopted,
             "executed": RuntimeConnectionStatus.NOT_CONNECTED.value,
             "runtimeConnection": runtime_effective,
         }

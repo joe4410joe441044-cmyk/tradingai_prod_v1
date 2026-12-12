@@ -19,6 +19,15 @@ TRIAL, STAGE = "trial-fixture", "stage-fixture"
 EXEC_TEST_ID = "hyro-exec-test-0001"
 
 
+def _trial_configuration_authority():
+    """The governing contract the bound fixture account arms under (FIX-U1)."""
+
+    return lambda: {
+        "key": "HYROTRADER|CORE|PHASE_1|acc_20000000000040008000000000000002",
+        "revision": 1,
+    }
+
+
 @pytest.fixture(autouse=True)
 def _isolated_hyro_state(tmp_path, monkeypatch):
     """Never leave a durable journal marker in the worktree.
@@ -473,6 +482,8 @@ def test_real_runner_driver_uses_normal_manager_path_once():
         driver_factory=lambda preflight: NormalBotManagerDriver(
             preflight=preflight, transport=transport, trial_id=TRIAL,
             capabilities=confirmed_capabilities(),
+            # FIX-U1: a driver cannot arm without a governing configuration.
+            configuration_authority=_trial_configuration_authority(),
         ),
     )
     result = coordinator.run()

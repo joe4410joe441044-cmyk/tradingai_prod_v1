@@ -917,30 +917,63 @@ app.include_router(create_hyro_automation_router())
 # revision it was built against.  The provider resolves at most one
 # applied-and-verified configuration; anything else (none, several, unreadable)
 # returns None and the entry is denied instead of executing against an unknown
-# contract.  Import-time wiring is guarded so a partially configured
-# environment cannot fail the whole application.
-try:
-    from backend.bot_manager import get_bot_manager as _get_bot_manager
-    from backend.prop_trading.configuration_store import (
-        PropConfigurationStore as _PropConfigurationStore,
-    )
-    from backend.prop_trading.prop_runtime_application import (
-        resolve_application_store as _resolve_application_store,
-    )
-    from backend.prop_trading.prop_runtime_authority import (
-        build_configuration_authority_provider as _build_config_authority,
-    )
+# contract.
+#
+# FIX-U1: this block used to swallow every failure with a bare ``pass``, which
+# left the manager with no provider and no way to tell "never attempted" from
+# "attempted and failed".  The outcome is now recorded as a non-secret status
+# and logged, so an operator can see *that* wiring failed without learning any
+# value from it.  Both routes refuse without the provider: MANUAL denies an
+# entry, and (FIX-U1) BOT start refuses because the binding is NOT_CONFIGURED.
+# A partially configured environment still must not fail the whole application.
+PROP_CONFIGURATION_AUTHORITY_STATUS = "prop_configuration_authority_status"
 
-    _get_bot_manager().set_configuration_authority_provider(
-        _build_config_authority(
-            configuration_store=_PropConfigurationStore(),
-            application_store=_resolve_application_store(),
+
+def wire_prop_configuration_authority(target_app) -> str:
+    """Wire the PROP configuration authority and record the outcome.
+
+    Returns ``"WIRED"`` or ``"WIRING_FAILED"`` and mirrors that value onto
+    ``target_app.state`` so a read-only status surface can report it.  Only the
+    exception *class* is logged: a message can carry a path, an identifier or a
+    secret, and this value is meant to be safe to expose.
+    """
+
+    try:
+        from backend.bot_manager import get_bot_manager as _get_bot_manager
+        from backend.prop_trading.configuration_store import (
+            PropConfigurationStore as _PropConfigurationStore,
         )
-    )
-except Exception:
-    # The manager keeps its fail-closed default (no provider => Hyro MANUAL
-    # entries are denied).
-    pass
+        from backend.prop_trading.prop_runtime_application import (
+            resolve_application_store as _resolve_application_store,
+        )
+        from backend.prop_trading.prop_runtime_authority import (
+            build_configuration_authority_provider as _build_config_authority,
+        )
+
+        _get_bot_manager().set_configuration_authority_provider(
+            _build_config_authority(
+                configuration_store=_PropConfigurationStore(),
+                application_store=_resolve_application_store(),
+            )
+        )
+    except Exception as _wiring_error:
+        # The manager keeps its fail-closed default (no provider => Hyro MANUAL
+        # entries are denied and Hyro START is refused).
+        setattr(
+            target_app.state, PROP_CONFIGURATION_AUTHORITY_STATUS, "WIRING_FAILED"
+        )
+        logger.warning(
+            "PROP configuration authority not wired (%s); Hyro START and MANUAL "
+            "entry will refuse with HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED / "
+            "CONFIGURATION_CONTEXT_UNAVAILABLE.",
+            type(_wiring_error).__name__,
+        )
+        return "WIRING_FAILED"
+    setattr(target_app.state, PROP_CONFIGURATION_AUTHORITY_STATUS, "WIRED")
+    return "WIRED"
+
+
+wire_prop_configuration_authority(app)
 
 app.include_router(trading_trace_router)
 

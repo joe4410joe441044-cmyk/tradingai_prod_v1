@@ -36,7 +36,10 @@ export function classifyIssuedTrialRead(raw, { now = Date.now(), maximumAgeMs = 
 
 export const ISSUED_HYRO_TRIAL_EVIDENCE = Object.freeze({
     id: "hyro-issued-trial-redacted",
-    accountName: "Hyro Terminal 無料Trial — 25,000 USDT",
+    // C-1: the product's marketing name ("— 25,000 USDT") is not evidence of
+    // this account's scale.  A name is a label; only a measured
+    // initialBalance is scale.  See accountScale below.
+    accountName: "Hyro Terminal 無料Trial（表示名は未取得）",
     plan: "FREE TRIAL（購入予定のHyro Coreとは別口座）",
     stage: "EVALUATION",
     period: "swing",
@@ -51,11 +54,23 @@ export const ISSUED_HYRO_TRIAL_EVIDENCE = Object.freeze({
     stagePublicIdVerified: true,
     rules: Object.freeze({
         ruleSheetPresent: true,
+        ruleSheetShape: "ARRAY",
         ruleSheetEntryCount: 6,
+        ruleSheetParsed: false,
+        ruleSheetAnalysis: "NOT_ATTEMPTED",
         adoptedRuleValueCount: 0,
         minimumTradingDays: 5,
         minimumTradingDaysUnit: "days",
         note: "TrialのruleSheet値は型・単位契約未確定のため自動採用しません",
+    }),
+    accountScale: Object.freeze({
+        status: "UNKNOWN",
+        basis: "PROVIDER_METRICS",
+        initialBalance: null,
+        currentEquity: 25_000,
+        walletBalance: null,
+        availableBalance: null,
+        note: "初期残高が未取得のため口座規模はUNKNOWNです。Equity等は観測値であり初期残高の代用にはしません",
     }),
     metrics: Object.freeze({
         source: "GET_STAGE_METRICS_AND_GET_STAGE_TRADES",
