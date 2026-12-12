@@ -260,8 +260,9 @@ test("FF03 provider universe shows real counts and UNAVAILABLE for unknown", asy
 
 test("FF03 card renders safely without any FF03 evidence", async () => {
     const html = await render(baseStatus);
-    // No fabricated explanation panels, no fabricated zero counts.
-    assert.ok(!html.includes("SELECTION REASON / 選定理由"));
+    // R1-11: the reason section stays, collapsed and without fabricated detail.
+    assert.ok(html.includes("SELECTION REASON / 選定理由"));
+    assert.ok(!html.includes("EVALUATION ID / 評価ID"));
     assert.ok(!html.includes("SELECTION HISTORY / 選定履歴"));
     assert.ok(html.includes("SKIP / RESELECT"));
 });

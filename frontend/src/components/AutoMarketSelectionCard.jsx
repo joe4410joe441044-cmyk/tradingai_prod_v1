@@ -234,6 +234,12 @@ export default function AutoMarketSelectionCard({
         : null;
     const fallbackSummaryJa = propUnavailableJa
         || (awaitingManualCommit ? currentReasonSentenceJa : null);
+    // The blocking codes as reported for this account context, in evidence order.
+    const blockingReasonCodes = [...new Set([
+        ...(model.providerSelection?.blockingReasonCodes || []),
+        ...(model.reasons || []),
+        ...(primaryReasonCode ? [primaryReasonCode] : []),
+    ].filter(Boolean))];
     const REASON_SCOPE_LABELS = {
         ACCOUNT_PROVIDER: bi("ACCOUNT / PROVIDER", "口座・プロバイダー"),
         SYMBOL_SWITCH: bi("SYMBOL SWITCH", "銘柄切替"),
@@ -435,14 +441,36 @@ export default function AutoMarketSelectionCard({
 
             {/* COLLAPSIBLE SECONDARY INFORMATION — collapsed by default */}
             <div className="ams-accordions">
-                {explanation && (
-                    <Accordion
-                        id="ams-selection-reason"
-                        testId="auto-market-selection-reason-toggle"
-                        label={bi("SELECTION REASON", "選定理由")}
-                        expanded={reasonExpanded}
-                        onToggle={() => setReasonExpanded((value) => !value)}
-                    >
+                {/* R1-11: the reason section is never silently removed. A PROP or
+                    unavailable account still gets the section with the real
+                    blocking evidence instead of an absent panel. */}
+                <Accordion
+                    id="ams-selection-reason"
+                    testId="auto-market-selection-reason-toggle"
+                    label={bi("SELECTION REASON", "選定理由")}
+                    expanded={reasonExpanded}
+                    onToggle={() => setReasonExpanded((value) => !value)}
+                >
+                    {!explanation ? (
+                        <div className="ams-section-grid">
+                            <div className="ams-section">
+                                <h4>{bi("EXPLANATION SUBJECT", "説明対象")}</h4>
+                                <Field label={bi("SUBJECT", "対象区分")} value={bi("NO ACTIVE SELECTION", "有効な選定なし")} wrap />
+                                <Field label={bi("SELECTION MODE", "選定モード")} value={model.selectionMode} wrap />
+                                <Field
+                                    label={bi("BLOCKING REASONS", "阻害理由")}
+                                    value={blockingReasonCodes.length
+                                        ? blockingReasonCodes.join(" · ")
+                                        : bi("REASON EVIDENCE UNAVAILABLE", "理由の証跡がありません")}
+                                    wrap
+                                />
+                                <Field label={bi("ACCOUNT CONTEXT", "口座コンテキスト")} value={providerContextLine || accountContextLabel} wrap />
+                                <p className="ams-explanation-summary" data-testid="ams-selection-explanation-summary">
+                                    {fallbackSummaryJa || bi("REASON EVIDENCE UNAVAILABLE", "理由の証跡がありません")}
+                                </p>
+                            </div>
+                        </div>
+                    ) : (
                         <div className="ams-section-grid">
                             <div className="ams-section">
                                 <h4>{bi("EXPLANATION SUBJECT", "説明対象")}</h4>
@@ -509,8 +537,8 @@ export default function AutoMarketSelectionCard({
                                 )}
                             </div>
                         </div>
-                    </Accordion>
-                )}
+                    )}
+                </Accordion>
 
                 <Accordion
                     id="ams-capital-details"

@@ -162,7 +162,10 @@ test("ESSENTIAL VIEW exposes only primary operator-critical values", async () =>
 
 test("accordions are collapsed by default and hide diagnostic bulk", async () => {
     const html = await renderStatic({ status: criticalStatus, collapsible: true });
-    assert.equal((html.match(/aria-expanded="false"/g) || []).length, 3);
+    // R1-11: the SELECTION REASON section is always present (collapsed) so a PROP
+    // or unavailable account keeps the section instead of losing it silently.
+    assert.equal((html.match(/aria-expanded="false"/g) || []).length, 4);
+    assert.doesNotMatch(html, /data-testid="auto-market-selection-reason-toggle-panel"/);
     assert.doesNotMatch(html, /data-testid="auto-market-selection-capital-toggle-panel"/);
     assert.doesNotMatch(html, /data-testid="auto-market-selection-ranking-toggle-panel"/);
     assert.doesNotMatch(html, /data-testid="auto-market-selection-diagnostics-toggle-panel"/);
