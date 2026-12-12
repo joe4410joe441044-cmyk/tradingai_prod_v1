@@ -26,6 +26,7 @@ import MoneyManagementPropSurvivalEditor, {
     MoneyManagementPropRiskPreview,
 } from "./MoneyManagementPropSurvivalEditor.jsx";
 import MoneyManagementPropContractCatalog from "./MoneyManagementPropContractCatalog.jsx";
+import MoneyManagementPropPaperProfile from "./MoneyManagementPropPaperProfile.jsx";
 import { PropProtectionValidation } from "./MoneyManagementPropProtectionGuide.jsx";
 import MoneyManagementPropProtection, { PendingSelection } from "./MoneyManagementPropProtection.jsx";
 import { MoneyManagementZoneBadge } from "./MoneyManagementRiskPrimitives.jsx";
@@ -543,6 +544,19 @@ function PropConfigurationEditor({
                 tone="settings"
                 zone="SETTINGS"
             >
+                <PropSection
+                    number="00"
+                    status="INTERNAL PAPER · SEPARATE FROM EXTERNAL CONTRACT"
+                    title="INTERNAL PROP PAPER PROFILE"
+                    titleJa="内部PAPER専用PROP設定（保存 → 検証 → 確定 → 有効化）"
+                    zone="SETTINGS"
+                >
+                    <p className="mm-prop-section-intro">
+                        内部PAPERシミュレーター用のPROPルールです。外部PROP契約とは別データで、外部契約の検証を前提にしません。
+                        設定は保存・検証・確定したうえで、ACTIVATE PROP PAPER を明示的に操作した場合のみRuntimeへ接続します。
+                    </p>
+                    <MoneyManagementPropPaperProfile />
+                </PropSection>
                 <PendingSelection controller={propProtection} />
                 <MoneyManagementPropContractCatalog contract={contract} onChange={propProtection.select} />
                 <MoneyManagementPropProtection controller={propProtection} />

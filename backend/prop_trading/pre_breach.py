@@ -6,10 +6,46 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from threading import RLock
 from typing import Callable
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 UTC = timezone.utc
 MAX_AGE = timedelta(seconds=5)
 PROTECTIVE_EXIT_REASON = "PROP_PAPER_PROTECTIVE_EXIT"
+
+SUPPORTED_DAILY_METHODS = (
+    "START_OF_DAY_EQUITY_MINUS_INITIAL_BALANCE_PERCENT",
+    "START_OF_DAY_BALANCE_MINUS_INITIAL_BALANCE_PERCENT",
+)
+SUPPORTED_MAXIMUM_METHODS = (
+    "INITIAL_BALANCE_MINUS_INITIAL_BALANCE_PERCENT",
+    "PEAK_EQUITY_MINUS_INITIAL_BALANCE_PERCENT",
+)
+MAXIMUM_MEASUREMENT_BASES = {
+    "INITIAL_BALANCE_MINUS_INITIAL_BALANCE_PERCENT": "EQUITY",
+    "PEAK_EQUITY_MINUS_INITIAL_BALANCE_PERCENT": "PEAK_EQUITY",
+}
+
+
+def trading_day_start(now, reset_time, reset_timezone):
+    """Return the UTC start of the current trading day.
+
+    ``reset_time`` is ``HH:MM`` in the profile timezone. The boundary is not
+    assumed to be UTC midnight unless the profile says so.
+    """
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise ValueError("timezone-aware datetime required")
+    try:
+        zone = ZoneInfo(reset_timezone)
+    except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
+        raise ValueError("unsupported timezone") from exc
+    if not isinstance(reset_time, str) or len(reset_time.split(":")) != 2:
+        raise ValueError("HH:MM required")
+    hours, minutes = (int(part) for part in reset_time.split(":"))
+    local = now.astimezone(zone)
+    boundary = local.replace(hour=hours, minute=minutes, second=0, microsecond=0)
+    if local < boundary:
+        boundary -= timedelta(days=1)
+    return boundary.astimezone(UTC)
 
 
 @dataclass(frozen=True)
@@ -30,6 +66,12 @@ class PaperPropAccount:
     reset_time: str
     reset_timezone: str
     other_loss_rules: bool
+    #: Internal PAPER profiles stop exactly at their configured limit; external
+    #: verified contracts require a strict safety margin (the default).
+    stop_at_limit_allowed: bool = False
+    #: Marks a user-confirmed internal simulation profile. External contract
+    #: verification is a separate, unrelated authority.
+    internal_profile: bool = False
 
 
 @dataclass(frozen=True)
@@ -58,6 +100,10 @@ class PaperPropLoss:
     mode: str = "PAPER"
     account_context: str = "PROP_CHALLENGE"
     closed_trades: tuple = ()
+    #: Optional day-open balance for BALANCE_BASED daily loss and the running
+    #: equity peak for TRAILING maximum loss. Supplied by the server reader.
+    day_open_balance: Decimal | None = None
+    peak_equity: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -79,23 +125,35 @@ def _account_verified(account):
         and all(isinstance(value, str) and value.strip() for value in (
             account.account_id, account.provider, account.challenge, account.version, account.phase,
         ))
-        and account.daily_method == "START_OF_DAY_EQUITY_MINUS_INITIAL_BALANCE_PERCENT"
-        and account.maximum_method == "INITIAL_BALANCE_MINUS_INITIAL_BALANCE_PERCENT"
-        and account.maximum_measurement_basis == "EQUITY"
-        and account.reset_time == "00:00" and account.reset_timezone == "UTC"
+        and account.daily_method in SUPPORTED_DAILY_METHODS
+        and account.maximum_method in SUPPORTED_MAXIMUM_METHODS
+        and account.maximum_measurement_basis
+        == MAXIMUM_MEASUREMENT_BASES[account.maximum_method]
+        and isinstance(account.reset_time, str) and isinstance(account.reset_timezone, str)
         and all(_finite(value) and value > 0 for value in (
             account.initial_balance, account.daily_limit, account.maximum_limit,
         ))
         and account.daily_limit <= account.maximum_limit <= 100
+        and _reset_time_verified(account.reset_time, account.reset_timezone)
     )
 
 
-def _band_valid(band, limit):
+def _reset_time_verified(reset_time, reset_timezone):
+    try:
+        trading_day_start(datetime.now(UTC), reset_time, reset_timezone)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+def _band_valid(band, limit, *, allow_stop_at_limit=False):
+    upper_ok = band.stop <= limit if allow_stop_at_limit else band.stop < limit
     return (
         type(band.enabled) is bool and type(band.warning_enabled) is bool
         and all(_finite(value) for value in (band.stop, band.warning, band.buffer))
-        and 0 <= band.warning < band.stop < limit
-        and 0 < band.buffer <= limit - band.stop
+        and 0 <= band.warning < band.stop
+        and upper_ok
+        and 0 <= band.buffer <= limit - band.stop
         and all(value.as_tuple().exponent >= -2 for value in (band.stop, band.warning, band.buffer))
     )
 
@@ -114,13 +172,19 @@ def _loss_period(sample, account, now):
         sample.observed_at, sample.day_open_at,
     )):
         return None
-    period = datetime.combine(now.date(), time.min, UTC)
+    period = trading_day_start(now, account.reset_time, account.reset_timezone)
     if sample.day_open_at != period or not period <= sample.observed_at <= now or now - sample.observed_at > MAX_AGE:
         return None
     if not all(_finite(value) for value in (
         sample.balance, sample.equity, sample.realized_net, sample.unrealized_net, sample.day_open_equity,
     )) or sample.day_open_equity <= 0:
         return None
+    if account.daily_method == "START_OF_DAY_BALANCE_MINUS_INITIAL_BALANCE_PERCENT":
+        if not _finite(sample.day_open_balance) or sample.day_open_balance <= 0:
+            return None
+    if account.maximum_method == "PEAK_EQUITY_MINUS_INITIAL_BALANCE_PERCENT":
+        if not _finite(sample.peak_equity) or sample.peak_equity <= 0:
+            return None
     if account.initial_balance + sample.realized_net != sample.balance or sample.balance + sample.unrealized_net != sample.equity:
         return None
     return period
@@ -193,7 +257,13 @@ class PaperPropProtection:
                 raise ValueError("ACCOUNT_OR_CONTRACT_MISMATCH")
             if type(expected_revision) is not int or expected_revision != self.revision:
                 raise ValueError("REVISION_CONFLICT")
-            if type(exit_on_stop) is not bool or not _band_valid(daily, self.account.daily_limit) or not _band_valid(maximum, self.account.maximum_limit):
+            if type(exit_on_stop) is not bool or not _band_valid(
+                daily, self.account.daily_limit,
+                allow_stop_at_limit=self.account.stop_at_limit_allowed,
+            ) or not _band_valid(
+                maximum, self.account.maximum_limit,
+                allow_stop_at_limit=self.account.stop_at_limit_allowed,
+            ):
                 raise ValueError("INVALID_PROTECTION")
             per_trade = self._normalize_per_trade(per_trade)
             active = (daily, maximum, per_trade) if per_trade is not None else (daily, maximum)
@@ -264,10 +334,16 @@ class PaperPropProtection:
             enabled = any(band.enabled for band in self.bands.values())
             return self._publish(now, "UNKNOWN", blocked=enabled or bool(self.stop_periods or self.breached))
         self.last_sample = sample
-        losses = {
-            "DAILY": (sample.day_open_equity - sample.equity) * 100 / self.account.initial_balance,
-            "MAXIMUM": (self.account.initial_balance - sample.equity) * 100 / self.account.initial_balance,
-        }
+        initial = self.account.initial_balance
+        if self.account.daily_method == "START_OF_DAY_BALANCE_MINUS_INITIAL_BALANCE_PERCENT":
+            daily_loss = (sample.day_open_balance - sample.balance) * 100 / initial
+        else:
+            daily_loss = (sample.day_open_equity - sample.equity) * 100 / initial
+        if self.account.maximum_method == "PEAK_EQUITY_MINUS_INITIAL_BALANCE_PERCENT":
+            maximum_loss = (sample.peak_equity - sample.equity) * 100 / initial
+        else:
+            maximum_loss = (initial - sample.equity) * 100 / initial
+        losses = {"DAILY": daily_loss, "MAXIMUM": maximum_loss}
         per_trade_loss = self._judge_closed_trades(sample, now)
         if per_trade_loss is not None:
             losses["PER_TRADE"] = per_trade_loss
@@ -275,19 +351,32 @@ class PaperPropProtection:
         for key, band in self.bands.items():
             if key not in losses:
                 continue
+            # A disabled rule is not part of the protection judgment. For the
+            # internal profile this also prevents an inert limit from being
+            # reported as a contract breach.
+            if not band.enabled:
+                continue
             if key in limits and losses[key] > limits[key]:
-                self.breached.add(key)
+                # Internal PAPER has no external contract to breach; the stop
+                # and its explicit restart condition remain authoritative.
+                if not self.account.internal_profile:
+                    self.breached.add(key)
                 self.stop_at = self.stop_at or now
-            if band.enabled and losses[key] >= band.stop:
+            if losses[key] >= band.stop:
                 if key == "DAILY":
                     self.stop_periods[key] = period
                 else:
                     self.stop_periods.setdefault(key, period)
                 self.stop_at = self.stop_at or now
         daily_period = self.stop_periods.get("DAILY")
-        if daily_period is not None and period > daily_period and losses["DAILY"] < self.bands["DAILY"].stop:
+        if (
+            daily_period is not None
+            and period > daily_period
+            and "DAILY" in self.bands
+            and losses["DAILY"] < self.bands["DAILY"].stop
+        ):
             self.stop_periods.pop("DAILY")
-        warnings = tuple(key for key, band in self.bands.items() if key in losses and band.warning_enabled and losses[key] >= band.warning)
+        warnings = tuple(key for key, band in self.bands.items() if key in losses and band.enabled and band.warning_enabled and losses[key] >= band.warning)
         return self._publish(now, "FRESH", warnings=warnings, losses=losses, blocked=bool(self.stop_periods or self.breached))
 
     def _publish(self, now, evaluation, *, warnings=(), losses=None, blocked=False):

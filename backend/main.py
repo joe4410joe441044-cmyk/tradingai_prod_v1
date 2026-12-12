@@ -77,6 +77,10 @@ from backend.auth.api import create_operator_auth_router
 from backend.api.prop_synthetic_evaluation import create_prop_synthetic_router
 from backend.api.prop_configuration import create_prop_configuration_router
 from backend.api.prop_paper_protection import create_prop_paper_protection_router
+from backend.api.prop_paper_profile import (
+    create_prop_paper_profile_router,
+    register_paper_profile_runtime,
+)
 from backend.api.hyro_trial_read import create_hyro_trial_read_router
 from backend.api.hyro_observation_read import create_hyro_observation_read_router
 from backend.api.account_registry import create_account_registry_router
@@ -580,11 +584,23 @@ async def startup_event():
     try:
         from pathlib import Path
         from backend.prop_trading.runtime_binding import prepare_prop_paper_runtime
+        from backend.prop_trading.paper_profile_runtime import PaperProfileRuntime
+        from backend.prop_trading.paper_profile_store import PaperProfileStore
+
+        prop_paper_base_dir = Path("/home/joe4410joe/tradingai_prod_v1.runtime")
+        paper_profile_runtime = PaperProfileRuntime(
+            app,
+            store=PaperProfileStore(),
+            engine_provider=lambda: getattr(get_bot_manager(), "engine", None),
+            base_dir=prop_paper_base_dir,
+        )
+        register_paper_profile_runtime(app, paper_profile_runtime)
         prepare_prop_paper_runtime(
             app,
             getattr(get_bot_manager(), "engine", None),
-            base_dir=Path("/home/joe4410joe/tradingai_prod_v1.runtime"),
+            base_dir=prop_paper_base_dir,
         )
+        paper_profile_runtime.restore()
     except Exception as exc:
         logger.error("PROP_PAPER_RUNTIME_BIND_FAILED: %s", exc)
     register_money_management_runtime_hook(
@@ -887,6 +903,7 @@ app.include_router(
 app.include_router(create_prop_synthetic_router())
 app.include_router(create_prop_configuration_router())
 app.include_router(create_prop_paper_protection_router())
+app.include_router(create_prop_paper_profile_router())
 app.include_router(create_hyro_trial_read_router())
 app.include_router(create_hyro_observation_read_router())
 app.include_router(create_account_registry_router())

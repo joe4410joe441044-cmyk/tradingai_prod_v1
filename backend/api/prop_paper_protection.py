@@ -57,8 +57,31 @@ def create_prop_paper_protection_router():
     def status(request: Request):
         service = getattr(request.app.state, "prop_paper_protection", None)
         if service is None:
-            return {"runtimeApplicationStatus": "NOT_APPLIED", "evaluationStatus": "NOT_CONFIGURED",
-                    "dataFreshness": "UNKNOWN", "accountContext": "UNVERIFIED"}
+            skeleton = {"runtimeApplicationStatus": "NOT_APPLIED", "evaluationStatus": "NOT_CONFIGURED",
+                        "dataFreshness": "UNKNOWN", "accountContext": "UNVERIFIED"}
+            manager = getattr(request.app.state, "prop_paper_profile_runtime", None)
+            if manager is None:
+                return skeleton
+            try:
+                profile_status = manager.status()
+            except Exception:
+                return skeleton
+            return {
+                **skeleton,
+                "accountContext": "PROP_CHALLENGE",
+                "tradingMode": "PAPER",
+                "accountId": "internal-paper",
+                "profileStatus": profile_status.get("profileStatus"),
+                "profileRevision": profile_status.get("profileRevision"),
+                "confirmedRevision": profile_status.get("confirmedRevision"),
+                "activatedRevision": profile_status.get("activatedRevision"),
+                "activationGeneration": profile_status.get("activationGeneration"),
+                "runtimeBindingState": profile_status.get("runtimeBindingState"),
+                "runtimeBindingReason": profile_status.get("runtimeBindingReason"),
+                "activationEligible": profile_status.get("activationEligible"),
+                "profileRuntimeMatch": profile_status.get("profileRuntimeMatch"),
+                "externalContract": profile_status.get("externalContract"),
+            }
         return service.status()
 
     @router.post("/apply", dependencies=[Depends(require_operator_session), Depends(require_csrf)])

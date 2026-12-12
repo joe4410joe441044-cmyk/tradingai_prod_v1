@@ -140,8 +140,9 @@ test("configuration dual-profile refinement keeps eight independent NORMAL cards
 
 test("PROP challenge splits settings and verification into two zones", async () => {
     const source = await readSource("MoneyManagementPropChallengeWorkspace.jsx");
-    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 5);
+    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 6);
     for (const section of [
+        "INTERNAL PROP PAPER PROFILE",
         "PROP PROFILE SELECTION",
         "ACCOUNT SURVIVAL MM",
         "PROP CONTRACT RULES",
@@ -152,7 +153,7 @@ test("PROP challenge splits settings and verification into two zones", async () 
     ]) {
         assert.match(source, new RegExp(section.replace("&", "&")));
     }
-    for (const number of ["01", "02", "03", "05", "06"]) {
+    for (const number of ["00", "01", "02", "03", "05", "06"]) {
         assert.match(source, new RegExp(`number="${number}"`));
     }
     assert.match(source, /PROP CHALLENGE SETTINGS/);
