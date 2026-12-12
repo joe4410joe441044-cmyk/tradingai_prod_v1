@@ -22,7 +22,7 @@ surface.
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from enum import Enum
 from types import MappingProxyType
 from typing import Mapping, Optional, Tuple
@@ -146,6 +146,8 @@ class SelectionExplanation:
     stage_label: Optional[str]
     selection_mode: str
     universe_revision: Optional[str]
+    summary_ja: str = ""
+    blocking_reason_codes: Tuple[str, ...] = ()
     contract_version: str = EXPLANATION_CONTRACT_VERSION
     order_authority: bool = False
 
@@ -154,6 +156,10 @@ class SelectionExplanation:
             raise TypeError("ExplanationSubject required")
         object.__setattr__(self, "structured", MappingProxyType(dict(self.structured)))
         object.__setattr__(self, "diagnostics", MappingProxyType(dict(self.diagnostics)))
+        object.__setattr__(
+            self, "blocking_reason_codes",
+            tuple(str(item) for item in (self.blocking_reason_codes or ())),
+        )
         object.__setattr__(self, "order_authority", False)
 
     def to_dict(self) -> dict:
@@ -164,12 +170,14 @@ class SelectionExplanation:
             "selectionMode": self.selection_mode,
             "levels": {
                 "summary": self.summary,
+                "summaryJa": self.summary_ja,
                 "structured": _encoded(dict(self.structured)),
                 "diagnostics": _encoded(dict(self.diagnostics)),
             },
             "components": [item.to_dict() for item in self.components],
             "stages": [item.to_dict() for item in self.stages],
             "reasonCodes": list(self.reason_codes),
+            "blockingReasonCodes": list(self.blocking_reason_codes),
             "provenance": {
                 "evaluationId": self.evaluation_id,
                 "evaluatedAt": self.evaluated_at,
@@ -190,9 +198,11 @@ class SelectionExplanation:
             "subject": self.subject.value,
             "subjectSymbol": self.subject_symbol,
             "summary": self.summary,
+            "summaryJa": self.summary_ja,
             "components": [item.to_dict() for item in self.components],
             "stages": [item.to_dict() for item in self.stages],
             "reasonCodes": list(self.reason_codes),
+            "blockingReasonCodes": list(self.blocking_reason_codes),
             "structured": _encoded(dict(self.structured)),
             "diagnostics": _encoded(dict(self.diagnostics)),
             "evaluationId": self.evaluation_id,
@@ -302,6 +312,176 @@ def _reason_from(entry) -> Tuple[str, ...]:
         for item in getattr(entry, name, ()) or ():
             reasons.append(getattr(item, "value", item))
     return _unique(reasons)
+
+
+def _format_score(value, places: int = 4) -> Optional[str]:
+    """Presentation-only score formatting, rounded to ``places`` decimals.
+
+    Never feeds a calculation: ranking, eligibility and risk keep full internal
+    precision; only the displayed string is shortened.
+    """
+
+    text_value = _format_decimal_raw(value)
+    if text_value is None:
+        return None
+    try:
+        quantized = Decimal(text_value).quantize(
+            Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP
+        )
+    except (InvalidOperation, ValueError):
+        return text_value
+    return format(quantized, "f")
+
+
+# Japanese phrases for reason codes that are *account/provider* blockers rather
+# than instrument rejections.  Any code without an entry is rendered verbatim so
+# an unknown blocker is never silently translated into something misleading.
+_JA_BLOCKERS = {
+    "ACCOUNT_CONTEXT_UNAVAILABLE": "口座コンテキストが未確認",
+    "ACCOUNT_IDENTITY_UNAVAILABLE": "口座識別が未確認",
+    "PROVIDER_NOT_REGISTERED": "プロバイダーが未登録",
+    "PROVIDER_ACCOUNT_TYPE_UNSUPPORTED": "口座種別がプロバイダー未対応",
+    "PROVIDER_EXECUTION_VENUE_UNSUPPORTED": "執行会場がプロバイダー未対応",
+    "PROVIDER_EXECUTION_VENUE_UNAVAILABLE": "執行会場が利用不可",
+    "PROVIDER_REGISTRATION_INVALID": "プロバイダー登録が無効",
+    "PROVIDER_PROP_RULE_CAPABILITY_UNAVAILABLE": "PROPルール機能が利用不可",
+    "MARKET_DATA_UNAVAILABLE": "市場データが未検証",
+    "OFFICIAL_UNIVERSE_UNAVAILABLE": "公式ユニバースが未確認",
+    "INSTRUMENT_UNIVERSE_UNAVAILABLE": "銘柄ユニバースが未確認",
+    "MARKET_DATA_INCOMPATIBLE": "市場データの互換性が未検証",
+    "CAPITAL_AUTHORITY_STALE": "資金情報が古い",
+    "CAPITAL_AUTHORITY_INCOMPLETE": "資金情報が不完全",
+    "EXTERNAL_PROVIDER_UNAVAILABLE": "外部プロバイダーに接続できません",
+    "NO_EXECUTABLE_SYMBOL": "執行可能な銘柄がない",
+    "NO_ELIGIBLE_MARKET": "適格な市場がない",
+    "NO_RANKABLE_MARKET": "ランキング可能な市場がない",
+    "MANUAL_SELECTION_REQUIRED": "手動選定が必要",
+}
+
+
+def _ja_phrase(code: str) -> str:
+    return _JA_BLOCKERS.get(code, code)
+
+
+def _japanese_summary(
+    *,
+    subject: ExplanationSubject,
+    subject_symbol: Optional[str],
+    rank,
+    score,
+    features: Mapping[str, object],
+    market_eligible,
+    execution_eligible,
+    capital_eligible,
+    committed: bool,
+    blocking_codes,
+    rejection_codes,
+    status: str,
+) -> str:
+    """Deterministic Japanese sentence built only from evaluated evidence.
+
+    The sentence never claims a state the evidence does not support: a candidate
+    is described as *preview* unless an instrument is actually committed, and an
+    uncommitted selection always names the real blocking condition.
+    """
+
+    if subject is ExplanationSubject.REJECTED_CANDIDATE:
+        if not subject_symbol:
+            return "却下候補の説明を生成できません（対象銘柄が特定されていません）。"
+        reasons = ", ".join(_ja_phrase(code) for code in (rejection_codes or ()))
+        return (
+            f"{subject_symbol} は評価の結果除外されました"
+            + (f"（{reasons}）。" if reasons else "（理由コードの記録がありません）。")
+        )
+
+    if subject is ExplanationSubject.NO_ACTIVE_SELECTION and not subject_symbol:
+        if status in ("NO_EXECUTABLE_SYMBOL", "NO_ELIGIBLE_MARKET", "NO_RANKABLE_MARKET"):
+            return f"選定可能な銘柄がありません（状態: {status}）。"
+        reasons = ", ".join(_ja_phrase(code) for code in (blocking_codes or ()))
+        if reasons:
+            return f"市場選定はまだ実行されていません（{reasons}）。"
+        return "市場選定はまだ実行されていません。"
+
+    parts = []
+    if subject is ExplanationSubject.ACTIVE_SELECTED_INSTRUMENT:
+        parts.append(f"{subject_symbol} が選定済みの銘柄です。")
+    elif subject is ExplanationSubject.TOP_CANDIDATE_PREVIEW:
+        head = f"市場ランキング{rank}位" if rank is not None else "市場ランキング上位"
+        parts.append(f"{head}の候補は {subject_symbol} です。")
+    elif subject is ExplanationSubject.PREVIOUS_SELECTED_INSTRUMENT:
+        parts.append(f"{subject_symbol} は以前に選定されていた銘柄です。")
+    elif subject is ExplanationSubject.MARKET_VIEW_INSTRUMENT:
+        parts.append(f"{subject_symbol} は市場表示中の銘柄です。")
+    else:
+        seen = f"ランキング{rank}位" if rank is not None else "ランキング対象"
+        parts.append(f"{subject_symbol} は{seen}として評価されました。")
+
+    # Positive factors, from actually evaluated normalized scores.
+    good = []
+    if _score_at_least(features.get("spreadScore"), "0.7"):
+        good.append("スプレッド")
+    if _score_at_least(features.get("liquidityScore"), "0.7"):
+        good.append("流動性")
+    if _score_at_least(features.get("activityScore"), "0.7"):
+        good.append("市場の活発さ")
+    if score is not None:
+        parts.append(f"総合スコアは {_format_score(score)} です。")
+    if good:
+        parts.append(f"{'・'.join(good)}の評価が良好です。")
+
+    if capital_eligible is True:
+        parts.append("資金条件の予備評価を通過しています。")
+    elif capital_eligible is False:
+        parts.append("資金条件の予備評価を満たしていません。")
+
+    if market_eligible is False:
+        parts.append("市場適格の判定を満たしていません。")
+    elif execution_eligible is False:
+        reasons = ", ".join(_ja_phrase(code) for code in (rejection_codes or ()))
+        parts.append(
+            "執行適格の判定を満たしていません"
+            + (f"（{reasons}）" if reasons else "")
+            + "。"
+        )
+    elif execution_eligible is True and not committed:
+        parts.append("執行適格の判定は満たしていますが、注文権限はありません。")
+
+    if subject is ExplanationSubject.TOP_CANDIDATE_PREVIEW and not committed:
+        reasons = ", ".join(_ja_phrase(code) for code in (blocking_codes or ()))
+        if reasons:
+            parts.append(f"ただし、{reasons}のため銘柄は確定していません。")
+        else:
+            parts.append("ただし、手動選定のため銘柄は確定していません。")
+    return "".join(parts)
+
+
+def _score_at_least(value, threshold: str) -> bool:
+    try:
+        return value is not None and Decimal(str(value)) >= Decimal(threshold)
+    except (InvalidOperation, ValueError):
+        return False
+
+
+def _format_decimal_raw(value) -> Optional[str]:
+    """Numeric text of one evidence value; accepts numbers and numeric strings."""
+
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    if isinstance(value, int):
+        return format(Decimal(value), "f")
+    if isinstance(value, float):
+        return format(Decimal(str(value)), "f")
+    if isinstance(value, str):
+        candidate = value.strip()
+        if not candidate:
+            return None
+        try:
+            return format(Decimal(candidate), "f")
+        except (InvalidOperation, ValueError):
+            return None
+    return None
 
 
 def _components_for(symbol: str, ranking_entry, scanner_entry, capital, prop) -> Tuple[ExplanationComponent, ...]:
@@ -521,7 +701,7 @@ def build_selection_explanation(
         summary = (
             f"{subject_symbol} {role_phrase}"
             f"{f' at rank {rank}' if rank is not None else ''}"
-            f"{f' (score {score})' if score is not None else ''}"
+            f"{f' (score {_format_score(score)})' if score is not None else ''}"
         )
         if fallback:
             summary += "; fallback applied because a higher-ranked market was not execution eligible"
@@ -579,6 +759,39 @@ def build_selection_explanation(
     # A subject that is not identified cannot carry another candidate's outcome.
     if subject_symbol is None and subject is not ExplanationSubject.NO_ACTIVE_SELECTION:
         result_reasons = _unique(list(result_reasons) + ["SUBJECT_SYMBOL_UNRESOLVED"])
+
+    # Account/provider blockers are evidence about the *scope*, not about the
+    # candidate: they must never be presented as a market rejection.
+    blocking_codes = tuple(
+        str(item).upper() for item in (read.get("blockingReasonCodes") or ())
+    )
+    if not blocking_codes:
+        resolution_status = str(read.get("providerResolutionStatus") or "").upper()
+        if resolution_status and resolution_status not in ("RESOLVED", "AVAILABLE"):
+            blocking_codes = tuple(
+                str(item).upper() for item in (read.get("providerResolutionReasonCodes") or ())
+            ) or (resolution_status,)
+    capital_eligible = None
+    capital_data = _as_mapping(capital)
+    if capital_data:
+        for key in ("executionEntryAllowed", "entryAllowed", "eligible"):
+            if isinstance(capital_data.get(key), bool):
+                capital_eligible = capital_data[key]
+                break
+    summary_ja = _japanese_summary(
+        subject=subject,
+        subject_symbol=subject_symbol,
+        rank=(anchor_ranking.get("rank") or read.get("selectedRank")),
+        score=anchor_ranking.get("rankingScore"),
+        features=dict(anchor_ranking.get("rankingFeatures") or {}),
+        market_eligible=market_eligible,
+        execution_eligible=execution_eligible,
+        capital_eligible=capital_eligible,
+        committed=committed,
+        blocking_codes=blocking_codes,
+        rejection_codes=anchor_rejections,
+        status=status,
+    )
 
     # ---- LEVEL 2: structured ---------------------------------------------
     checks = []
@@ -675,6 +888,8 @@ def build_selection_explanation(
         subject=subject,
         subject_symbol=subject_symbol,
         summary=summary,
+        summary_ja=summary_ja,
+        blocking_reason_codes=blocking_codes,
         structured=structured,
         diagnostics=diagnostics,
         components=components,

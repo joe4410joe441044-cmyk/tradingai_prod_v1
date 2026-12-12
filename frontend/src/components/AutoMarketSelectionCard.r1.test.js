@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { transformWithOxc } from "vite";
+
+/**
+ * Work FF-03-R1 — Market Selection card acceptance (NORMAL / PROP parity,
+ * compact default view, Japanese explanation, 4-decimal scores, bounded lists).
+ *
+ * The card is a read-only projection: these tests assert what an operator can
+ * *see*, never that anything may be executed.
+ */
+
+const directory = dirname(fileURLToPath(import.meta.url));
+
+const loadCard = async () => {
+    const sourceUrl = new URL("./AutoMarketSelectionCard.jsx", import.meta.url);
+    const transformed = await transformWithOxc(await readFile(sourceUrl, "utf8"), fileURLToPath(sourceUrl));
+    const temporary = await mkdtemp(join(directory, ".ams-card-r1-"));
+    const output = join(temporary, "AutoMarketSelectionCard.mjs");
+    const modelUrl = pathToFileURL(join(directory,
+        "../features/auto-market-selection/autoMarketSelectionModel.js")).href;
+    const code = transformed.code
+        .replace('from "../features/auto-market-selection/autoMarketSelectionModel.js";', `from "${modelUrl}";`);
+    try {
+        await writeFile(output, code);
+        return await import(`${pathToFileURL(output).href}?test=ams-r1`);
+    } finally {
+        await rm(temporary, { recursive: true, force: true });
+    }
+};
+
+const render = async (props) => {
+    const { default: Card } = await loadCard();
+    return renderToStaticMarkup(createElement(Card, props));
+};
+
+const normalStatus = {
+    availability: "AVAILABLE",
+    selectionMode: "MANUAL",
+    activeSymbol: null,
+    requestedSymbol: "GALAUSDT",
+    topCandidate: { symbol: "GALAUSDT", rankingScore: "0.9184000000000000000000000001" },
+    autoRuntime: { mode: "MANUAL", runtimeState: "OBSERVING", status: "IDLE" },
+    switch: { state: "IDLE", reasonCodes: [] },
+    scanner: { status: "RANKED_CANDIDATES_AVAILABLE", universeCount: 512, evaluatedCount: 512 },
+    ranking: { status: "RANKED_CANDIDATES_AVAILABLE", rankedCount: 512, topCandidate: { symbol: "GALAUSDT" } },
+    capitalEligibility: { status: "ELIGIBLE", availableCapital: "1000", riskBudget: "5" },
+    executionEligibility: {
+        availability: "AVAILABLE", status: "NO_EXECUTABLE_SYMBOL",
+        marketEligibleCount: 512, marketRejectedCount: 0,
+        executionEligibleCount: 3, executionRejectedCount: 509,
+        capitalEligibleCount: 3, capitalRejectedCount: 0,
+        availableCapital: "1000", riskBudget: "5",
+        selectedSymbol: null, candidates: [], candidateListStatus: "EMPTY",
+        orderAuthority: false,
+    },
+    selectionExplanation: {
+        subject: "TOP_CANDIDATE_PREVIEW",
+        subjectSymbol: "GALAUSDT",
+        summary: "GALAUSDT is the highest ranked candidate (score 0.9184) — preview only",
+        summaryJa: "市場ランキング1位の候補は GALAUSDT です。スプレッドと流動性の評価が良好ですが、銘柄はまだ確定していません。",
+        blockingReasonCodes: [],
+    },
+    candidateComparison: {
+        anchorSymbol: "GALAUSDT",
+        anchorRole: "PREVIEW_CANDIDATE",
+        rows: [
+            { symbol: "GALAUSDT", rank: 1, rankingScore: "0.9184000000000000000000000001",
+              scoreDifference: "0", selectionStatus: "EXECUTION_ELIGIBLE", isReference: true,
+              isCommitted: false, reasonCodes: [] },
+            { symbol: "MEWUSDT", rank: 2, rankingScore: "0.9100", scoreDifference: "-0.0084",
+              selectionStatus: "EXECUTION_INELIGIBLE", reasonCodes: ["MIN_NOTIONAL_UNMET"] },
+            { symbol: "DYMUSDT", rank: 3, rankingScore: "0.9000", scoreDifference: "-0.0184",
+              selectionStatus: "EXECUTION_ELIGIBLE", reasonCodes: [] },
+        ],
+        similarMarkets: {
+            status: "UNAVAILABLE", method: "RANKING_FEATURE_VECTOR_V1", observations: 0,
+            minimumObservations: 5, featureNames: [], missingFeatures: ["spreadScore"],
+            normalization: "MIN_MAX_WITHIN_CYCLE_0_1",
+            reasonCodes: ["SIMILARITY_ANCHOR_FEATURES_INCOMPLETE"],
+        },
+        fallbackCandidates: [
+            { symbol: "DYMUSDT", rank: 3, rankingScore: "0.9000", selectionStatus: "EXECUTION_ELIGIBLE" },
+        ],
+        totalCandidates: 512, returned: 5, truncated: true,
+    },
+    freshness: { universe: "FRESH", scanner: "FRESH", ranking: "FRESH", mm: "FRESH" },
+    selectionExplanationSource: "DERIVED_FROM_SELECTION_EVIDENCE",
+    providerSelection: {
+        provider: "KUCOIN_FUTURES", stage: "NORMAL", status: "NO_EXECUTABLE_SYMBOL",
+        selectedSymbol: null, reasonCodes: [], orderAuthority: false,
+    },
+};
+
+const propStatus = {
+    availability: "UNAVAILABLE",
+    selectionMode: "UNAVAILABLE",
+    activeSymbol: null,
+    requestedSymbol: null,
+    topCandidate: {},
+    autoRuntime: { mode: "MANUAL", runtimeState: "UNAVAILABLE", status: "UNAVAILABLE",
+        reasonCodes: ["HYRO_SNAPSHOT_UNAVAILABLE", "OFFICIAL_UNIVERSE_UNAVAILABLE"] },
+    switch: { state: "UNAVAILABLE", reasonCodes: [] },
+    scanner: { status: "UNAVAILABLE" },
+    ranking: { status: "UNAVAILABLE" },
+    capitalEligibility: { status: "UNAVAILABLE", availableCapital: null, riskBudget: null },
+    executionEligibility: {
+        availability: "UNAVAILABLE", status: "UNAVAILABLE", selectedSymbol: null,
+        candidates: [], candidateListStatus: "UNAVAILABLE", orderAuthority: false,
+    },
+    reasons: ["HYRO_SNAPSHOT_UNAVAILABLE", "OFFICIAL_UNIVERSE_UNAVAILABLE"],
+    freshness: { universe: "UNKNOWN", scanner: "UNKNOWN", ranking: "UNKNOWN", mm: "UNKNOWN" },
+    providerSelection: {
+        provider: "HYROTRADER", providerDisplayName: "HyroTrader", stage: "PROP",
+        accountType: "PROP", status: "UNAVAILABLE", selectedSymbol: null,
+        universeStatus: "UNAVAILABLE", universeInstrumentCount: null,
+        marketDataSource: "BYBIT_DEMO_PUBLIC", marketDataAvailable: false,
+        accountInstrumentAuthority: "UNAVAILABLE", propRuleAuthority: "UNAVAILABLE",
+        orderAuthority: false, reasonCodes: ["HYRO_SNAPSHOT_UNAVAILABLE"],
+        compatibleMarketDataVenues: ["KUCOIN_FUTURES_PUBLIC"],
+        capabilityStatus: { observation: "AVAILABLE", instrumentUniverse: "AVAILABLE",
+            capitalAuthority: "AVAILABLE", propRule: "AVAILABLE", execution: "UNAVAILABLE" },
+    },
+};
+
+test("the default view is compact: every detail section starts collapsed", async () => {
+    const html = await render({ status: normalStatus, collapsible: true });
+    for (const label of [
+        "SELECTION REASON / 選定理由",
+        "RANKING / 候補ランキング",
+        "CAPITAL DETAILS / 資金詳細",
+        "DIAGNOSTICS / 詳細診断",
+    ]) {
+        assert.ok(html.includes(label), `collapsed card must expose the ${label} toggle`);
+    }
+    // Detail content is not rendered until expanded.
+    assert.ok(!html.includes("RANKING NEIGHBOURS / 近接銘柄"));
+    assert.ok(!html.includes("SIMILAR MARKETS / 類似銘柄"));
+    assert.ok(!html.includes("CONTRACT CONSTRAINTS / 契約制約"));
+});
+
+test("the Japanese explanation is the primary operator sentence", async () => {
+    const html = await render({ status: normalStatus, collapsible: true });
+    assert.ok(html.includes("市場ランキング1位の候補は GALAUSDT です。"));
+    // The English sentence remains available as the secondary line.
+    assert.ok(html.includes("GALAUSDT is the highest ranked candidate"));
+});
+
+test("ranking scores render at four decimals in the default view", async () => {
+    const html = await render({ status: normalStatus, collapsible: true });
+    assert.ok(html.includes("0.9184"));
+    assert.ok(!html.includes("0.9184000000000000000000000001"));
+});
+
+test("a preview candidate is never labelled as a committed selection", async () => {
+    const html = await render({ status: normalStatus, collapsible: true });
+    assert.ok(html.includes("TOP CANDIDATE / 最有力候補"));
+    assert.ok(html.includes("NO ACTIVE SYMBOL"));
+    assert.ok(!html.includes("SELECTED SYMBOL / 選定銘柄"));
+});
+
+test("PROP uses the same card and keeps every section present", async () => {
+    const html = await render({ status: propStatus, collapsible: true });
+    assert.ok(html.includes("AUTO MARKET SELECTION / 自動市場選定"));
+    assert.ok(html.includes("PROVIDER &amp; MARKET DETAILS / プロバイダー・市場詳細"));
+    assert.ok(html.includes("DIAGNOSTICS / 詳細診断"));
+    assert.ok(html.includes("HyroTrader"));
+});
+
+test("PROP never reports a fabricated zero capital or NORMAL balances", async () => {
+    const html = await render({ status: propStatus, collapsible: true });
+    assert.ok(html.includes("AVAILABLE CAPITAL / 利用可能資金"));
+    assert.ok(!/AVAILABLE CAPITAL \/ 利用可能資金<\/span><strong[^>]*>0/.test(html));
+    assert.ok(html.includes("UNAVAILABLE"));
+});
+
+test("a known PROP blocker is never rendered as 'NONE REPORTED'", async () => {
+    const html = await render({ status: propStatus, collapsible: true });
+    assert.ok(!html.includes("NONE REPORTED / 報告なし"));
+    assert.ok(html.includes("HYRO_SNAPSHOT_UNAVAILABLE"));
+});
+
+test("the card exposes no control other than SKIP / RESELECT", async () => {
+    const source = await readFile(new URL("./AutoMarketSelectionCard.jsx", import.meta.url), "utf8");
+    assert.ok(source.includes('data-testid="auto-market-selection-reselect"'));
+    assert.ok(!/fetch\(|axios|XMLHttpRequest/.test(source));
+    assert.ok(!/localStorage|sessionStorage/.test(source));
+    assert.ok(!/BOT_START|startBot|placeOrder|submitOrder/.test(source));
+});
+
+test("the card preserves order-authority false for both accounts", async () => {
+    for (const status of [normalStatus, propStatus]) {
+        const html = await render({ status, collapsible: true });
+        assert.ok(html.includes("ORDER AUTHORITY / 注文権限"));
+        assert.ok(html.includes("NO / なし"));
+        assert.ok(!/ORDER AUTHORITY \/ 注文権限<\/span><strong[^>]*>YES/.test(html));
+    }
+});

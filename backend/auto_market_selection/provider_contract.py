@@ -26,6 +26,7 @@ serialized here.
 
 from dataclasses import dataclass
 from enum import Enum
+import hashlib
 from threading import RLock
 from typing import Optional, Tuple
 
@@ -69,6 +70,9 @@ class ProviderResolutionStatus(str, Enum):
     ACCOUNT_TYPE_UNSUPPORTED = "ACCOUNT_TYPE_UNSUPPORTED"
     EXECUTION_VENUE_UNSUPPORTED = "EXECUTION_VENUE_UNSUPPORTED"
     REGISTRATION_INVALID = "REGISTRATION_INVALID"
+    # Work FF-03-R1: no account context at all could be established.  This is a
+    # genuine fail-closed state, not a placeholder for "we did not look".
+    ACCOUNT_CONTEXT_UNAVAILABLE = "ACCOUNT_CONTEXT_UNAVAILABLE"
 
 
 _PROVIDER_RESOLUTION_REASONS = {
@@ -76,7 +80,20 @@ _PROVIDER_RESOLUTION_REASONS = {
     ProviderResolutionStatus.ACCOUNT_TYPE_UNSUPPORTED: "PROVIDER_ACCOUNT_TYPE_UNSUPPORTED",
     ProviderResolutionStatus.EXECUTION_VENUE_UNSUPPORTED: "PROVIDER_EXECUTION_VENUE_UNSUPPORTED",
     ProviderResolutionStatus.REGISTRATION_INVALID: "PROVIDER_REGISTRATION_INVALID",
+    ProviderResolutionStatus.ACCOUNT_CONTEXT_UNAVAILABLE: "ACCOUNT_CONTEXT_UNAVAILABLE",
 }
+
+
+# Where a selection-scope account context came from.  Only ``REGISTRY`` is an
+# immutable registered ``acc_<32 hex>`` identity.  ``PAPER_RUNTIME_CONTEXT`` is
+# the canonical internal PAPER account the runtime is actually operating: it is
+# authoritative through the Money Management capital contract and must not be
+# reported as an unresolved identity, nor may a registry-shaped id be invented
+# for it.
+IDENTITY_SOURCE_REGISTRY = "REGISTRY"
+IDENTITY_SOURCE_PAPER_RUNTIME = "PAPER_RUNTIME_CONTEXT"
+IDENTITY_SOURCE_RUNTIME_ACCOUNT = "RUNTIME_ACCOUNT_CONTEXT"
+IDENTITY_SOURCE_UNAVAILABLE = "UNAVAILABLE"
 
 
 def _text(name: str, value: object) -> str:
@@ -150,6 +167,13 @@ class ProviderRegistration:
     provenance: str
     registration_revision: int = 1
     contract_version: str = PROVIDER_CONTRACT_VERSION
+    # Work FF-03-R1: an *additional* public market observation venue whose data
+    # may be reused for this provider's instruments once per-instrument
+    # compatibility verification succeeds.  Declaring it is not proof that any
+    # instrument is compatible: the common pipeline still fails closed with
+    # ``MARKET_DATA_UNAVAILABLE`` until compatibility is verified.
+    compatible_market_data_venues: Tuple[str, ...] = ()
+    instrument_compatibility_verification_required: bool = True
 
     def __post_init__(self) -> None:
         if self.contract_version != PROVIDER_CONTRACT_VERSION:
@@ -172,6 +196,16 @@ class ProviderRegistration:
         )
         object.__setattr__(self, "execution_venues", _upper_tuple("execution_venues", self.execution_venues))
         object.__setattr__(self, "market_data_venues", _upper_tuple("market_data_venues", self.market_data_venues))
+        object.__setattr__(
+            self,
+            "compatible_market_data_venues",
+            _upper_tuple("compatible_market_data_venues", self.compatible_market_data_venues),
+        )
+        overlap = set(self.compatible_market_data_venues).intersection(self.market_data_venues)
+        if overlap:
+            raise ValueError(
+                "compatible_market_data_venues must not repeat native market_data_venues"
+            )
         if not self.execution_venues:
             raise ValueError("execution_venues must not be empty")
         if not self.market_data_venues:
@@ -245,6 +279,10 @@ class ProviderRegistration:
             "supportedAssetClasses": [item.value for item in self.supported_asset_classes],
             "executionVenues": list(self.execution_venues),
             "marketDataVenues": list(self.market_data_venues),
+            "compatibleMarketDataVenues": list(self.compatible_market_data_venues),
+            "instrumentCompatibilityVerificationRequired": bool(
+                self.instrument_compatibility_verification_required
+            ),
             "universeScope": self.universe_scope.value,
             "capabilities": {
                 "observation": self.observation_capability.value,
@@ -427,13 +465,284 @@ def provider_capability_matrix(
     return registry.to_dict()
 
 
+@dataclass(frozen=True)
+class SelectionAccountContext:
+    """Account context a selection evaluation is scoped to.
+
+    Work FF-03-R1: the selection pipeline needs an *account context* (type,
+    execution mode, venue, provider), not necessarily an immutable registry
+    identity.  A NORMAL PAPER account is authoritative through the Money
+    Management capital contract even when no registry record exists, and
+    demanding a registry identity for it produced a false
+    ``ACCOUNT_IDENTITY_UNAVAILABLE`` blocker on every NORMAL evaluation.
+
+    ``context_key`` is a deterministic fingerprint used to prove that every
+    presented evidence block belongs to the same account scope.  It is never an
+    account id and must never be rendered as one.
+    """
+
+    account_type: AccountType
+    execution_mode: str
+    execution_venue: str
+    provider_id: str
+    stage: str
+    identity_source: str
+    identity_verified: bool
+    context_key: str
+    account_id: Optional[str] = None
+    prop_program: Optional[str] = None
+    prop_phase: Optional[str] = None
+    reason_codes: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.account_type, AccountType):
+            raise TypeError("account_type must be AccountType")
+        for name in ("execution_mode", "execution_venue", "provider_id", "stage"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+            object.__setattr__(self, name, value.strip().upper())
+        if self.identity_source not in (
+            IDENTITY_SOURCE_REGISTRY,
+            IDENTITY_SOURCE_PAPER_RUNTIME,
+            IDENTITY_SOURCE_RUNTIME_ACCOUNT,
+            IDENTITY_SOURCE_UNAVAILABLE,
+        ):
+            raise ValueError("unknown identity_source")
+        if not isinstance(self.identity_verified, bool):
+            raise TypeError("identity_verified must be a bool")
+        object.__setattr__(self, "reason_codes", tuple(str(item) for item in (self.reason_codes or ())))
+
+    @property
+    def resolved(self) -> bool:
+        return self.identity_source != IDENTITY_SOURCE_UNAVAILABLE
+
+    def to_dict(self) -> dict:
+        return {
+            "accountType": self.account_type.value,
+            "executionMode": self.execution_mode,
+            "executionVenue": self.execution_venue,
+            "providerId": self.provider_id,
+            "stage": self.stage,
+            "identitySource": self.identity_source,
+            "identityVerified": self.identity_verified,
+            "accountContextKey": self.context_key,
+            "accountId": self.account_id,
+            "propProgram": self.prop_program,
+            "propPhase": self.prop_phase,
+            "reasonCodes": list(self.reason_codes),
+            "orderAuthority": False,
+            "executionAuthority": "DISABLED",
+        }
+
+
+def account_context_key(
+    account_type: AccountType,
+    execution_mode: str,
+    execution_venue: str,
+    provider_id: str,
+    account_id: Optional[str] = None,
+) -> str:
+    """Stable fingerprint for one selection scope (never an account id)."""
+
+    material = "|".join(
+        (
+            account_type.value,
+            str(execution_mode).strip().upper(),
+            str(execution_venue).strip().upper(),
+            str(provider_id).strip().upper(),
+            str(account_id or "-").strip(),
+        )
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def build_paper_account_context(
+    *,
+    provider_id: str = KUCOIN_FUTURES_PROVIDER,
+    execution_venue: str = ExecutionVenue.INTERNAL_PAPER.value,
+    prop_program: Optional[str] = None,
+    prop_phase: Optional[str] = None,
+    account_type: AccountType = AccountType.NORMAL,
+) -> SelectionAccountContext:
+    """Canonical account context of the internal PAPER account.
+
+    The internal PAPER account is a real account: its equity, available capital
+    and risk budget come from the Money Management capital contract with
+    ``PAPER_ACCOUNT`` authority.  No registry record is required to evaluate it
+    and no ``acc_`` identifier is invented for it.
+    """
+
+    execution_venue = str(execution_venue).strip().upper()
+    return SelectionAccountContext(
+        account_type=account_type,
+        execution_mode="PAPER",
+        execution_venue=execution_venue,
+        provider_id=provider_id,
+        stage=(prop_phase or "NORMAL"),
+        identity_source=IDENTITY_SOURCE_PAPER_RUNTIME,
+        identity_verified=True,
+        context_key=account_context_key(
+            account_type, "PAPER", execution_venue, provider_id
+        ),
+        prop_program=prop_program,
+        prop_phase=prop_phase,
+    )
+
+
+def build_runtime_account_context(
+    *,
+    account_type: AccountType = AccountType.NORMAL,
+    execution_mode: str = "LIVE",
+    execution_venue: str = ExecutionVenue.KUCOIN_FUTURES.value,
+    provider_id: str = KUCOIN_FUTURES_PROVIDER,
+    prop_program: Optional[str] = None,
+    prop_phase: Optional[str] = None,
+) -> SelectionAccountContext:
+    """Account context derived from the observed runtime account authority.
+
+    Used for a NORMAL runtime that is not the internal PAPER account: the
+    runtime is configured against one venue and the account authority is
+    observed, but no immutable registry identity is bound to it.  The context is
+    therefore verified as a *runtime* scope, and is labelled as such so the UI
+    never claims a registered account identity.
+    """
+
+    execution_venue = str(execution_venue).strip().upper()
+    mode = str(execution_mode).strip().upper()
+    return SelectionAccountContext(
+        account_type=account_type,
+        execution_mode=mode,
+        execution_venue=execution_venue,
+        provider_id=provider_id,
+        stage=(prop_phase or "NORMAL"),
+        identity_source=IDENTITY_SOURCE_RUNTIME_ACCOUNT,
+        identity_verified=True,
+        context_key=account_context_key(
+            account_type, mode, execution_venue, provider_id
+        ),
+        prop_program=prop_program,
+        prop_phase=prop_phase,
+    )
+
+
+def account_context_from_identity(identity: AccountIdentity) -> SelectionAccountContext:
+    """Selection context of one immutable registered account identity."""
+
+    if not isinstance(identity, AccountIdentity):
+        raise TypeError("AccountIdentity required")
+    provider_id = provider_identity(identity)
+    return SelectionAccountContext(
+        account_type=identity.account_type,
+        execution_mode=identity.execution_mode.value,
+        execution_venue=identity.execution_venue.value,
+        provider_id=provider_id,
+        stage=account_stage(identity),
+        identity_source=IDENTITY_SOURCE_REGISTRY,
+        identity_verified=True,
+        context_key=account_context_key(
+            identity.account_type,
+            identity.execution_mode.value,
+            identity.execution_venue.value,
+            provider_id,
+            identity.account_id.value,
+        ),
+        account_id=identity.account_id.value,
+        prop_program=(
+            identity.prop_program.value if identity.prop_program is not None else None
+        ),
+        prop_phase=(
+            identity.prop_phase.value if identity.prop_phase is not None else None
+        ),
+    )
+
+
+def resolve_selection_account_context(
+    context: Optional[SelectionAccountContext],
+    registry: Optional[ProviderRegistry] = None,
+) -> ProviderResolution:
+    """Resolve the provider capability document for one selection account scope.
+
+    This is the provider-independent entry point: it never inspects a venue name
+    to decide behaviour, it only consults the capability registry.
+    """
+
+    registry = registry or default_provider_registry()
+    if context is None or not context.resolved:
+        return ProviderResolution(
+            status=ProviderResolutionStatus.ACCOUNT_CONTEXT_UNAVAILABLE,
+            provider_id=KUCOIN_FUTURES_PROVIDER,
+            account_id="",
+            account_type="",
+            stage="",
+            reason_codes=(_PROVIDER_RESOLUTION_REASONS[
+                ProviderResolutionStatus.ACCOUNT_CONTEXT_UNAVAILABLE
+            ],),
+        )
+    base = dict(
+        provider_id=context.provider_id,
+        account_id=context.account_id or "",
+        account_type=context.account_type.value,
+        stage=context.stage,
+    )
+    registration = registry.resolve_registration(context.provider_id)
+    if registration is None:
+        return ProviderResolution(
+            status=ProviderResolutionStatus.UNREGISTERED,
+            reason_codes=(_PROVIDER_RESOLUTION_REASONS[ProviderResolutionStatus.UNREGISTERED],),
+            **base,
+        )
+    if not registration.supports_account_type(context.account_type):
+        return ProviderResolution(
+            status=ProviderResolutionStatus.ACCOUNT_TYPE_UNSUPPORTED,
+            registration=registration,
+            reason_codes=(
+                _PROVIDER_RESOLUTION_REASONS[ProviderResolutionStatus.ACCOUNT_TYPE_UNSUPPORTED],
+            ),
+            **base,
+        )
+    if not registration.supports_execution_venue(context.execution_venue):
+        return ProviderResolution(
+            status=ProviderResolutionStatus.EXECUTION_VENUE_UNSUPPORTED,
+            registration=registration,
+            reason_codes=(
+                _PROVIDER_RESOLUTION_REASONS[
+                    ProviderResolutionStatus.EXECUTION_VENUE_UNSUPPORTED
+                ],
+            ),
+            **base,
+        )
+    if (
+        context.account_type is AccountType.PROP
+        and registration.prop_rule_capability is not CapabilityStatus.AVAILABLE
+    ):
+        return ProviderResolution(
+            status=ProviderResolutionStatus.REGISTRATION_INVALID,
+            registration=registration,
+            reason_codes=("PROVIDER_PROP_RULE_CAPABILITY_UNAVAILABLE",),
+            **base,
+        )
+    return ProviderResolution(
+        status=ProviderResolutionStatus.RESOLVED,
+        registration=registration,
+        **base,
+    )
+
+
 def _kucoin_futures_registration() -> ProviderRegistration:
     return ProviderRegistration(
         provider_id=KUCOIN_FUTURES_PROVIDER,
         display_name="KuCoin Futures",
         supported_account_types=(AccountType.NORMAL,),
         supported_asset_classes=(AssetClass.CRYPTOCURRENCY_FUTURES,),
-        execution_venues=(ExecutionVenue.KUCOIN_FUTURES.value,),
+        # ``INTERNAL_PAPER`` is the runtime venue of the internal PAPER account
+        # that trades these instruments.  It is a real execution mode of this
+        # provider, so a PAPER NORMAL account resolves instead of being reported
+        # as an unsupported venue.
+        execution_venues=(
+            ExecutionVenue.KUCOIN_FUTURES.value,
+            ExecutionVenue.INTERNAL_PAPER.value,
+        ),
         market_data_venues=("KUCOIN_FUTURES_PUBLIC",),
         universe_scope=UniverseCompleteness.FULL,
         observation_capability=CapabilityStatus.AVAILABLE,
@@ -449,6 +758,14 @@ def _kucoin_futures_registration() -> ProviderRegistration:
 def _hyrotrader_registration() -> ProviderRegistration:
     # Execution capability is declared UNKNOWN: the Hyro adapter exists behind a
     # separate workstream gate and FF-03 must not claim it is executable.
+    #
+    # ``compatible_market_data_venues`` records the shared-observation design:
+    # the KuCoin public pipeline *may* supply market observations for Hyro
+    # instruments once per-instrument compatibility is verified.  Hyro's own
+    # observation capability stays UNKNOWN because the official universe is
+    # unverified in this deployment, so every PROP candidate still fails closed
+    # with ``MARKET_DATA_UNAVAILABLE`` rather than borrowing KuCoin data as
+    # proof of tradability.
     return ProviderRegistration(
         provider_id=HYRO_PROVIDER,
         display_name="HyroTrader",
@@ -464,6 +781,8 @@ def _hyrotrader_registration() -> ProviderRegistration:
         prop_rule_capability=CapabilityStatus.AVAILABLE,
         execution_capability=CapabilityStatus.UNKNOWN,
         provenance="PROVIDER_REGISTRY_BUILTIN",
+        compatible_market_data_venues=("KUCOIN_FUTURES_PUBLIC",),
+        instrument_compatibility_verification_required=True,
     )
 
 
@@ -496,4 +815,14 @@ __all__ = [
     "resolve_provider_registration",
     "provider_capability_matrix",
     "default_provider_registry",
+    "IDENTITY_SOURCE_REGISTRY",
+    "IDENTITY_SOURCE_PAPER_RUNTIME",
+    "IDENTITY_SOURCE_RUNTIME_ACCOUNT",
+    "IDENTITY_SOURCE_UNAVAILABLE",
+    "SelectionAccountContext",
+    "account_context_key",
+    "build_paper_account_context",
+    "build_runtime_account_context",
+    "account_context_from_identity",
+    "resolve_selection_account_context",
 ]

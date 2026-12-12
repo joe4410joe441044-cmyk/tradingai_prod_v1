@@ -169,6 +169,8 @@ class CandidateComparisonRow:
     is_selected: bool = False
     is_market_top: bool = False
     is_fallback: bool = False
+    is_reference: bool = False
+    is_committed: bool = False
 
     @property
     def read_only(self) -> bool:
@@ -187,6 +189,8 @@ class CandidateComparisonRow:
             "isSelected": self.is_selected,
             "isMarketTop": self.is_market_top,
             "isFallback": self.is_fallback,
+            "isReference": self.is_reference,
+            "isCommitted": self.is_committed,
             "readOnly": True,
         }
 
@@ -218,6 +222,8 @@ class SimilarMarkets:
     items: Tuple[SimilarMarket, ...] = ()
     correlation_available: bool = False
     evidence_scope: str = "SINGLE_CYCLE"
+    feature_names: Tuple[str, ...] = ()
+    missing_features: Tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -230,6 +236,9 @@ class SimilarMarkets:
             "items": [item.to_dict() for item in self.items],
             "correlationAvailable": self.correlation_available,
             "evidenceScope": self.evidence_scope,
+            "featureNames": list(self.feature_names),
+            "missingFeatures": list(self.missing_features),
+            "normalization": "MIN_MAX_WITHIN_CYCLE_0_1",
             "informationalOnly": True,
             "overridesExecutionEligibility": False,
         }
@@ -293,22 +302,66 @@ class CandidateComparison:
         }
 
 
-def _feature_vector(row: Mapping[str, object]) -> Optional[Tuple[Decimal, Decimal, Decimal]]:
+SIMILARITY_MANDATORY_FEATURES = ("spreadScore", "liquidityScore")
+SIMILARITY_OPTIONAL_FEATURES = ("activityScore",)
+
+
+def _feature_vector(row: Mapping[str, object]) -> Optional[Tuple[str, ...]]:
+    """Normalized feature vector of one ranked candidate.
+
+    Normalization is the ranking engine's own within-cycle min-max scaling into
+    ``[0, 1]`` (``candidate_ranking._normalize``); similarity therefore compares
+    *ranked* market characteristics, never raw prices, and must not be described
+    as price correlation.
+
+    ``spreadScore`` and ``liquidityScore`` are mandatory — a candidate without
+    them has no comparable market profile.  ``activityScore`` is optional
+    because 24h activity is not reported by every venue; a candidate that lacks
+    it is compared over the mandatory pair only, and the returned vector records
+    which feature names it covers so two vectors are only compared when they
+    cover the same set.
+    """
+
     features = row.get("rankingFeatures") or {}
-    values = [
-        _decimal(features.get("spreadScore")),
-        _decimal(features.get("liquidityScore")),
-        _decimal(features.get("activityScore")),
+    names = []
+    values = []
+    for name in SIMILARITY_MANDATORY_FEATURES:
+        value = _decimal(features.get(name))
+        if value is None:
+            return None
+        names.append(name)
+        values.append(value)
+    optional_present = [
+        name for name in SIMILARITY_OPTIONAL_FEATURES
+        if _decimal(features.get(name)) is not None
     ]
-    if any(value is None for value in values):
-        return None
-    return (values[0], values[1], values[2])
+    if len(optional_present) == len(SIMILARITY_OPTIONAL_FEATURES):
+        for name in optional_present:
+            names.append(name)
+            values.append(_decimal(features.get(name)))
+    return tuple(names)
 
 
-def _distance(left: Tuple[Decimal, Decimal, Decimal], right: Tuple[Decimal, Decimal, Decimal]) -> Decimal:
+def _present_feature_names(row: Optional[Mapping[str, object]]) -> set:
+    if not row:
+        return set()
+    features = row.get("rankingFeatures") or {}
+    return {
+        name for name in SIMILARITY_MANDATORY_FEATURES + SIMILARITY_OPTIONAL_FEATURES
+        if _decimal(features.get(name)) is not None
+    }
+
+
+def _vector_distance(left_row: Mapping, right_row: Mapping, names: Tuple[str, ...]) -> Optional[Decimal]:
+    """Euclidean distance over one shared, named normalized feature set."""
+
     total = Decimal("0")
-    for a, b in zip(left, right):
-        delta = a - b
+    for name in names:
+        left = _decimal((left_row.get("rankingFeatures") or {}).get(name))
+        right = _decimal((right_row.get("rankingFeatures") or {}).get(name))
+        if left is None or right is None:
+            return None
+        delta = left - right
         total += delta * delta
     return total.sqrt()
 
@@ -327,20 +380,33 @@ def _similar_markets(anchor_symbol: Optional[str], entries: Tuple[dict, ...], ev
         (item for item in entries if str(item.get("symbol", "")).upper() == anchor_symbol), None
     )
     anchor_vector = _feature_vector(anchor) if anchor else None
-    reference = [
-        item for item in entries
-        if str(item.get("symbol", "")).upper() != anchor_symbol
-        and _feature_vector(item) is not None
-    ]
     if anchor_vector is None:
+        # The reference candidate has no comparable market profile.  Report the
+        # exact features that are missing instead of a bare failure code.
+        present = _present_feature_names(anchor)
+        missing = [
+            name for name in SIMILARITY_MANDATORY_FEATURES if name not in present
+        ]
         return SimilarMarkets(
             status=SimilarityStatus.UNAVAILABLE,
             method=SIMILARITY_METHOD,
             window_seconds=None,
             minimum_observations=SIMILARITY_MINIMUM_OBSERVATIONS,
-            observations=len(reference),
+            observations=0,
             reason_codes=(ComparisonReason.SIMILARITY_ANCHOR_FEATURES_INCOMPLETE.value,),
+            feature_names=tuple(anchor_vector or ()),
+            missing_features=tuple(missing),
         )
+    reference = []
+    for item in entries:
+        if str(item.get("symbol", "")).upper() == anchor_symbol:
+            continue
+        vector = _feature_vector(item)
+        # Only identical feature coverage is comparable: a distance over a
+        # different feature set is not the same quantity.
+        if vector is None or set(vector) != set(anchor_vector):
+            continue
+        reference.append((item, vector))
     if len(reference) < SIMILARITY_MINIMUM_OBSERVATIONS:
         return SimilarMarkets(
             status=SimilarityStatus.UNAVAILABLE,
@@ -349,11 +415,14 @@ def _similar_markets(anchor_symbol: Optional[str], entries: Tuple[dict, ...], ev
             minimum_observations=SIMILARITY_MINIMUM_OBSERVATIONS,
             observations=len(reference),
             reason_codes=(ComparisonReason.SIMILARITY_EVIDENCE_INSUFFICIENT.value,),
+            feature_names=anchor_vector,
+            missing_features=(),
         )
     scored = []
-    for item in reference:
-        vector = _feature_vector(item)
-        distance = _distance(anchor_vector, vector)
+    for item, vector in reference:
+        distance = _vector_distance(anchor, item, anchor_vector)
+        if distance is None:
+            continue
         if distance <= SIMILARITY_MAXIMUM_DISTANCE:
             scored.append((distance, item))
     scored.sort(key=lambda pair: (pair[0], str(pair[1].get("symbol"))))
@@ -375,6 +444,8 @@ def _similar_markets(anchor_symbol: Optional[str], entries: Tuple[dict, ...], ev
             for distance, item in scored[:DEFAULT_NEIGHBOUR_LIMIT]
         ),
         correlation_available=False,
+        feature_names=anchor_vector,
+        missing_features=(),
     )
 
 
@@ -392,6 +463,9 @@ def _window_seconds(evaluated_at) -> Optional[float]:
     return 0.0
 
 
+COMMITTED_SYMBOL_UNSET = object()
+
+
 def build_candidate_comparison(
     provider_selection,
     *,
@@ -399,8 +473,21 @@ def build_candidate_comparison(
     scanner=None,
     limit: int = DEFAULT_NEIGHBOUR_LIMIT,
     include_market_ineligible: bool = True,
+    committed_symbol=COMMITTED_SYMBOL_UNSET,
 ) -> CandidateComparison:
-    """Project ranking neighbours, similarity and fallback candidates."""
+    """Project ranking neighbours, similarity and fallback candidates.
+
+    Work FF-03-R1 state separation: a *reference candidate* is not a *committed
+    instrument*.  When the caller knows which instrument is actually committed
+    (the configured active instrument), it passes ``committed_symbol`` and only
+    that symbol can carry ``SELECTED``/``FALLBACK_SELECTED``.  Every other
+    execution-eligible candidate — including the preview reference — is reported
+    as ``EXECUTION_ELIGIBLE`` with ``isSelected`` false.
+
+    ``COMMITTED_SYMBOL_UNSET`` preserves the contract for callers that only have
+    a selection document (tests and pure comparison usage); the runtime
+    projection always supplies the real committed symbol.
+    """
 
     if isinstance(limit, bool) or not isinstance(limit, int):
         raise TypeError("limit must be an integer")
@@ -428,6 +515,10 @@ def build_candidate_comparison(
     anchor = selected or market_top_symbol
     if anchor is None:
         reason_codes.append(ComparisonReason.NO_SELECTION_ANCHOR.value)
+    committed = (
+        None if committed_symbol is COMMITTED_SYMBOL_UNSET
+        else (str(committed_symbol).upper() if committed_symbol else None)
+    )
 
     rows = []
     fallback_rows = []
@@ -448,7 +539,11 @@ def build_candidate_comparison(
             reasons = tuple(dict.fromkeys(list(entry.get("rankingReasonCodes") or ()) + list(reasons)))
         if market_eligible is False:
             status = CandidateSelectionStatus.MARKET_INELIGIBLE.value
-        elif execution_eligible is True and symbol == selected:
+        elif (
+            execution_eligible is True
+            and symbol == selected
+            and (committed_symbol is COMMITTED_SYMBOL_UNSET or symbol == committed)
+        ):
             status = (
                 CandidateSelectionStatus.FALLBACK_SELECTED.value if fallback
                 else CandidateSelectionStatus.SELECTED.value
@@ -468,6 +563,10 @@ def build_candidate_comparison(
             status = CandidateSelectionStatus.MARKET_TOP.value if status == CandidateSelectionStatus.UNEVALUATED.value else status
         if market_eligible is False and not include_market_ineligible:
             continue
+        is_committed_selected = bool(
+            symbol == selected
+            and (committed_symbol is COMMITTED_SYMBOL_UNSET or symbol == committed)
+        )
         rows.append(CandidateComparisonRow(
             rank=entry.get("rank"),
             symbol=symbol,
@@ -479,9 +578,11 @@ def build_candidate_comparison(
             ),
             selection_status=status,
             reason_codes=tuple(dict.fromkeys(reasons)),
-            is_selected=symbol == selected,
+            is_selected=is_committed_selected,
             is_market_top=symbol == market_top_symbol,
-            is_fallback=bool(fallback and symbol == selected),
+            is_fallback=bool(fallback and is_committed_selected),
+            is_reference=symbol == anchor,
+            is_committed=symbol == committed,
         ))
         if execution_eligible is True and symbol != selected:
             fallback_rows.append(symbol)
@@ -502,6 +603,8 @@ def build_candidate_comparison(
                 is_selected=row.is_selected,
                 is_market_top=row.is_market_top,
                 is_fallback=row.is_fallback,
+                is_reference=row.is_reference,
+                is_committed=row.is_committed,
             )
             for row in rows
         ]
@@ -525,7 +628,10 @@ def build_candidate_comparison(
     return CandidateComparison(
         anchor_symbol=anchor,
         anchor_role=(
-            "SELECTED" if selected and not fallback
+            "COMMITTED_INSTRUMENT"
+            if anchor and committed and anchor == committed
+            else "PREVIEW_CANDIDATE" if anchor and committed_symbol is not COMMITTED_SYMBOL_UNSET
+            else "SELECTED" if selected and not fallback
             else "FALLBACK_SELECTED" if selected and fallback
             else "MARKET_TOP" if market_top_symbol
             else "NONE"

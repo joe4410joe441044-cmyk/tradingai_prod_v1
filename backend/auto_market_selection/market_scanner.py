@@ -182,6 +182,21 @@ class ScannerCycleResult:
         }
 
 
+def _activity_metric(ticker, metadata):
+    """24h activity metric from the most authoritative observed evidence.
+
+    The ticker feed is preferred when it actually carries a volume measure.
+    KuCoin's ``allTickers`` response does not, so the official contract metadata
+    of the same observation cycle supplies 24h turnover — a real observed value,
+    never an estimate.  ``None`` is preserved when neither source has it.
+    """
+
+    if ticker is not None and ticker.volume_activity is not None:
+        return ticker.volume_activity
+    metric = getattr(metadata, "comparable_activity_metric", None)
+    return metric
+
+
 class MarketScanner:
     """Pure scanner over supplied snapshots; performs no I/O."""
 
@@ -369,7 +384,8 @@ class MarketScanner:
             ticker.last_price if ticker else None,
             ticker.best_bid if ticker else None, ticker.best_ask if ticker else None,
             ticker.bid_size if ticker else None, ticker.ask_size if ticker else None,
-            spread, spread_percent, ticker.volume_activity if ticker else None,
+            spread, spread_percent,
+            _activity_metric(ticker, metadata),
             metadata, eligible, reasons, tuple(capital_reasons), now,
             market_eligible=market_eligible,
             execution_eligible=execution_eligible,

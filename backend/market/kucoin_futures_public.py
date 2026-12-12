@@ -81,10 +81,35 @@ class FuturesContractMetadata:
     margin_metadata: Mapping[str, Optional[Decimal]]
     last_price: Optional[Decimal]
     metadata_evaluated_at: datetime
+    # Work FF-03-R1: 24h activity reported by the same official contracts
+    # response.  ``volume_of_24h`` is in contracts, ``turnover_of_24h`` is in the
+    # settlement currency; both stay ``None`` when the provider omits them so a
+    # missing metric is never coerced to zero.
+    volume_of_24h: Optional[Decimal] = None
+    turnover_of_24h: Optional[Decimal] = None
 
     @property
     def is_tradable(self):
         return self.tradable_status == "Open"
+
+    @property
+    def comparable_activity_metric(self) -> Optional[Decimal]:
+        """24h turnover that is comparable across the ranked cohort.
+
+        Turnover is settled in ``settle_currency``.  It is only comparable
+        between instruments with the same settlement currency, so it is exposed
+        for the provider's USDT-settled cohort (the whole NORMAL universe in this
+        deployment) and withheld otherwise rather than mixing units.
+        """
+
+        settle = (self.settle_currency or "").strip().upper()
+        if settle != "USDT":
+            return None
+        if self.turnover_of_24h is None:
+            return None
+        if not self.turnover_of_24h.is_finite() or self.turnover_of_24h < 0:
+            return None
+        return self.turnover_of_24h
 
     def to_dict(self):
         def value(item):
@@ -111,6 +136,9 @@ class FuturesContractMetadata:
             "maximumLeverage": value(self.maximum_leverage),
             "marginMetadata": {k: value(v) for k, v in self.margin_metadata.items()},
             "lastPrice": value(self.last_price),
+            "volumeOf24h": value(self.volume_of_24h),
+            "turnoverOf24h": value(self.turnover_of_24h),
+            "comparableActivityMetric": value(self.comparable_activity_metric),
             "metadataEvaluatedAt": value(self.metadata_evaluated_at),
         }
 
@@ -186,6 +214,8 @@ class KucoinFuturesPublicClient:
                 {"initialMargin": _decimal(raw.get("initialMargin"), nonnegative=True),
                  "maintainMargin": _decimal(raw.get("maintainMargin"), nonnegative=True)},
                 _decimal(raw.get("lastTradePrice"), nonnegative=True), now,
+                _decimal(raw.get("volumeOf24h"), nonnegative=True),
+                _decimal(raw.get("turnoverOf24h"), nonnegative=True),
             )
             if contract.is_tradable:
                 contracts.append(contract)

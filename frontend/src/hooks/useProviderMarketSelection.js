@@ -7,6 +7,10 @@ import {
     ACCOUNT_MODE,
     resolveProviderContext,
 } from "../features/market-selection/providerMarketSelection.js";
+import {
+    buildPropUnavailableStatus,
+    findProviderRegistration,
+} from "../features/market-selection/propSelectionContext.js";
 
 const EMPTY_PROP_STATE = Object.freeze({
     phase: "IDLE",
@@ -15,6 +19,19 @@ const EMPTY_PROP_STATE = Object.freeze({
     error: null,
 });
 
+/**
+ * Selection status for the displayed account.
+ *
+ * NORMAL reads the live runtime payload. PROP reads the same card contract from
+ * two possible sources, in order:
+ *
+ *   1. the saved Hyro snapshot, when the operator has produced one;
+ *   2. an explicit, capability-derived unavailable status that keeps every
+ *      section present and explains the real blocker.
+ *
+ * The PROP branch never falls back to NORMAL runtime evidence: an account
+ * switch must not leave the previous account's selection on screen.
+ */
 export function useProviderMarketSelection(normalStatus = null) {
     const operator = useOptionalHyroTrialOperator();
     const accountMode = operator?.enabled === true && operator?.accountMode === ACCOUNT_MODE.PROP
@@ -30,6 +47,13 @@ export function useProviderMarketSelection(normalStatus = null) {
         setPropState({ ...EMPTY_PROP_STATE, accountMode, phase: isProp ? "LOADING" : "IDLE" });
     }
     const generation = useRef(0);
+
+    // The backend capability matrix is provider-independent and already part of
+    // the NORMAL payload; PROP reads its own registration from it.
+    const registry = normalStatus?.providerResolution?.registry
+        || normalStatus?.providerSelection?.providerResolution?.registry
+        || null;
+    const registration = findProviderRegistration(registry);
 
     useEffect(() => {
         generation.current += 1;
@@ -76,16 +100,52 @@ export function useProviderMarketSelection(normalStatus = null) {
         };
     }, [isProp, accountMode]);
 
+    if (!isProp) {
+        return {
+            accountMode,
+            ...context,
+            isProp: false,
+            phase: "LIVE",
+            loading: false,
+            unavailable: false,
+            error: null,
+            snapshot: null,
+            status: normalStatus,
+            dataSource: "LIVE_RUNTIME",
+            registration: null,
+            propPhase: "IDLE",
+        };
+    }
+
+    const snapshotStatus = propState.phase === "READY" ? propState.status : null;
+    const status = snapshotStatus || buildPropUnavailableStatus({
+        registration,
+        providerLabel: context.providerLabel,
+        snapshotReason: propState.error,
+        accountContext: {
+            accountType: "PROP",
+            providerId: "HYROTRADER",
+            identitySource: "UNAVAILABLE",
+            identityVerified: false,
+            executionMode: "EXTERNAL_SIMULATION",
+            executionVenue: "HYRO_MCP",
+        },
+    });
+
     return {
         accountMode,
         ...context,
-        isProp,
-        phase: isProp ? propState.phase : "LIVE",
-        loading: isProp && propState.phase === "LOADING",
-        unavailable: isProp && (propState.phase === "UNAVAILABLE" || propState.status === null),
-        error: isProp ? propState.error : null,
-        snapshot: isProp ? propState.snapshot : null,
-        status: isProp ? propState.status : normalStatus,
-        dataSource: isProp ? "SAVED_SNAPSHOT" : "LIVE_RUNTIME",
+        isProp: true,
+        phase: propState.phase,
+        loading: propState.phase === "LOADING",
+        // Kept for callers that gate on availability; the card itself renders a
+        // structured unavailable state rather than an empty panel.
+        unavailable: propState.phase === "UNAVAILABLE",
+        error: propState.error,
+        snapshot: propState.snapshot,
+        status,
+        dataSource: snapshotStatus ? "SAVED_SNAPSHOT" : "PROVIDER_CONTEXT",
+        registration,
+        propPhase: propState.phase,
     };
 }

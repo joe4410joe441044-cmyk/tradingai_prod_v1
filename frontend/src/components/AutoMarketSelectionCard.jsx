@@ -7,6 +7,9 @@ import {
     displayAmsValue,
     executionCandidateListStatus,
     executionCountLabel,
+    formatCapital,
+    formatScore,
+    formatSignedDelta,
 } from "../features/auto-market-selection/autoMarketSelectionModel.js";
 
 const statusClass = (value) => {
@@ -30,8 +33,10 @@ const FRESHNESS_LABELS = Object.freeze({
 
 const present = (value) => value !== null && value !== undefined && value !== "";
 
-// Never substitute zero for unknown capital values. Known zero stays "0".
-const capitalValue = (value) => present(value) ? String(value) : "UNAVAILABLE";
+// Never substitute zero for unknown capital values. A known zero stays a real
+// zero with currency precision (R1-09) — never "0.0000000000000000001" and
+// never the string "UNAVAILABLE" when the value is genuinely zero.
+const capitalValue = (value) => (present(value) ? formatCapital(value) : "UNAVAILABLE");
 
 // Execution eligibility must distinguish "not evaluated" from "unavailable".
 const executionEvaluationLabel = (execution) => {
@@ -169,7 +174,10 @@ export default function AutoMarketSelectionCard({
     const showTopCandidate = present(top.symbol) && top.symbol !== activeSymbolLabel && !savedSnapshot;
     const availableCapital = execution.availableCapital ?? capital.availableCapital;
     const riskBudget = execution.riskBudget ?? capital.riskBudget;
-    const currentReason = currentReasons[0] || bi("NONE REPORTED", "報告なし");
+    const currentReason = currentReasons[0]
+        || (savedSnapshot || model.availability !== "AVAILABLE"
+            ? bi("REASON EVIDENCE UNAVAILABLE", "理由の証跡がありません")
+            : bi("NO BLOCKING REASON RECORDED", "阻害理由の記録なし"));
     const REASON_SCOPE_LABELS = {
         ACCOUNT_PROVIDER: bi("ACCOUNT / PROVIDER", "口座・プロバイダー"),
         SYMBOL_SWITCH: bi("SYMBOL SWITCH", "銘柄切替"),
@@ -209,7 +217,29 @@ export default function AutoMarketSelectionCard({
     const selectionHistory = model.selectionHistory;
     const universeSummary = model.providerUniverse;
     const explanationSummary = explanation?.summary || null;
+    // R1-06: the primary explanatory sentence is Japanese and evidence-derived;
+    // the English sentence stays available as the secondary line.
+    const explanationSummaryJa = explanation?.summaryJa || null;
+    const explanationSummaryEn = explanationSummary && explanationSummary !== explanationSummaryJa
+        ? explanationSummary : null;
     const explanationSubject = explanation?.subjectLabel || null;
+    // R1-10: the provider name follows the resolved account context supplied by
+    // the backend.  It is never assumed from the account type, so a future PROP
+    // provider is displayed as itself and not as "HyroTrader".
+    const providerDisplayName = present(provider?.providerDisplayName)
+        ? String(provider.providerDisplayName)
+        : (present(provider?.provider) ? String(provider.provider) : null);
+    const providerAccountType = present(provider?.accountType)
+        ? String(provider.accountType)
+        : (present(model.providerContext?.accountType) ? String(model.providerContext.accountType) : null);
+    const providerScope = present(provider?.stage) ? String(provider.stage) : null;
+    const providerContextLine = accountContextLabel || (providerDisplayName
+        ? [
+            `${bi("PROVIDER", "プロバイダー")}: ${providerDisplayName}`,
+            providerAccountType ? `${bi("ACCOUNT", "口座")}: ${providerAccountType}` : null,
+            providerScope ? `${bi("SCOPE", "範囲")}: ${providerScope}` : null,
+        ].filter(Boolean).join(" · ")
+        : null);
     const comparisonRows = comparison?.rows || [];
     const similarMarkets = comparison?.similarMarkets || null;
     const fallbackCandidates = comparison?.fallbackCandidates || [];
@@ -225,8 +255,8 @@ export default function AutoMarketSelectionCard({
             <div className="ams-card-header">
                 <span className="ams-card-heading">
                     <span id="ams-card-title" className="governance-card-title">{bi("AUTO MARKET SELECTION", "自動市場選定")}</span>
-                    {accountContextLabel && (
-                        <span className="ams-account-context" data-testid="ams-account-context">{accountContextLabel}</span>
+                    {providerContextLine && (
+                        <span className="ams-account-context" data-testid="ams-account-context">{providerContextLine}</span>
                     )}
                 </span>
                 <span className="ams-card-header-status">
@@ -291,15 +321,22 @@ export default function AutoMarketSelectionCard({
                     />
                 </div>
 
-                {explanationSummary && (
+                {(explanationSummaryJa || explanationSummary) && (
                     <div className="ams-selection-summary" data-testid="ams-selection-summary">
                         <span className="ams-selection-summary-subject">
                             {explanationSubject || bi("SELECTION SUBJECT", "説明対象")}
                             {explanation?.subjectSymbol ? ` · ${explanation.subjectSymbol}` : ""}
                         </span>
-                        <span className="ams-selection-summary-text" title={explanationSummary}>
-                            {explanationSummary}
-                        </span>
+                        {explanationSummaryJa ? (
+                            <span className="ams-selection-summary-text" data-testid="ams-selection-summary-ja" title={explanationSummaryJa}>
+                                {explanationSummaryJa}
+                            </span>
+                        ) : null}
+                        {explanationSummaryEn ? (
+                            <span className="ams-selection-summary-secondary" data-testid="ams-selection-summary-en" title={explanationSummaryEn}>
+                                {explanationSummaryEn}
+                            </span>
+                        ) : null}
                     </div>
                 )}
 
@@ -472,7 +509,7 @@ export default function AutoMarketSelectionCard({
                             <Field label={bi("EXECUTION ELIGIBLE / REJECTED", "実行適格 / 除外")} value={`${countLabel(execution.executionEligibleCount)} / ${countLabel(execution.executionRejectedCount)}`} wrap />
                             <Field label={bi("RANKING STATUS", "ランキング状態")} value={model.ranking.status} className={statusClass(model.ranking.status)} wrap />
                             <Field label={bi("RANKED CANDIDATES", "ランク対象")} value={model.ranking.rankedCount} />
-                            <Field label={bi("TOP SCORE", "最高スコア")} value={top.score} />
+                            <Field label={bi("TOP SCORE", "最高スコア")} value={formatScore(top.score)} />
                             <Field
                                 label={bi("REJECTED CANDIDATE REASONS", "除外候補の理由")}
                                 value={rejectedCandidateReasons.length ? rejectedCandidateReasons.join(" · ") : "—"}
@@ -543,8 +580,8 @@ export default function AutoMarketSelectionCard({
                                                 <tr key={`${row.symbol}-${row.rank ?? "x"}`} className={row.isSelected ? "ams-comparison-row ams-comparison-row--selected" : "ams-comparison-row"}>
                                                     <td>{row.rank ?? "—"}</td>
                                                     <td>{row.symbol}</td>
-                                                    <td>{row.score}</td>
-                                                    <td>{row.scoreDifference}</td>
+                                                    <td>{formatScore(row.score)}</td>
+                                                    <td>{formatSignedDelta(row.scoreDifference)}</td>
                                                     <td className={statusClass(row.status)}>
                                                         {row.statusLabel}
                                                         {row.reasonCodes.length > 0 && (
@@ -575,7 +612,7 @@ export default function AutoMarketSelectionCard({
                                         {similarMarkets.items.map((item) => (
                                             <li key={`${item.symbol}-${item.distance}`}>
                                                 <strong>{item.symbol}</strong>
-                                                <span>{bi("DISTANCE", "距離")}: {item.distance}</span>
+                                                <span>{bi("DISTANCE", "距離")}: {formatScore(item.distance)}</span>
                                             </li>
                                         ))}
                                     </ul>
@@ -597,7 +634,7 @@ export default function AutoMarketSelectionCard({
                                         {fallbackCandidates.map((row) => (
                                             <li key={row.symbol}>
                                                 <strong>{row.rank ?? "—"}. {row.symbol}</strong>
-                                                <span>{row.score}</span>
+                                                <span>{formatScore(row.score)}</span>
                                                 <span>{row.statusLabel}</span>
                                             </li>
                                         ))}

@@ -148,7 +148,9 @@ test("a known zero capital value stays zero", async () => {
         },
     });
     assert.match(html, /AVAILABLE CAPITAL \/ 利用可能資金/);
-    assert.match(html, />0</);
+    // FF03-R1 (R1-09): capital keeps currency precision, so a known zero is
+    // "0.00" — still a real zero, never "UNAVAILABLE".
+    assert.match(html, /AVAILABLE CAPITAL \/ 利用可能資金<\/span><strong class="ams-primary-value ">0\.00</);
 });
 
 test("stale evidence is preserved as a visible primary warning", async () => {

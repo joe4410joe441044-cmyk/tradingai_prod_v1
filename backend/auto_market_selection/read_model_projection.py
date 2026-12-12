@@ -298,8 +298,13 @@ def build_ff03_selection_view(
                 counts[key] = value
         merged["counts"] = counts
         resolution = _mapping(selection.get("providerResolution"))
-        if resolution.get("status") and not merged.get("providerResolutionStatus"):
+        if resolution.get("status"):
+            # The account context document is the authority for provider
+            # resolution: it describes the scope this evaluation ran in.
             merged["providerResolutionStatus"] = resolution.get("status")
+            merged["providerResolutionReasonCodes"] = [
+                str(item) for item in (resolution.get("reasonCodes") or ()) if item
+            ]
         merged["reasonCodes"] = list(dict.fromkeys(
             list(derived.get("reasonCodes") or ())
             + [str(item) for item in (selection.get("reasonCodes") or ()) if item]
@@ -350,6 +355,9 @@ def build_ff03_selection_view(
         ranking=ranking_document,
         scanner=scanner_document,
         limit=comparison_limit,
+        # Only the configured active instrument is a committed selection; a
+        # preview reference candidate must never be labelled SELECTED.
+        committed_symbol=normalized_active,
     )
     comparison_read = comparison_model.to_read_model()
     explanation_read = _scope_blocking_reasons(

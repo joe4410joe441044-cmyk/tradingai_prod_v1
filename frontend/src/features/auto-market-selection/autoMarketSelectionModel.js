@@ -1,3 +1,41 @@
+import {
+    AVAILABLE_LABELS,
+    bilingualBoolean,
+    displayOrDash,
+    displayOrUnavailable,
+    formatCapital,
+    formatCount,
+    formatMoney,
+    formatPercent,
+    formatQuantity,
+    formatScore,
+    formatSignedDelta,
+    isPresent,
+    roundDecimalString,
+    SUFFICIENT_LABELS,
+    YES_NO_LABELS,
+} from "./amsFormatting.js";
+
+// Single import surface for the card: the presentation helpers are re-exported
+// here so the component has exactly one module dependency.
+export {
+    AVAILABLE_LABELS,
+    bilingualBoolean,
+    displayOrDash,
+    displayOrUnavailable,
+    formatCapital,
+    formatCount,
+    formatMoney,
+    formatPercent,
+    formatQuantity,
+    formatScore,
+    formatSignedDelta,
+    isPresent,
+    roundDecimalString,
+    SUFFICIENT_LABELS,
+    YES_NO_LABELS,
+};
+
 const present = (value) => value !== null && value !== undefined && value !== "";
 
 export const displayAmsValue = (value) => present(value) ? String(value) : "—";
@@ -83,11 +121,18 @@ export const normalizeSelectionExplanation = (value) => {
     if (!source) return null;
     const structured = asObject(source.structured) || {};
     const diagnostics = asObject(source.diagnostics) || {};
+    const levels = asObject(source.levels) || {};
     return {
         subject: String(source.subject || "NO_ACTIVE_SELECTION"),
         subjectLabel: explanationSubjectLabel(source.subject),
         subjectSymbol: present(source.subjectSymbol) ? String(source.subjectSymbol) : null,
         summary: present(source.summary) ? String(source.summary) : "UNAVAILABLE",
+        // The Japanese sentence is the primary operator explanation; English is
+        // kept as a secondary technical line.
+        summaryJa: present(source.summaryJa)
+            ? String(source.summaryJa)
+            : (present(levels.summaryJa) ? String(levels.summaryJa) : null),
+        blockingReasonCodes: asArray(source.blockingReasonCodes).map(String),
         status: present(structured.status) ? String(structured.status) : null,
         components: asArray(source.components).map((component) => ({
             key: String(component?.key || "unknown"),
@@ -160,6 +205,8 @@ const normalizeComparisonRow = (row) => ({
     isSelected: row?.isSelected === true,
     isMarketTop: row?.isMarketTop === true,
     isFallback: row?.isFallback === true,
+    isReference: row?.isReference === true,
+    isCommitted: row?.isCommitted === true,
 });
 
 export const normalizeCandidateComparison = (value) => {
@@ -185,6 +232,9 @@ export const normalizeCandidateComparison = (value) => {
             evidenceScope: present(similar.evidenceScope) ? String(similar.evidenceScope) : null,
             reasonCodes: asArray(similar.reasonCodes).map(String),
             correlationAvailable: similar.correlationAvailable === true,
+            featureNames: asArray(similar.featureNames).map(String),
+            missingFeatures: asArray(similar.missingFeatures).map(String),
+            normalization: present(similar.normalization) ? String(similar.normalization) : null,
             items: asArray(similar.items).map((item) => ({
                 symbol: present(item?.symbol) ? String(item.symbol) : "UNAVAILABLE",
                 distance: present(item?.distance) ? String(item.distance) : "UNAVAILABLE",
@@ -388,6 +438,7 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
             selectionHistory: null, providerUniverse: null,
             providerResolution: null, selectionExplanationSource: null,
             freshness: { universe: "UNKNOWN", scanner: "UNKNOWN", ranking: "UNKNOWN", mm: "UNKNOWN" },
+            providerContext: null, evaluation: null,
         };
     }
     return {
@@ -421,5 +472,167 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
         selectionExplanationSource: present(status.selectionExplanationSource)
             ? String(status.selectionExplanationSource) : null,
         freshness: status.freshness || {},
+        providerContext: asObject(
+            status.providerContext
+            || status.providerSelection?.accountContext
+            || (status.providerResolution && {
+                ...status.providerResolution,
+                accountContextKey: status.providerResolution.accountContextKey,
+            })
+        ),
+        evaluation: asObject(status.evaluation),
     };
 }
+
+// ---------------------------------------------------------------------------
+// Work FF-03-R1 — presentation selectors
+//
+// Ranking *proximity* (score order), *market similarity* (normalized feature
+// distance) and *fallback candidacy* are three different concepts and are never
+// merged into one list.
+// ---------------------------------------------------------------------------
+
+export const NEARBY_CANDIDATE_LIMIT = 4;
+
+export const ANCHOR_ROLE_LABELS = Object.freeze({
+    COMMITTED_INSTRUMENT: { en: "COMMITTED INSTRUMENT", ja: "確定銘柄" },
+    PREVIEW_CANDIDATE: { en: "PREVIEW CANDIDATE — NOT COMMITTED", ja: "プレビュー候補 — 未確定" },
+    SELECTED: { en: "COMMITTED INSTRUMENT", ja: "確定銘柄" },
+    FALLBACK_SELECTED: { en: "FALLBACK INSTRUMENT", ja: "次候補として確定" },
+    MARKET_TOP: { en: "MARKET TOP — NOT COMMITTED", ja: "市場最上位 — 未確定" },
+    NONE: { en: "NO REFERENCE", ja: "参照なし" },
+});
+
+export const anchorRoleLabel = (role) => {
+    const entry = ANCHOR_ROLE_LABELS[String(role || "NONE").toUpperCase()];
+    return entry ? `${entry.en} / ${entry.ja}` : "NO REFERENCE / 参照なし";
+};
+
+export const isCommittedAnchor = (role) => (
+    ["COMMITTED_INSTRUMENT", "SELECTED", "FALLBACK_SELECTED"].includes(String(role || "").toUpperCase())
+);
+
+/**
+ * Reference candidate plus neighbouring ranks, bounded to 4 neighbours.
+ *
+ * Rank 1 is the preferred reference. When the reference is not rank 1 the
+ * comparison keeps up to two higher-ranked and two lower-ranked neighbours so
+ * the operator always sees what beat it and what is closest behind it.
+ */
+export function buildNearbyCandidates(comparison, limit = NEARBY_CANDIDATE_LIMIT) {
+    if (!comparison) return { reference: null, neighbours: [], total: 0, truncated: false };
+    const rows = Array.isArray(comparison.rows) ? comparison.rows : [];
+    const reference = rows.find((row) => row.isReference)
+        || rows.find((row) => row.symbol === comparison.anchorSymbol)
+        || rows.find((row) => row.rank === 1)
+        || null;
+    if (!reference) return { reference: null, neighbours: [], total: rows.length, truncated: false };
+    const index = rows.indexOf(reference);
+    const others = rows.filter((row) => row !== reference);
+    const othersIndex = Math.max(0, Math.min(index, others.length));
+    const before = others.slice(Math.max(0, othersIndex - 2), othersIndex);
+    const after = others.slice(othersIndex, othersIndex + Math.max(0, limit - before.length));
+    const neighbours = [...before, ...after].slice(0, limit);
+    return {
+        reference,
+        neighbours,
+        total: rows.length,
+        truncated: Boolean(comparison.truncated),
+    };
+}
+
+/**
+ * Rejected-instrument summary.
+ *
+ * Hundreds of rejected instruments are never rendered as cards: the operator
+ * gets the count plus an aggregated reason summary, and the individual list is
+ * only materialised inside a nested collapsed section.
+ */
+export function summarizeRejections(model) {
+    const comparison = model?.candidateComparison;
+    const execution = model?.executionEligibility || {};
+    const explanation = model?.selectionExplanation;
+    const rows = Array.isArray(comparison?.rows) ? comparison.rows : [];
+    const rejectedRows = rows.filter((row) => (
+        row.marketEligible === false
+        || row.executionEligible === false
+        || row.status === "MARKET_INELIGIBLE"
+        || row.status === "EXECUTION_INELIGIBLE"
+    ));
+    const counts = new Map();
+    for (const row of rejectedRows) {
+        for (const code of row.reasonCodes || []) {
+            counts.set(code, (counts.get(code) || 0) + 1);
+        }
+    }
+    const reasonSummary = [...counts.entries()]
+        .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+        .map(([code, count]) => ({ code, count }));
+    const declaredRejected = typeof execution.marketRejectedCount === "number"
+        ? execution.marketRejectedCount
+        : null;
+    return {
+        // The comparison is bounded, so the declared scanner total is the
+        // authoritative count when it exists; otherwise the visible count.
+        total: declaredRejected ?? rejectedRows.length,
+        visible: rejectedRows.length,
+        reasonSummary,
+        reasonCodes: asArray(explanation?.rejectionReasons).map(String),
+        items: rejectedRows,
+        listTruncated: Boolean(comparison?.truncated),
+    };
+}
+
+/**
+ * Evidence generation consistency.
+ *
+ * Every fact on the card must belong to one evaluation. When the sources
+ * disagree the card says so instead of presenting a false coherent result.
+ */
+export function evaluateEvidenceConsistency(model) {
+    if (!model || model.availability !== "AVAILABLE") {
+        return { consistent: null, generationId: null, evaluatedAt: null, sources: [], drift: [] };
+    }
+    const scope = model.evaluationScope || {};
+    const explanation = model.selectionExplanation;
+    const comparison = model.candidateComparison;
+    const provider = model.providerSelection;
+    const providerContext = model.providerContext;
+    const sources = [
+        { key: "SCANNER", evaluatedAt: scope.scannerEvaluatedAt ?? model.scanner?.evaluatedAt ?? null, cycleId: scope.scannerCycleId ?? null },
+        { key: "RANKING", evaluatedAt: scope.rankingEvaluatedAt ?? model.ranking?.evaluatedAt ?? null, cycleId: scope.rankingCycleId ?? null },
+        { key: "SELECTION", evaluatedAt: scope.evaluatedAt ?? provider?.evaluatedAt ?? null, cycleId: null },
+        { key: "EXPLANATION", evaluatedAt: explanation?.evaluatedAt ?? null, cycleId: explanation?.evaluationId ?? null },
+        { key: "COMPARISON", evaluatedAt: comparison?.evaluatedAt ?? null, cycleId: null },
+        { key: "CAPITAL", evaluatedAt: model.capitalEligibility?.evaluatedAt ?? null, cycleId: null },
+    ].filter((item) => present(item.evaluatedAt) || present(item.cycleId));
+    const accountKeys = [
+        providerContext?.accountContextKey,
+        scope.accountContextKey,
+        provider?.accountContext?.accountContextKey,
+    ].filter((value) => present(value));
+    const uniqueAccountKeys = [...new Set(accountKeys)];
+    const timestamps = [...new Set(sources.map((item) => item.evaluatedAt).filter((value) => present(value)))];
+    const drift = [];
+    if (timestamps.length > 1) drift.push("EVALUATION_TIMESTAMP_DRIFT");
+    if (uniqueAccountKeys.length > 1) drift.push("ACCOUNT_CONTEXT_DRIFT");
+    const generationId = explanation?.evaluationId
+        || scope.auditEventId
+        || (timestamps.length === 1 ? `GEN:${timestamps[0]}` : null);
+    return {
+        consistent: drift.length === 0 ? true : (sources.length <= 1 ? null : false),
+        generationId: present(generationId) ? String(generationId) : null,
+        evaluatedAt: timestamps.length === 1 ? timestamps[0] : (timestamps[0] || null),
+        accountContextKey: uniqueAccountKeys.length === 1 ? uniqueAccountKeys[0] : null,
+        sources,
+        drift,
+    };
+}
+
+// Japanese/English labels for account-context identity sources.
+export const IDENTITY_SOURCE_LABELS = Object.freeze({
+    REGISTRY: "REGISTERED ACCOUNT / 登録済み口座",
+    PAPER_RUNTIME_CONTEXT: "PAPER RUNTIME ACCOUNT / ペーパー実行口座",
+    RUNTIME_ACCOUNT_CONTEXT: "RUNTIME ACCOUNT / 実行中口座",
+    UNAVAILABLE: "UNRESOLVED / 未解決",
+});

@@ -5854,42 +5854,105 @@ class BotManager:
         return state
 
     def _ff03_venue_selection_context(self, *, live, capital, paper_mode):
-        """Read-only Work FF-03 venue context for the selection card.
+        """Read-only Work FF-03 selection context for the selection card.
 
-        This reports what the runtime actually observed about its *venue*: it
-        is not a provider account resolution.  No immutable account identity is
-        bound to the read-only runtime, so a provider selection is deliberately
-        left ``UNAVAILABLE`` with ``ACCOUNT_IDENTITY_UNAVAILABLE`` instead of
-        borrowing a KuCoin assumption.  Universe counts are real observations
-        (``None`` stays ``None`` and is never coerced to zero).
+        Work FF-03-R1: the card is scoped to the runtime *account context*, not
+        to a registry identity.  The internal PAPER account is authoritative
+        through the Money Management capital contract, so demanding a registry
+        ``acc_`` record for it produced a false ``ACCOUNT_IDENTITY_UNAVAILABLE``
+        blocker on every NORMAL evaluation.  A genuinely unbound runtime still
+        fails closed with ``ACCOUNT_CONTEXT_UNAVAILABLE``.
+
+        Universe counts are real observations (``None`` stays ``None`` and is
+        never coerced to zero).
         """
 
         from backend.auto_market_selection.provider_contract import (
+            CapabilityStatus,
+            IDENTITY_SOURCE_PAPER_RUNTIME,
+            IDENTITY_SOURCE_RUNTIME_ACCOUNT,
+            build_paper_account_context,
+            build_runtime_account_context,
             provider_capability_matrix,
+            resolve_selection_account_context,
         )
 
         counts = live.to_dict() if hasattr(live, "to_dict") else {}
-        reason_codes = ["ACCOUNT_IDENTITY_UNAVAILABLE"]
+        if paper_mode:
+            account_context = build_paper_account_context()
+        else:
+            account_context = build_runtime_account_context()
+        resolution = resolve_selection_account_context(account_context)
+        registration = resolution.registration
+        resolved = resolution.resolved
+        observed_universe = counts.get("universeCount")
+        has_marks = bool(counts.get("tickerEvaluatedAt"))
+        # The official universe is only AVAILABLE when the provider declares it
+        # and this cycle actually observed it.
+        universe_status = (
+            "AVAILABLE"
+            if (
+                resolved
+                and registration is not None
+                and registration.instrument_universe_capability
+                is CapabilityStatus.AVAILABLE
+                and isinstance(observed_universe, int)
+                and observed_universe > 0
+            )
+            else "UNKNOWN"
+        )
+        market_data_status = (
+            "AVAILABLE" if (resolved and has_marks) else "UNKNOWN"
+        )
+        reason_codes = list(resolution.reason_codes)
         return {
-            "status": "UNAVAILABLE",
+            "status": "AVAILABLE" if resolved else "UNAVAILABLE",
             "reasonCodes": reason_codes,
-            "interpretation": "VENUE_READ_ONLY_CONTEXT",
-            "provider": "KUCOIN_FUTURES",
-            "stage": "NORMAL",
-            "accountId": None,
-            "accountType": None,
+            "interpretation": (
+                "RUNTIME_ACCOUNT_CONTEXT" if resolved else "UNBOUND_RUNTIME_CONTEXT"
+            ),
+            "provider": resolution.provider_id,
+            "providerDisplayName": (
+                registration.display_name if registration is not None else None
+            ),
+            "stage": account_context.stage,
+            "accountId": account_context.account_id,
+            "accountType": account_context.account_type.value,
+            "accountContext": account_context.to_dict(),
+            "identitySource": account_context.identity_source,
+            "identitySourceLabel": (
+                "PAPER_RUNTIME_CONTEXT"
+                if account_context.identity_source == IDENTITY_SOURCE_PAPER_RUNTIME
+                else "RUNTIME_ACCOUNT_CONTEXT"
+                if account_context.identity_source == IDENTITY_SOURCE_RUNTIME_ACCOUNT
+                else "UNRESOLVED"
+            ),
             "selectedSymbol": None,
             "selectedRank": None,
             "fallbackApplied": None,
             "universeRevision": None,
-            "completeness": "UNKNOWN",
-            "marketDataVenue": "KUCOIN_FUTURES_PUBLIC",
-            "marketDataStatus": (
-                "AVAILABLE" if counts.get("tickerEvaluatedAt") else "UNKNOWN"
+            "completeness": (
+                registration.universe_scope.value
+                if registration is not None else "UNKNOWN"
             ),
+            "universeStatus": universe_status,
+            "marketDataVenue": (
+                registration.market_data_venues[0]
+                if registration is not None and registration.market_data_venues
+                else None
+            ),
+            "marketDataVenues": (
+                list(registration.market_data_venues)
+                if registration is not None else []
+            ),
+            "compatibleMarketDataVenues": (
+                list(registration.compatible_market_data_venues)
+                if registration is not None else []
+            ),
+            "marketDataStatus": market_data_status,
             "evaluatedAt": getattr(live, "timestamp", None),
             "counts": {
-                "universeCount": counts.get("universeCount"),
+                "universeCount": observed_universe,
                 "evaluatedCount": counts.get("evaluatedCount"),
                 "marketEligibleCount": counts.get("eligibleCount"),
                 "executionEligibleCount": None,
@@ -5897,8 +5960,17 @@ class BotManager:
                 "capitalSource": getattr(capital, "capital_source", None),
             },
             "providerResolution": {
-                "status": "UNRESOLVED",
+                "status": resolution.status.value,
                 "reasonCodes": reason_codes,
+                "providerId": resolution.provider_id,
+                "accountType": resolution.account_type or None,
+                "stage": resolution.stage or None,
+                "identitySource": account_context.identity_source,
+                "identityVerified": account_context.identity_verified,
+                "accountContextKey": account_context.context_key,
+                "registration": (
+                    registration.to_dict() if registration is not None else None
+                ),
                 "registry": provider_capability_matrix(),
             },
             "propRequired": False,

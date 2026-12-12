@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildAutoMarketSelectionModel, buildAutoMarketSelectionReasons, deriveReselectBlocker, deriveReselectControl, displayAmsValue } from "./autoMarketSelectionModel.js";
+import {
+    buildAutoMarketSelectionModel,
+    buildAutoMarketSelectionReasons,
+    buildNearbyCandidates,
+    deriveReselectBlocker,
+    deriveReselectControl,
+    displayAmsValue,
+    summarizeRejections,
+} from "./autoMarketSelectionModel.js";
 
 test("active symbol never falls back to requested symbol or top candidate", () => {
     const status = { selectionMode: "MANUAL", activeSymbol: "ETHUSDT",
@@ -254,4 +262,196 @@ test("a completed zero-universe evaluation is distinct from missing evidence", (
     assert.equal(model.executionEligibility.evaluatedCount, 0);
     assert.equal(model.executionEligibility.marketEligibleCount, 0);
     assert.equal(model.executionEligibility.candidateListStatus, "EMPTY");
+});
+
+// ---------------------------------------------------------------------------
+// Work FF-03-R1 — evidence projection additions
+// ---------------------------------------------------------------------------
+
+test("the Japanese summary is projected as the primary explanation sentence", () => {
+    const model = buildAutoMarketSelectionModel({
+        selectionExplanation: {
+            subject: "TOP_CANDIDATE_PREVIEW",
+            summary: "BTCUSDT is the highest ranked candidate",
+            summaryJa: "市場ランキング1位の候補は BTCUSDT です。",
+            blockingReasonCodes: ["ACCOUNT_IDENTITY_UNAVAILABLE"],
+        },
+    });
+    assert.equal(model.selectionExplanation.summaryJa, "市場ランキング1位の候補は BTCUSDT です。");
+    assert.deepEqual(model.selectionExplanation.blockingReasonCodes,
+        ["ACCOUNT_IDENTITY_UNAVAILABLE"]);
+    assert.equal(model.selectionExplanation.summary,
+        "BTCUSDT is the highest ranked candidate");
+});
+
+test("a nested levels.summaryJa is still projected (contract compatibility)", () => {
+    const model = buildAutoMarketSelectionModel({
+        selectionExplanation: { levels: { summaryJa: "選定理由の日本語文です。" } },
+    });
+    assert.equal(model.selectionExplanation.summaryJa, "選定理由の日本語文です。");
+});
+
+test("comparison rows keep reference and committed roles distinct", () => {
+    const model = buildAutoMarketSelectionModel({
+        candidateComparison: {
+            anchorSymbol: "BTCUSDT",
+            anchorRole: "PREVIEW_CANDIDATE",
+            rows: [
+                { symbol: "BTCUSDT", rank: 1, rankingScore: "0.91", isReference: true,
+                  isCommitted: false, selectionStatus: "EXECUTION_ELIGIBLE" },
+                { symbol: "ETHUSDT", rank: 2, rankingScore: "0.90", isReference: false,
+                  isCommitted: false, selectionStatus: "EXECUTION_INELIGIBLE" },
+            ],
+        },
+    });
+    const rows = model.candidateComparison.rows;
+    assert.equal(rows[0].isReference, true);
+    assert.equal(rows[0].isCommitted, false);
+    // A preview candidate is never labelled as a committed selection.
+    assert.notEqual(rows[0].selectionStatus, "SELECTED");
+    assert.equal(rows[1].isReference, false);
+});
+
+test("similar markets carry their feature provenance and gaps", () => {
+    const model = buildAutoMarketSelectionModel({
+        candidateComparison: {
+            anchorSymbol: "BTCUSDT",
+            similarMarkets: {
+                status: "UNAVAILABLE",
+                method: "RANKING_FEATURE_VECTOR_V1",
+                observations: 0,
+                minimumObservations: 5,
+                featureNames: [],
+                missingFeatures: ["spreadScore"],
+                normalization: "MIN_MAX_WITHIN_CYCLE_0_1",
+                reasonCodes: ["SIMILARITY_ANCHOR_FEATURES_INCOMPLETE"],
+            },
+        },
+    });
+    const similar = model.candidateComparison.similarMarkets;
+    assert.deepEqual(similar.missingFeatures, ["spreadScore"]);
+    assert.equal(similar.normalization, "MIN_MAX_WITHIN_CYCLE_0_1");
+    assert.equal(similar.observations, 0);
+    assert.ok(similar.reasonCodes.includes("SIMILARITY_ANCHOR_FEATURES_INCOMPLETE"));
+});
+
+test("nearby candidates are the reference plus at most four neighbours", () => {
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+        symbol: `S${index}USDT`,
+        rank: index + 1,
+        rankingScore: `0.${90 - index}`,
+        selectionStatus: index === 0 ? "EXECUTION_ELIGIBLE" : "EXECUTION_INELIGIBLE",
+        reasonCodes: index === 1 ? ["MIN_NOTIONAL_UNMET"] : [],
+    }));
+    const model = buildAutoMarketSelectionModel({
+        candidateComparison: { anchorSymbol: "S0USDT", rows },
+    });
+    const nearby = buildNearbyCandidates(model.candidateComparison);
+    assert.equal(nearby.reference.symbol, "S0USDT");
+    // Reference plus up to four neighbours — never the whole rejected universe.
+    assert.equal(nearby.neighbours.length, 4);
+    assert.deepEqual(nearby.neighbours.map((row) => row.symbol),
+        ["S1USDT", "S2USDT", "S3USDT", "S4USDT"]);
+    assert.equal(nearby.total, 12);
+    assert.equal(nearby.truncated, false);
+});
+
+test("rejection summaries count codes instead of listing every instrument", () => {
+    const model = buildAutoMarketSelectionModel({
+        candidateComparison: {
+            anchorSymbol: "BTCUSDT",
+            rows: [
+                { symbol: "BTCUSDT", rank: 1, selectionStatus: "EXECUTION_ELIGIBLE" },
+                { symbol: "AUSDT", rank: 2, selectionStatus: "EXECUTION_INELIGIBLE",
+                  reasonCodes: ["MIN_NOTIONAL_UNMET"] },
+                { symbol: "BUSDT", rank: 3, selectionStatus: "EXECUTION_INELIGIBLE",
+                  reasonCodes: ["MIN_NOTIONAL_UNMET"] },
+                { symbol: "CUSDT", rank: 4, selectionStatus: "EXECUTION_INELIGIBLE",
+                  reasonCodes: ["LIQUIDITY_INSUFFICIENT"] },
+            ],
+        },
+        executionEligibility: {
+            availability: "AVAILABLE", status: "NO_EXECUTABLE_SYMBOL",
+            marketRejectedCount: 3,
+        },
+    });
+    const summary = summarizeRejections(model);
+    assert.equal(summary.total, 3);
+    assert.equal(summary.visible, 3);
+    const byCode = Object.fromEntries(summary.reasonSummary.map((item) => [item.code, item.count]));
+    assert.equal(byCode.MIN_NOTIONAL_UNMET, 2);
+    assert.equal(byCode.LIQUIDITY_INSUFFICIENT, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Work FF-03-R1 — evidence normalization
+// ---------------------------------------------------------------------------
+
+test("R1: the Japanese summary is projected without losing the English one", () => {
+    const model = buildAutoMarketSelectionModel({
+        selectionExplanation: {
+            summaryJa: "市場ランキング1位の候補は BTCUSDT です。",
+            summary: "BTCUSDT is the highest ranked candidate.",
+            blockingReasonCodes: ["CAPITAL_INELIGIBLE"],
+        },
+    });
+    assert.equal(model.selectionExplanation.summaryJa, "市場ランキング1位の候補は BTCUSDT です。");
+    assert.equal(model.selectionExplanation.summary, "BTCUSDT is the highest ranked candidate.");
+    assert.deepEqual(model.selectionExplanation.blockingReasonCodes, ["CAPITAL_INELIGIBLE"]);
+});
+
+test("R1: nested level-2 summaries are still readable by the card", () => {
+    const model = buildAutoMarketSelectionModel({
+        selectionExplanation: { levels: { summaryJa: "選定はまだ実行されていません。" } },
+    });
+    assert.equal(model.selectionExplanation.summaryJa, "選定はまだ実行されていません。");
+});
+
+test("R1: reference and committed flags stay distinct in the comparison", () => {
+    const model = buildAutoMarketSelectionModel({
+        activeSymbol: "ETHUSDT",
+        candidateComparison: {
+            anchorSymbol: "BTCUSDT",
+            rows: [
+                { symbol: "BTCUSDT", rank: 1, score: "0.9100", scoreDifference: "0.0000",
+                  isReference: true, isCommitted: false, selectionStatus: "EXECUTION_ELIGIBLE" },
+                { symbol: "ETHUSDT", rank: 2, score: "0.9050", scoreDifference: "0.0050",
+                  isReference: false, isCommitted: true, selectionStatus: "SELECTED" },
+            ],
+        },
+    });
+    const rows = model.candidateComparison.rows;
+    assert.equal(rows[0].isReference, true);
+    assert.equal(rows[0].isCommitted, false);
+    assert.equal(rows[1].isCommitted, true);
+});
+
+test("R1: similarity publishes its feature set and missing features", () => {
+    const model = buildAutoMarketSelectionModel({
+        candidateComparison: {
+            similarMarkets: {
+                status: "UNAVAILABLE",
+                featureNames: [],
+                missingFeatures: ["spreadScore"],
+                normalization: "MIN_MAX_WITHIN_CYCLE_0_1",
+                reasonCodes: ["SIMILARITY_ANCHOR_FEATURES_INCOMPLETE"],
+            },
+        },
+    });
+    const similar = model.candidateComparison.similarMarkets;
+    assert.deepEqual(similar.missingFeatures, ["spreadScore"]);
+    assert.equal(similar.normalization, "MIN_MAX_WITHIN_CYCLE_0_1");
+    assert.deepEqual(similar.reasonCodes, ["SIMILARITY_ANCHOR_FEATURES_INCOMPLETE"]);
+});
+
+test("R1: account context identity source is preserved for the UI", () => {
+    const model = buildAutoMarketSelectionModel({
+        providerContext: {
+            accountType: "NORMAL", executionMode: "PAPER", providerId: "KUCOIN_FUTURES",
+            identitySource: "PAPER_RUNTIME", identityVerified: true,
+            accountContextKey: "a".repeat(64),
+        },
+    });
+    assert.equal(model.providerContext.identitySource, "PAPER_RUNTIME");
+    assert.equal(model.providerContext.providerId, "KUCOIN_FUTURES");
 });
