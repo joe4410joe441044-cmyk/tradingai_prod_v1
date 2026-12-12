@@ -14,6 +14,7 @@ from fastapi.middleware.cors import (
 
 import time
 import json
+import os
 
 import backend.runtime.runtime_registry as registry
 
@@ -587,10 +588,18 @@ async def startup_event():
         from backend.prop_trading.paper_profile_runtime import PaperProfileRuntime
         from backend.prop_trading.paper_profile_store import PaperProfileStore
 
-        prop_paper_base_dir = Path("/home/joe4410joe/tradingai_prod_v1.runtime")
+        prop_paper_base_dir = Path(
+            os.environ.get("TRADINGAI_PROP_PAPER_RUNTIME_DIR")
+            or "/home/joe4410joe/tradingai_prod_v1.runtime"
+        )
+        # The profile must outlive a release switch, so it is pinned to the
+        # stable runtime root instead of the versioned release directory.
+        profile_path = os.environ.get(
+            "TRADINGAI_PROP_PAPER_PROFILE_PATH"
+        ) or str(prop_paper_base_dir / "prop_paper_profile.json")
         paper_profile_runtime = PaperProfileRuntime(
             app,
-            store=PaperProfileStore(),
+            store=PaperProfileStore(profile_path),
             engine_provider=lambda: getattr(get_bot_manager(), "engine", None),
             base_dir=prop_paper_base_dir,
         )
