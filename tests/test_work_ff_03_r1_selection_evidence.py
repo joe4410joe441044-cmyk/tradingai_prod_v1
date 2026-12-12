@@ -486,3 +486,50 @@ def test_similarity_counts_the_matches_it_returns():
     assert similar.matched_count == len(similar.items) > 0
     assert "NO_SIMILAR_MARKET_WITHIN_THRESHOLD" not in similar.reason_codes
     assert similar.to_dict()["maximumDistance"] == "0.25"
+
+
+def test_runtime_selection_context_reads_the_capital_authority():
+    """R1-04/R1-12 regression: the venue context must not read absent keys.
+
+    ``LiveReadOnlyObservation.to_dict`` carries no capital fields, so deriving
+    ``account_authority_observed`` from that projection made a live runtime
+    permanently unverified.  The authority object is the evidence source: fresh
+    authority resolves, stale authority fails closed with both evidence codes.
+    """
+
+    from types import SimpleNamespace
+
+    from backend.bot_manager.bot_manager import BotManager
+
+    manager = BotManager.__new__(BotManager)
+    live = SimpleNamespace(to_dict=lambda: {
+        "universeCount": 356,
+        "tickerEvaluatedAt": "2026-12-12T11:52:59Z",
+    })
+
+    fresh = manager._ff03_venue_selection_context(
+        live=live,
+        capital=SimpleNamespace(authority_fresh=True, capital_source="LIVE_ACCOUNT"),
+        paper_mode=False,
+    )
+    assert fresh["status"] == "AVAILABLE"
+    assert fresh["reasonCodes"] == []
+    assert fresh["accountContext"]["identityVerified"] is True
+
+    stale = manager._ff03_venue_selection_context(
+        live=live,
+        capital=SimpleNamespace(authority_fresh=False, capital_source="LIVE_ACCOUNT"),
+        paper_mode=False,
+    )
+    assert stale["status"] == "UNAVAILABLE"
+    assert "RUNTIME_ACCOUNT_AUTHORITY_UNVERIFIED" in stale["reasonCodes"]
+    assert "ACCOUNT_IDENTITY_UNVERIFIED" in stale["reasonCodes"]
+
+    # PAPER keeps its authoritative capital-contract verification.
+    paper = manager._ff03_venue_selection_context(
+        live=live,
+        capital=SimpleNamespace(authority_fresh=True, capital_source="PAPER_ACCOUNT"),
+        paper_mode=True,
+    )
+    assert paper["status"] == "AVAILABLE"
+    assert paper["identitySource"] == "PAPER_RUNTIME_CONTEXT"
