@@ -976,6 +976,36 @@ def test_explanation_subject_distinguishes_preview_candidate():
     assert explanation.subject_symbol == "BLURUSDT"
 
 
+def test_committed_instrument_without_eligibility_evidence_is_not_unknown():
+    """R1-05: commitment and eligibility are separate evidence.
+
+    A committed instrument passed the gates at commit time, so absent eligibility
+    evidence must not read as "unknown" for it.  The same absence for an
+    uncommitted subject *must* read as unknown: this is the branch that decides
+    whether the operator is told the truth about a preview candidate.
+    """
+    ranking = {"evaluatedCandidates": [
+        {"symbol": "BTCUSDT", "rank": 1, "rankingScore": D("0.81")},
+    ], "topCandidate": {"symbol": "BTCUSDT"}}
+
+    committed = build_selection_explanation(
+        {"status": "SELECTED", "selectedSymbol": "BTCUSDT"},
+        ranking=ranking,
+        active_symbol="BTCUSDT",
+    )
+    assert committed.subject is ExplanationSubject.ACTIVE_SELECTED_INSTRUMENT
+    assert "market and execution eligible" in committed.summary
+
+    uncommitted = build_selection_explanation(
+        {"status": "SELECTED", "selectedSymbol": "BTCUSDT"},
+        ranking=ranking,
+        active_symbol=None,
+    )
+    assert uncommitted.subject is ExplanationSubject.TOP_CANDIDATE_PREVIEW
+    assert "execution eligibility unknown" in uncommitted.summary
+    assert "market and execution eligible" not in uncommitted.summary
+
+
 def test_explanation_subject_no_active_selection_reports_real_counts():
     explanation = build_selection_explanation(
         {"status": "NO_EXECUTABLE_SYMBOL", "selectedSymbol": None,

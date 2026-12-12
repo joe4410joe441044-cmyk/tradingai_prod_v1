@@ -356,6 +356,8 @@ test("R1-11 an unavailable account explains the absent nearby comparison", async
     assert.ok(html.includes('data-testid="ams-nearby-empty"'));
     assert.ok(html.includes("NO NEARBY CANDIDATE / 近接候補なし"));
     assert.ok(html.includes("HYRO_SNAPSHOT_UNAVAILABLE"));
-    assert.ok(!html.includes("NEARBY COMPARISON UNAVAILABLE / 近接比較は利用不可")
-        || html.includes("HYRO_SNAPSHOT_UNAVAILABLE"));
+    // The specific blocker must win over the generic "no comparison" text; the
+    // previous disjunction could never fail because its right side was already
+    // asserted above.
+    assert.ok(!html.includes("NEARBY COMPARISON UNAVAILABLE / 近接比較は利用不可"));
 });

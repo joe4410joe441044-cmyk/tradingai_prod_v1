@@ -493,6 +493,16 @@ def test_hyrotrader_prop_rule_block_stops_selection_without_granting_authority()
 # ---------------------------------------------------------------------------
 
 def test_future_non_crypto_provider_selects_through_common_pipeline():
+    """A commodity/index provider with its own identifiers runs the shared engine.
+
+    Scope note (R1-02): this fixture is a non-crypto **NORMAL** account.  The
+    same provider's **PROP** scope is asserted at the resolution layer by
+    ``test_future_provider_resolves_a_prop_account_through_the_common_contract``,
+    because the CC01-owned ``PropProgram`` enum cannot yet name a second PROP
+    programme and therefore cannot construct a non-HyroTrader PROP
+    ``AccountIdentity`` for a full pipeline run.  That is an account-contract
+    dependency, not a selection-engine limitation.
+    """
     account = future_account()
     registry = ProviderRegistry([future_registration()])
     instruments = [

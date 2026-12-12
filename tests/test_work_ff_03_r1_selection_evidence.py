@@ -524,6 +524,13 @@ def test_runtime_selection_context_reads_the_capital_authority():
     assert stale["status"] == "UNAVAILABLE"
     assert "RUNTIME_ACCOUNT_AUTHORITY_UNVERIFIED" in stale["reasonCodes"]
     assert "ACCOUNT_IDENTITY_UNVERIFIED" in stale["reasonCodes"]
+    # R1-12: the fail-closed state is published as evidence, not just as a status
+    # string, so the card can name the blocker and cannot claim a universe or
+    # market data it never observed.
+    assert stale["providerResolution"]["status"] == "ACCOUNT_IDENTITY_UNVERIFIED"
+    assert stale["providerResolution"]["identityVerified"] is False
+    assert stale["universeStatus"] == "UNKNOWN"
+    assert stale["marketDataStatus"] == "UNKNOWN"
 
     # PAPER keeps its authoritative capital-contract verification.
     paper = manager._ff03_venue_selection_context(
@@ -533,3 +540,15 @@ def test_runtime_selection_context_reads_the_capital_authority():
     )
     assert paper["status"] == "AVAILABLE"
     assert paper["identitySource"] == "PAPER_RUNTIME_CONTEXT"
+    assert paper["accountContext"]["identityVerified"] is True
+
+    # A PAPER account without the capital contract fails closed with its own
+    # code: a missing authority is never reported as a verified PAPER account.
+    unbacked = manager._ff03_venue_selection_context(
+        live=live,
+        capital=SimpleNamespace(authority_fresh=False, capital_source=None),
+        paper_mode=True,
+    )
+    assert unbacked["status"] == "UNAVAILABLE"
+    assert "PAPER_CAPITAL_AUTHORITY_UNVERIFIED" in unbacked["reasonCodes"]
+    assert unbacked["accountContext"]["identityVerified"] is False

@@ -98,6 +98,26 @@ test("provider hook rejects late responses after switching, unmounting and remou
         await flush();
         // A late response after unmount must never reach the card.
         assert.notEqual(render().status.activeSymbol, "AFTER_UNMOUNT");
+
+        // R1-10: a PROP provider that is not HyroTrader is displayed as itself.
+        // The registry entry wins; without one the evidence's own display name
+        // is used rather than the HyroTrader account-mode default.
+        normal.providerResolution.registry.providers.push({
+            providerId: "FUTUREPROP", displayName: "Future PROP",
+            executionVenues: ["FUTUREPROP_MCP"],
+        });
+        // Re-enter PROP so a fresh observation is requested for the new provider.
+        harness.operator.accountMode = "KUCOIN"; render();
+        harness.operator.accountMode = "HYRO"; render(); await flush();
+        pending[3].resolve({
+            ok: true,
+            snapshot: { status: { activeSymbol: "FUTURE_ACTIVE", providerSelection: { provider: "FUTUREPROP" } } },
+        });
+        await flush();
+        const futureProp = render();
+        assert.equal(futureProp.providerLabel, "Future PROP");
+        assert.equal(futureProp.accountContextLabel, "PROP / Future PROP");
+
         harness.operator.enabled = false;
         assert.equal(render().status, normal);
     } finally { cleanup?.(); delete globalThis.__ff02HookHarness; }

@@ -32,6 +32,36 @@ export const SELECTION_REASON_LABELS = Object.freeze({
         ja: "口座識別が未解決",
         sentence: "口座識別が未解決のため、銘柄は確定していません。",
     },
+    // R1-04/R1-12: an account context exists but its authority was not verified.
+    // The engine fails closed; these labels make that fail-closed state legible
+    // instead of showing a raw code.
+    ACCOUNT_IDENTITY_UNVERIFIED: {
+        en: "ACCOUNT IDENTITY UNVERIFIED",
+        ja: "口座識別が未確認",
+        sentence: "口座識別が確認できていないため、銘柄は確定していません。",
+    },
+    RUNTIME_ACCOUNT_AUTHORITY_UNVERIFIED: {
+        en: "RUNTIME CAPITAL AUTHORITY UNVERIFIED",
+        ja: "実行口座の資金権限が未確認",
+        sentence: "実行口座の資金権限が未確認のため、資金適格性を確定できません。",
+    },
+    PAPER_CAPITAL_AUTHORITY_UNVERIFIED: {
+        en: "PAPER CAPITAL AUTHORITY UNVERIFIED",
+        ja: "ペーパー口座の資金権限が未確認",
+        sentence: "ペーパー口座の資金権限が未確認のため、資金適格性を確定できません。",
+    },
+    // Provider official-universe reads that failed; the evidence names the state
+    // rather than implying an empty market.
+    UNIVERSE_READ_FAILED: {
+        en: "OFFICIAL UNIVERSE READ FAILED",
+        ja: "公式銘柄ユニバースの取得に失敗",
+        sentence: "公式銘柄ユニバースの取得に失敗したため、選定対象を確定できません。",
+    },
+    PROVIDER_WIDE_LIST_NOT_CONFIRMED: {
+        en: "PROVIDER-WIDE INSTRUMENT LIST NOT CONFIRMED",
+        ja: "プロバイダー全体の銘柄リスト未確認",
+        sentence: "プロバイダー全体の銘柄リストが確認できていないため、銘柄を推測しません。",
+    },
     PROVIDER_REGISTRATION_INVALID: {
         en: "PROVIDER REGISTRATION MISSING",
         ja: "プロバイダー登録なし",

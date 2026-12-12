@@ -70,7 +70,8 @@ test("R1-10 the provider name follows the supplied account context", async () =>
     const html = await renderNotice({ providerLabel: "FutureProp", executionVenue: "FUTUREPROP_MCP" });
     assert.ok(html.includes("FutureProp · PROP"));
     assert.ok(html.includes("FUTUREPROP_MCP"));
-    assert.ok(!html.includes("HyroTrader · PROC"));
+    // The supplied label replaces the account-mode default entirely.
+    assert.ok(!html.includes("HyroTrader · PROP"));
     // The default keeps the resolved account-mode provider, never a bare guess.
     const fallback = await renderNotice();
     assert.ok(fallback.includes("HyroTrader · PROP"));

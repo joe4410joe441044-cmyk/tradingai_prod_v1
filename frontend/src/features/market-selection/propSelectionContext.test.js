@@ -115,6 +115,31 @@ test("R1-06/R1-11 the unavailable PROP state explains itself in Japanese", () =>
     assert.match(sentence, /HyroTrader接続で公式銘柄ユニバースを取得すると/);
 });
 
+test("R1-10 the PROP explanation names the resolved provider, not a constant", () => {
+    const sentence = buildPropUnavailableSummaryJa([
+        "HYRO_SNAPSHOT_UNAVAILABLE",
+        "OFFICIAL_UNIVERSE_UNAVAILABLE",
+    ], "FutureProp");
+    assert.match(sentence, /FuturePropのPROP口座では/);
+    assert.match(sentence, /FutureProp接続で公式銘柄ユニバースを取得すると/);
+    assert.ok(!sentence.includes("HyroTrader"));
+});
+
+test("R1-10 the unavailable status carries the supplied account-context provider", () => {
+    const status = buildPropUnavailableStatus({
+        registration,
+        providerLabel: "FutureProp",
+        accountContext: { providerId: "FUTUREPROP", executionVenue: "FUTUREPROP_MCP" },
+    });
+    assert.equal(status.providerSelection.provider, "FUTUREPROP");
+    assert.equal(status.providerUniverse.provider, "FUTUREPROP");
+    assert.equal(status.providerResolution.providerId, "FUTUREPROP");
+
+    // Without an account context the account-mode default still applies.
+    const fallback = buildPropUnavailableStatus({ registration });
+    assert.equal(fallback.providerSelection.provider, PROP_PROVIDER_ID);
+});
+
 test("the PROP explanation never claims a market fact", () => {
     const sentence = buildPropUnavailableSummaryJa(["CAPITAL_AUTHORITY_UNAVAILABLE"], "HyroTrader");
     assert.match(sentence, /資金権限/);

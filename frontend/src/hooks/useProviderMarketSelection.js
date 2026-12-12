@@ -17,6 +17,9 @@ import {
 // capability matrix is the authority for its display name.
 const KUCOIN_PROVIDER_ID = "KUCOIN_FUTURES";
 
+// Contract default for a PROP account whose registration cannot be resolved.
+const PROP_DEFAULT_EXECUTION_VENUE = "HYRO_MCP";
+
 const EMPTY_PROP_STATE = Object.freeze({
     phase: "IDLE",
     status: null,
@@ -60,16 +63,38 @@ export function useProviderMarketSelection(normalStatus = null) {
     // for NORMAL and PROP alike.  The capability registration is authoritative
     // when it resolves; the static account-mode label is only the fallback for
     // an unregistered provider.
+    //
+    // PROP is not assumed to be HyroTrader: a PROP selection report that names
+    // its own provider wins, and the registered capabilities supply the venue.
+    // ``PROP_PROVIDER_ID`` is the account-mode default only.
+    const propEvidenceProvider = propState.status?.providerSelection?.provider
+        || propState.status?.providerResolution?.providerId
+        || null;
     const providerId = isProp
-        ? PROP_PROVIDER_ID
+        ? String(propEvidenceProvider || PROP_PROVIDER_ID).trim().toUpperCase()
         : (normalStatus?.providerResolution?.provider
             || normalStatus?.providerSelection?.provider
             || KUCOIN_PROVIDER_ID);
     const registration = findProviderRegistration(registry, providerId);
+    // Precedence: the resolved capability registration, then the provider name
+    // carried by the account's own selection evidence, then the account-mode
+    // label.  A PROP account never inherits another provider's brand.
+    const propEvidenceLabel = propState.status?.providerSelection?.providerDisplayName
+        || propState.status?.providerUniverse?.providerDisplayName
+        || null;
     const providerLabel = (typeof registration?.displayName === "string" && registration.displayName.trim())
         ? registration.displayName.trim()
-        : context.providerLabel;
+        : (typeof propEvidenceLabel === "string" && propEvidenceLabel.trim()
+            ? propEvidenceLabel.trim()
+            : context.providerLabel);
     const accountContextLabel = `${context.mode} / ${providerLabel}`;
+    // The execution venue comes from the account context evidence itself.  It is
+    // never taken from registration order (a registration may declare several
+    // venues, and the first is not this account's venue), and the provider is
+    // never assumed to be a particular brand.
+    const executionVenue = propState.status?.providerSelection?.accountContext?.executionVenue
+        || propState.status?.providerContext?.executionVenue
+        || PROP_DEFAULT_EXECUTION_VENUE;
 
     useEffect(() => {
         generation.current += 1;
@@ -142,11 +167,11 @@ export function useProviderMarketSelection(normalStatus = null) {
         snapshotReason: propState.error,
         accountContext: {
             accountType: "PROP",
-            providerId: "HYROTRADER",
+            providerId,
             identitySource: "UNAVAILABLE",
             identityVerified: false,
             executionMode: "EXTERNAL_SIMULATION",
-            executionVenue: "HYRO_MCP",
+            executionVenue,
         },
     });
 

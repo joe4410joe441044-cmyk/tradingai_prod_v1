@@ -83,6 +83,10 @@ export function buildPropUnavailableStatus({
     reasonCodes = [],
     snapshotReason = null,
 } = {}) {
+    // R1-10: the provider identity follows the supplied account context when it
+    // carries one.  The static constant is only the last-resort default, so a
+    // future PROP provider never inherits HyroTrader's identity.
+    const providerId = String(accountContext?.providerId || PROP_PROVIDER_ID).trim().toUpperCase();
     const blocking = [...new Set([...reasonCodes.filter(Boolean), ...derivePropBlockingReasons(registration)])];
     const providerBlocking = [...new Set([
         ...blocking,
@@ -135,7 +139,7 @@ export function buildPropUnavailableStatus({
         switch: { state: "UNAVAILABLE", reasonCodes: [], committedSymbol: null },
         reasons: providerBlocking,
         providerSelection: {
-            provider: PROP_PROVIDER_ID,
+            provider: providerId,
             providerDisplayName: providerLabel,
             stage: "PROP",
             accountType: PROP_ACCOUNT_TYPE,
@@ -171,7 +175,7 @@ export function buildPropUnavailableStatus({
         candidateComparison: null,
         selectionHistory: null,
         providerUniverse: {
-            provider: PROP_PROVIDER_ID,
+            provider: providerId,
             scope: registration?.universeScope || "UNKNOWN",
             instrumentCount: null,
             marketDataVenue: (registration?.marketDataVenues || [])[0] || null,
@@ -181,7 +185,7 @@ export function buildPropUnavailableStatus({
         providerResolution: {
             status: registration ? "RESOLVED" : "UNREGISTERED",
             reasonCodes: registration ? [] : [REASON.PROVIDER],
-            providerId: PROP_PROVIDER_ID,
+            providerId,
             accountType: PROP_ACCOUNT_TYPE,
             identitySource: accountContext?.identitySource || "UNAVAILABLE",
         },
@@ -212,8 +216,10 @@ export function buildPropUnavailableSummaryJa(reasonCodes = [], providerLabel = 
     const sentence = primaryReasonSentenceJa(codes)
         || "選定に必要な証跡が揃っていないため、PROPの市場選定はまだ実行できません。";
     const head = `${providerLabel}のPROP口座では、まだ市場選定を実行できません。`;
+    // R1-10: the next step names the *resolved* provider, never a hardcoded
+    // venue.  A future PROP provider gets its own sentence from its own label.
     const next = codes.some((code) => UNIVERSE_CODES.has(code))
-        ? "HyroTrader接続で公式銘柄ユニバースを取得すると、選定対象が表示されます。"
+        ? `${providerLabel}接続で公式銘柄ユニバースを取得すると、選定対象が表示されます。`
         : "証跡が揃うと選定対象が表示されます。";
     return `${head}${sentence}${next}`;
 }
