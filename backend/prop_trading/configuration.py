@@ -317,6 +317,136 @@ class PropConfigurationError(ValueError):
         }
 
 
+OFFICIAL_CONTRACT_VERIFICATION_CONFIRMATION = "RECORD_OFFICIAL_CONTRACT_VERIFICATION"
+OFFICIAL_CONTRACT_VERIFICATION_SCHEMA_VERSION = (
+    "tradingai-prop-contract-verification-evidence/v1"
+)
+ODD_EVIDENCE_FIELDS = frozenset(
+    {
+        "sourceKind",
+        "sourceReference",
+        "documentSha256",
+        "observedAt",
+        "verifiedBy",
+        "confirmation",
+    }
+)
+
+
+class ContractVerificationEvidenceError(ValueError):
+    """Refusal to record an official contract verification, with a safe code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.safe_code = code
+        self.message = message
+
+
+def validate_contract_verification_evidence(
+    evidence: Any,
+    *,
+    now: datetime,
+    max_age_days: int = 365,
+) -> Dict[str, str]:
+    """Validate the document that authorises a VERIFIED contract revision.
+
+    Nothing here is inferred: the operator (or an offline import step) must
+    present an explicit evidence record naming the official document, its
+    SHA256, and who read it.  A record that is malformed, incomplete, in the
+    future, or older than ``max_age_days`` is refused rather than repaired.
+    """
+
+    if not isinstance(evidence, Mapping):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "evidence must be an object",
+        )
+    if set(evidence) != ODD_EVIDENCE_FIELDS:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "evidence must carry exactly the documented fields",
+        )
+    if evidence.get("confirmation") != OFFICIAL_CONTRACT_VERIFICATION_CONFIRMATION:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_CONFIRMATION_REQUIRED",
+            "an explicit confirmation token is required",
+        )
+    if evidence.get("sourceKind") != "OFFICIAL_DOCUMENT":
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_SOURCE_REQUIRED",
+            "only an official document may verify a contract",
+        )
+    reference = evidence.get("sourceReference")
+    if (
+        not isinstance(reference, str)
+        or not reference.strip()
+        or len(reference) > 500
+        or any(character.isspace() for character in reference.strip())
+    ):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "sourceReference must be a single non-empty reference",
+        )
+    digest = evidence.get("documentSha256")
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "documentSha256 must be a lowercase SHA256 hex digest",
+        )
+    verifier = evidence.get("verifiedBy")
+    if (
+        not isinstance(verifier, str)
+        or not verifier.strip()
+        or len(verifier) > 200
+    ):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "verifiedBy must name the verification owner",
+        )
+    observed_text = evidence.get("observedAt")
+    if not isinstance(observed_text, str):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "observedAt must be an ISO-8601 timestamp",
+        )
+    try:
+        observed = datetime.fromisoformat(observed_text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "observedAt must be an ISO-8601 timestamp",
+        ) from exc
+    if observed.tzinfo is None or observed.utcoffset() is None:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "observedAt must carry an offset",
+        )
+    observed = observed.astimezone(timezone.utc)
+    moment = _utc(now)
+    if observed > moment:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_FROM_FUTURE",
+            "observedAt is in the future",
+        )
+    if (moment - observed).days > max_age_days:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_STALE",
+            "observedAt is older than the accepted window",
+        )
+    return {
+        "sourceKind": "OFFICIAL_DOCUMENT",
+        "sourceReference": reference.strip(),
+        "documentSha256": digest,
+        "observedAt": observed.isoformat().replace("+00:00", "Z"),
+        "verifiedBy": verifier.strip(),
+        "confirmation": OFFICIAL_CONTRACT_VERIFICATION_CONFIRMATION,
+    }
+
+
 def provider_ids():
     return tuple(_PROVIDER_CATALOG)
 

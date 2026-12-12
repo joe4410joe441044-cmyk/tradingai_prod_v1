@@ -16,18 +16,23 @@ import stat as stat_module
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any, Dict, Iterator, Mapping, Optional, Tuple
 
 from .configuration import (
+    OFFICIAL_CONTRACT_VERIFICATION_SCHEMA_VERSION,
     PROP_CONFIGURATION_STORE_SCHEMA_VERSION,
+    ContractVerificationStatus,
+    ContractVerificationEvidenceError,
     PropConfiguration,
     configuration_key,
     normalize_account_id,
     build_saved_configuration,
+    validate_contract_rules,
+    validate_contract_verification_evidence,
 )
 
 
@@ -381,3 +386,106 @@ class PropConfigurationStore:
             updated[key] = saved
             self._write(updated)
             return saved
+
+    # ------------------------------------------------- official verification
+    @property
+    def evidence_path(self) -> Path:
+        return self._path.with_name(
+            f"{self._path.stem}.contract_verification_evidence.json"
+        )
+
+    def record_official_contract_verification(
+        self,
+        *,
+        provider_id: str,
+        challenge_id: str,
+        phase_id: str,
+        account_id: Any,
+        expected_revision: int,
+        contract_rules: Any,
+        evidence: Any,
+        max_age_days: int = 365,
+    ) -> PropConfiguration:
+        """Promote a saved revision to VERIFIED against an official document.
+
+        This is the only path that can mark a contract verified, and it never
+        changes the rules: the caller must present the *same* rules that are
+        already saved, plus an official-document evidence record.  A rule edit
+        under the guise of verification is refused, the promotion is a new
+        revision (so an applied runtime observes a revision change), and the
+        evidence is kept beside the store for audit.
+        """
+
+        if (
+            not isinstance(expected_revision, int)
+            or isinstance(expected_revision, bool)
+            or expected_revision < 0
+        ):
+            raise ValueError("expectedRevision must be a non-negative integer")
+        if (
+            not isinstance(max_age_days, int)
+            or isinstance(max_age_days, bool)
+            or max_age_days <= 0
+        ):
+            raise ValueError("max_age_days must be a positive integer")
+        with self._lock, self._cross_process_lock():
+            configurations = self._read_envelope()
+            key = configuration_key(
+                provider_id,
+                challenge_id,
+                phase_id,
+                normalize_account_id(account_id),
+            )
+            current = configurations.get(key)
+            if current is None:
+                raise ContractVerificationEvidenceError(
+                    "PROP_CONTRACT_VERIFICATION_CONFIGURATION_MISSING",
+                    "no saved configuration exists for this key",
+                )
+            if expected_revision != current.configuration_revision:
+                raise PropConfigurationConflictError(current.configuration_revision)
+            validated_rules = validate_contract_rules(
+                contract_rules,
+                provider_id=provider_id,
+                challenge_id=challenge_id,
+                phase_id=phase_id,
+            )
+            if validated_rules != current.contract_rules:
+                raise ContractVerificationEvidenceError(
+                    "PROP_CONTRACT_VERIFICATION_RULES_MISMATCH",
+                    "verification must not change the saved contract rules",
+                )
+            now = self._now()
+            recorded = validate_contract_verification_evidence(
+                evidence, now=now, max_age_days=max_age_days
+            )
+            verified = replace(
+                current,
+                configuration_revision=current.configuration_revision + 1,
+                configuration_status="VALIDATED",
+                contract_rules=validated_rules,
+                contract_verification_status=(
+                    ContractVerificationStatus.VERIFIED.value
+                ),
+                contract_verified_at=now.isoformat().replace("+00:00", "Z"),
+                updated_at=now,
+            )
+            updated = dict(configurations)
+            updated[key] = verified
+            self._write_evidence(
+                {
+                    "schemaVersion": OFFICIAL_CONTRACT_VERIFICATION_SCHEMA_VERSION,
+                    "configurationKey": key,
+                    "configurationRevision": verified.configuration_revision,
+                    "contractRulesSha256": _digest(validated_rules),
+                    "verifiedAt": now.isoformat().replace("+00:00", "Z"),
+                    "evidence": dict(recorded),
+                    "grantsExecutionAuthority": False,
+                }
+            )
+            self._write(updated)
+            return verified
+
+    def _write_evidence(self, record: Mapping[str, Any]) -> None:
+        payload = _canonical(record)
+        _atomic_write(self.evidence_path, payload)
