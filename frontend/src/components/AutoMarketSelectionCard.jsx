@@ -782,6 +782,28 @@ export default function AutoMarketSelectionCard({
                                 <Field label={bi("METHOD", "手法")} value={similarMarkets?.method} wrap />
                                 <Field label={bi("OBSERVATIONS", "観測数")} value={`${displayAmsValue(similarMarkets?.observations)} / ${displayAmsValue(similarMarkets?.minimumObservations)}`} wrap />
                                 <Field label={bi("EVIDENCE SCOPE", "評価範囲")} value={similarMarkets?.evidenceScope} wrap />
+                                {similarMarkets?.featureNames?.length > 0 && (
+                                    <Field
+                                        label={bi("FEATURE SET", "特徴量セット")}
+                                        value={similarMarkets.featureNames.join(" · ")}
+                                        wrap
+                                    />
+                                )}
+                                {similarMarkets?.missingFeatures?.length > 0 && (
+                                    <Field
+                                        label={bi("MISSING FEATURES", "不足特徴量")}
+                                        value={similarMarkets.missingFeatures.join(" · ")}
+                                        className="status-warning"
+                                        wrap
+                                    />
+                                )}
+                                {similarMarkets?.normalization && (
+                                    <Field
+                                        label={bi("NORMALIZATION", "正規化")}
+                                        value={similarMarkets.normalization}
+                                        wrap
+                                    />
+                                )}
                                 <Field
                                     label={bi("RETURN CORRELATION", "リターン相関")}
                                     value={similarMarkets?.correlationAvailable
@@ -994,7 +1016,11 @@ export default function AutoMarketSelectionCard({
                         </div>
                         <p className="ams-provider-note">
                             UNIVERSE_COMPLETENESS=UNKNOWN の場合、0銘柄は「完全に空の適格ユニバース」ではありません。
-                            KuCoin候補やBybit全ユニバースで代替しません。
+                            他プロバイダーの候補や公開取引所の全銘柄で、公式銘柄ユニバースを代替しません。
+                            {" / "}
+                            An UNKNOWN universe completeness never means a verified empty eligible
+                            universe, and another provider's candidates or a public exchange's full
+                            symbol list never substitute for the official instrument universe.
                         </p>
                     </Accordion>
                 )}
