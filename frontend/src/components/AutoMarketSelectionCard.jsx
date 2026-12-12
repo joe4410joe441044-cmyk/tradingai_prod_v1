@@ -5,8 +5,11 @@ import {
     buildAutoMarketSelectionReasons,
     deriveReselectControl,
     displayAmsValue,
+    evaluateEvidenceConsistency,
     executionCandidateListStatus,
     executionCountLabel,
+    buildNearbyCandidates,
+    anchorRoleLabel,
     formatCapital,
     formatScore,
     formatSignedDelta,
@@ -317,18 +320,23 @@ export default function AutoMarketSelectionCard({
         : null);
     const comparisonRows = comparison?.rows || [];
     // R1-07/R1-10: the operator compares the reference candidate with at most
-    // four neighbours without expanding anything.  This compact strip is a
-    // summary of the ranking order; the RANKING section keeps the detailed
-    // table with reason codes and the truncated-count evidence.
-    const compactNearbyRows = comparisonRows.slice(0, 5);
-    const anchorRoleLabel = (() => {
-        const role = String(comparison?.anchorRole || "").toUpperCase();
-        if (role === "PREVIEW_CANDIDATE") return bi("PREVIEW — NOT COMMITTED", "プレビュー・未確定");
-        if (role === "COMMITTED_ACTIVE") return bi("COMMITTED", "確定");
-        return role || null;
-    })();
+    // four neighbours without expanding anything.  The reference is always
+    // included even when it is not rank 1 (higher-ranked and lower-ranked
+    // neighbours are kept), and the detailed table with reason codes plus the
+    // truncated-count evidence stays in the RANKING section.
+    const nearby = buildNearbyCandidates(comparison, 4);
+    const compactNearbyRows = nearby.reference
+        ? [nearby.reference, ...nearby.neighbours]
+        : comparisonRows.slice(0, 5);
+    const nearbyAnchorLabel = nearby.reference
+        ? anchorRoleLabel(comparison?.anchorRole)
+        : null;
     const similarMarkets = comparison?.similarMarkets || null;
     const fallbackCandidates = comparison?.fallbackCandidates || [];
+    // R1-12: every presented fact must belong to one evaluation generation. The
+    // card reports drift instead of presenting a false coherent result.
+    const evidenceConsistency = evaluateEvidenceConsistency(model);
+    const consistencyDrift = evidenceConsistency.drift || [];
     const historyEvents = selectionHistory?.events || [];
     const universeCountLabel = (value) => (present(value) ? String(value) : "UNAVAILABLE");
 
@@ -436,7 +444,7 @@ export default function AutoMarketSelectionCard({
                         {present(comparison?.anchorSymbol) && (
                             <span className="ams-nearby-anchor" data-testid="ams-nearby-anchor">
                                 {`${bi("REFERENCE", "基準")}: ${comparison.anchorSymbol}`}
-                                {anchorRoleLabel ? ` · ${anchorRoleLabel}` : ""}
+                                {nearbyAnchorLabel ? ` · ${nearbyAnchorLabel}` : ""}
                                 {present(comparison?.totalCandidates)
                                     ? ` · ${displayAmsValue(comparison.returned)} / ${displayAmsValue(comparison.totalCandidates)}`
                                     : ""}
@@ -444,13 +452,19 @@ export default function AutoMarketSelectionCard({
                         )}
                     </div>
                     {compactNearbyRows.length > 0 ? (
-                        <table className="ams-nearby-table" data-testid="ams-nearby-table">
+                        <table className="ams-nearby-table" data-testid="ams-nearby-table" aria-labelledby="ams-nearby-caption">
+                            <caption id="ams-nearby-caption" className="ams-visually-hidden">
+                                {bi(
+                                    "Reference candidate and up to four nearby ranked candidates",
+                                    "基準候補と最大4件の近接ランキング候補",
+                                )}
+                            </caption>
                             <thead>
                                 <tr>
-                                    <th scope="col">RANK</th>
-                                    <th scope="col">SYMBOL</th>
-                                    <th scope="col">SCORE</th>
-                                    <th scope="col">Δ</th>
+                                    <th scope="col">{bi("RANK", "順位")}</th>
+                                    <th scope="col">{bi("SYMBOL", "銘柄")}</th>
+                                    <th scope="col">{bi("SCORE", "スコア")}</th>
+                                    <th scope="col">{bi("Δ SCORE", "スコア差")}</th>
                                     <th scope="col">{bi("STATUS", "状態")}</th>
                                 </tr>
                             </thead>
@@ -464,7 +478,17 @@ export default function AutoMarketSelectionCard({
                                         <td>{row.symbol}</td>
                                         <td>{formatScore(row.score)}</td>
                                         <td>{row.isReference ? "—" : formatSignedDelta(row.scoreDifference)}</td>
-                                        <td className={statusClass(row.status)}>{row.statusLabel}</td>
+                                        <td className={statusClass(row.status)} data-title={row.reasonCodes?.join(" · ") || undefined}>
+                                            {/* R1-05: the reference row is described by its
+                                                authority role (committed vs preview), never by a
+                                                bare SELECTED label. */}
+                                            {row.isReference
+                                                ? (nearbyAnchorLabel || describeReason(row.status))
+                                                : describeReason(row.status)}
+                                            {!row.isReference && Array.isArray(row.reasonCodes) && row.reasonCodes.length > 0
+                                                ? ` · ${row.reasonCodes.join(" · ")}`
+                                                : ""}
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -473,14 +497,22 @@ export default function AutoMarketSelectionCard({
                         <p className="ams-nearby-empty" data-testid="ams-nearby-empty">
                             {comparison
                                 ? (comparison.reasonCodes?.length
-                                    ? comparison.reasonCodes.join(" · ")
+                                    ? comparison.reasonCodes.map((code) => describeReason(code)).join(" · ")
                                     : bi("NO COMPARABLE CANDIDATE EVIDENCE", "比較可能な候補証跡なし"))
                                 : (blockingReasonCodes.length
-                                    ? `${bi("NO NEARBY CANDIDATE", "近接候補なし")} · ${blockingReasonCodes.join(" · ")}`
+                                    ? `${bi("NO NEARBY CANDIDATE", "近接候補なし")} · ${blockingReasonCodes.map((code) => describeReason(code)).join(" · ")}`
                                     : bi("NEARBY COMPARISON UNAVAILABLE", "近接比較は利用不可"))}
                         </p>
                     )}
                 </div>
+
+                {consistencyDrift.length > 0 && (
+                    <p className="ams-consistency-drift status-warning" data-testid="ams-evidence-consistency-drift">
+                        {bi("EVIDENCE GENERATION MISMATCH", "証跡世代の不一致")}
+                        {`: ${consistencyDrift.join(" · ")} · `}
+                        {bi("DO NOT READ AS ONE EVALUATION", "単一評価として解釈しないでください")}
+                    </p>
+                )}
 
                 {warnings.length > 0 && (
                     <div className="ams-warnings" data-testid="auto-market-selection-warnings" aria-label="Primary warnings">
@@ -676,7 +708,9 @@ export default function AutoMarketSelectionCard({
                             <Field
                                 label={bi("SELECTED CANDIDATE", "選定候補")}
                                 value={execution.selectedSymbol
-                                    ? `${execution.selectedSymbol}${committedSymbol ? "" : ` · ${bi("PREVIEW — NOT COMMITTED", "プレビュー・未確定")}`}`
+                                    ? `${execution.selectedSymbol}${execution.selectedSymbol === committedSymbol
+                                        ? ""
+                                        : ` · ${bi("PREVIEW — NOT COMMITTED", "プレビュー・未確定")}`}`
                                     : "—"}
                                 wrap
                             />
@@ -1013,6 +1047,21 @@ export default function AutoMarketSelectionCard({
                             {Object.entries(model.freshness).map(([key, value]) => (
                                 <Field key={key} label={FRESHNESS_LABELS[key] ?? key.toUpperCase()} value={value} className={statusClass(value)} wrap />
                             ))}
+                            <Field
+                                label={bi("EVIDENCE GENERATION", "証跡世代")}
+                                value={evidenceConsistency.generationId ?? "UNAVAILABLE"}
+                                wrap
+                            />
+                            <Field
+                                label={bi("EVIDENCE CONSISTENCY", "証跡整合性")}
+                                value={evidenceConsistency.consistent === true
+                                    ? bi("CONSISTENT", "整合")
+                                    : evidenceConsistency.consistent === false
+                                        ? `${bi("INCONSISTENT", "不整合")} · ${consistencyDrift.join(" · ")}`
+                                        : "UNAVAILABLE"}
+                                className={evidenceConsistency.consistent === true ? "status-safe" : evidenceConsistency.consistent === false ? "status-danger" : ""}
+                                wrap
+                            />
                             <Field label={bi("GLOBAL MM STATUS", "グローバルMM状態")} value={capital.status} className={statusClass(capital.status)} wrap />
                             <Field label={bi("ACCOUNT CONTEXT", "口座コンテキスト")} value={accountContext} wrap />
                             <Field label={bi("CAPITAL SOURCE", "資金ソース")} value={capital.capitalSource} wrap />

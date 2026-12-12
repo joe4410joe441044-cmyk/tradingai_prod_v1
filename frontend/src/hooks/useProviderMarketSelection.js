@@ -10,7 +10,12 @@ import {
 import {
     buildPropUnavailableStatus,
     findProviderRegistration,
+    PROP_PROVIDER_ID,
 } from "../features/market-selection/propSelectionContext.js";
+
+// The NORMAL provider id is the registered KuCoin futures provider; the
+// capability matrix is the authority for its display name.
+const KUCOIN_PROVIDER_ID = "KUCOIN_FUTURES";
 
 const EMPTY_PROP_STATE = Object.freeze({
     phase: "IDLE",
@@ -48,18 +53,23 @@ export function useProviderMarketSelection(normalStatus = null) {
     }
     const generation = useRef(0);
 
-    // The backend capability matrix is provider-independent and already part of
-    // the NORMAL payload; PROP reads its own registration from it.
     const registry = normalStatus?.providerResolution?.registry
         || normalStatus?.providerSelection?.providerResolution?.registry
         || null;
-    const registration = findProviderRegistration(registry);
-    // R1-10: the displayed provider name follows the resolved account context.
-    // The capability registration is authoritative when it resolves; the static
-    // account-mode label is only the fallback for an unregistered provider.
+    // R1-10: the displayed provider name follows the resolved account context,
+    // for NORMAL and PROP alike.  The capability registration is authoritative
+    // when it resolves; the static account-mode label is only the fallback for
+    // an unregistered provider.
+    const providerId = isProp
+        ? PROP_PROVIDER_ID
+        : (normalStatus?.providerResolution?.provider
+            || normalStatus?.providerSelection?.provider
+            || KUCOIN_PROVIDER_ID);
+    const registration = findProviderRegistration(registry, providerId);
     const providerLabel = (typeof registration?.displayName === "string" && registration.displayName.trim())
         ? registration.displayName.trim()
         : context.providerLabel;
+    const accountContextLabel = `${context.mode} / ${providerLabel}`;
 
     useEffect(() => {
         generation.current += 1;
@@ -110,6 +120,8 @@ export function useProviderMarketSelection(normalStatus = null) {
         return {
             accountMode,
             ...context,
+            providerLabel,
+            accountContextLabel,
             isProp: false,
             phase: "LIVE",
             loading: false,
@@ -118,7 +130,7 @@ export function useProviderMarketSelection(normalStatus = null) {
             snapshot: null,
             status: normalStatus,
             dataSource: "LIVE_RUNTIME",
-            registration: null,
+            registration,
             propPhase: "IDLE",
         };
     }
@@ -142,6 +154,7 @@ export function useProviderMarketSelection(normalStatus = null) {
         accountMode,
         ...context,
         providerLabel,
+        accountContextLabel,
         isProp: true,
         phase: propState.phase,
         loading: propState.phase === "LOADING",

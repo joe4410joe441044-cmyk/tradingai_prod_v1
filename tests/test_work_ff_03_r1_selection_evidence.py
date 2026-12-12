@@ -148,10 +148,19 @@ def test_runtime_context_is_labelled_as_runtime_not_registry():
     assert context.identity_source == IDENTITY_SOURCE_RUNTIME_ACCOUNT
     assert context.account_id is None
     assert context.resolved is True
-    assert (
-        resolve_selection_account_context(context).status
-        is ProviderResolutionStatus.RESOLVED
+    # R1-04/R1-12: an unobserved runtime authority is a genuine fail-closed
+    # state.  The provider is still named, but eligibility may not be claimed.
+    unverified = resolve_selection_account_context(context)
+    assert unverified.status is ProviderResolutionStatus.ACCOUNT_IDENTITY_UNVERIFIED
+    assert unverified.provider_id == context.provider_id
+    assert "RUNTIME_ACCOUNT_AUTHORITY_UNVERIFIED" in unverified.reason_codes
+    assert "ACCOUNT_IDENTITY_UNVERIFIED" in unverified.reason_codes
+    # An observed authority resolves the same runtime scope.
+    verified = resolve_selection_account_context(
+        build_runtime_account_context(account_authority_observed=True)
     )
+    assert verified.status is ProviderResolutionStatus.RESOLVED
+    assert verified.reason_codes == ()
 
 
 def test_unresolved_account_context_fails_closed():

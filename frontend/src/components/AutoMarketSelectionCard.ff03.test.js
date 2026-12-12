@@ -406,5 +406,10 @@ test("FF03-R1 only the active symbol is a committed instrument", async () => {
     assert.ok(html.includes("ACTIVE INSTRUMENT / 確定銘柄"));
     assert.ok(html.includes("BTCUSDT"));
     assert.ok(html.includes("GALAUSDT"));
-    assert.ok(!html.includes("プレビュー・未確定"));
+    // R1-05: the engine candidate is a *different* instrument from the committed
+    // active symbol, so it must be marked as an uncommitted preview.  Suppressing
+    // the marker merely because some active symbol exists would present the
+    // candidate as committed.
+    assert.ok(html.includes("GALAUSDT · PREVIEW — NOT COMMITTED / プレビュー・未確定"));
+    assert.ok(!html.includes("BTCUSDT · PREVIEW — NOT COMMITTED"));
 });

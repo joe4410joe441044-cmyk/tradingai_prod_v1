@@ -508,6 +508,10 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
 // aligned rather than off by one.
 export const NEARBY_CANDIDATE_LIMIT = 4;
 
+// Two evidence blocks produced by one evaluation can differ by ordinary stage
+// latency.  Only a larger gap means the card would mix generations.
+export const EVIDENCE_TIMESTAMP_TOLERANCE_MS = 2000;
+
 export const ANCHOR_ROLE_LABELS = Object.freeze({
     COMMITTED_INSTRUMENT: { en: "COMMITTED INSTRUMENT", ja: "確定銘柄" },
     PREVIEW_CANDIDATE: { en: "PREVIEW CANDIDATE — NOT COMMITTED", ja: "プレビュー候補 — 未確定" },
@@ -627,8 +631,20 @@ export function evaluateEvidenceConsistency(model) {
     ].filter((value) => present(value));
     const uniqueAccountKeys = [...new Set(accountKeys)];
     const timestamps = [...new Set(sources.map((item) => item.evaluatedAt).filter((value) => present(value)))];
+    // R1-12: the sources are produced by separate stages of one evaluation, so
+    // their timestamps never match to the microsecond.  Drift means a real
+    // generation gap, not ordinary sub-second stage latency.
+    const parsedTimes = timestamps.map((value) => Date.parse(value)).filter((value) => Number.isFinite(value));
     const drift = [];
-    if (timestamps.length > 1) drift.push("EVALUATION_TIMESTAMP_DRIFT");
+    if (timestamps.length > 1) {
+        if (parsedTimes.length === timestamps.length) {
+            const span = Math.max(...parsedTimes) - Math.min(...parsedTimes);
+            if (span > EVIDENCE_TIMESTAMP_TOLERANCE_MS) drift.push("EVALUATION_TIMESTAMP_DRIFT");
+        } else {
+            const cycleIds = [...new Set(sources.map((item) => item.cycleId).filter((value) => present(value)))];
+            if (cycleIds.length > 1) drift.push("EVALUATION_TIMESTAMP_DRIFT");
+        }
+    }
     if (uniqueAccountKeys.length > 1) drift.push("ACCOUNT_CONTEXT_DRIFT");
     const generationId = explanation?.evaluationId
         || scope.auditEventId

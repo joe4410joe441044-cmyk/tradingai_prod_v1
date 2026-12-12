@@ -5884,9 +5884,15 @@ class BotManager:
             # authority, never from a constant.
             account_context = build_paper_account_context(capital_source=capital_source)
         else:
+            # R1-04/R1-12: a live runtime is only identity-verified when the
+            # capital authority actually produced fresh evidence for this cycle;
+            # a stale or absent authority is a real fail-closed state, never a
+            # constant.  ``LiveReadOnlyObservation.to_dict`` carries no capital
+            # fields, so the authority object is the evidence source.
             account_context = build_runtime_account_context(
                 account_authority_observed=bool(
-                    counts.get("accountFresh") and counts.get("authorityFresh")
+                    getattr(capital, "authority_fresh", False)
+                    and getattr(capital, "capital_source", None)
                 ),
             )
         resolution = resolve_selection_account_context(account_context)

@@ -73,6 +73,9 @@ class ProviderResolutionStatus(str, Enum):
     # Work FF-03-R1: no account context at all could be established.  This is a
     # genuine fail-closed state, not a placeholder for "we did not look".
     ACCOUNT_CONTEXT_UNAVAILABLE = "ACCOUNT_CONTEXT_UNAVAILABLE"
+    # An account context exists but its identity/authority is not verified.  It
+    # resolves to a provider, yet no selection eligibility may be claimed from it.
+    ACCOUNT_IDENTITY_UNVERIFIED = "ACCOUNT_IDENTITY_UNVERIFIED"
 
 
 _PROVIDER_RESOLUTION_REASONS = {
@@ -81,6 +84,7 @@ _PROVIDER_RESOLUTION_REASONS = {
     ProviderResolutionStatus.EXECUTION_VENUE_UNSUPPORTED: "PROVIDER_EXECUTION_VENUE_UNSUPPORTED",
     ProviderResolutionStatus.REGISTRATION_INVALID: "PROVIDER_REGISTRATION_INVALID",
     ProviderResolutionStatus.ACCOUNT_CONTEXT_UNAVAILABLE: "ACCOUNT_CONTEXT_UNAVAILABLE",
+    ProviderResolutionStatus.ACCOUNT_IDENTITY_UNVERIFIED: "ACCOUNT_IDENTITY_UNVERIFIED",
 }
 
 
@@ -737,9 +741,24 @@ def resolve_selection_account_context(
             reason_codes=("PROVIDER_PROP_RULE_CAPABILITY_UNAVAILABLE",),
             **base,
         )
+    if not context.identity_verified:
+        # An unverified account context may still name its provider, but it may
+        # never claim resolved selection eligibility.  The context's own evidence
+        # code is kept so the UI can explain the blocker.
+        return ProviderResolution(
+            status=ProviderResolutionStatus.ACCOUNT_IDENTITY_UNVERIFIED,
+            registration=registration,
+            reason_codes=tuple(context.reason_codes or ()) + (
+                _PROVIDER_RESOLUTION_REASONS[
+                    ProviderResolutionStatus.ACCOUNT_IDENTITY_UNVERIFIED
+                ],
+            ),
+            **base,
+        )
     return ProviderResolution(
         status=ProviderResolutionStatus.RESOLVED,
         registration=registration,
+        reason_codes=tuple(context.reason_codes or ()),
         **base,
     )
 

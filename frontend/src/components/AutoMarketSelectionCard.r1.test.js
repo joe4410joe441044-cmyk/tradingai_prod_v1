@@ -335,8 +335,9 @@ test("R1-07 the compact nearby strip renders in the default view", async () => {
     // Score difference keeps four decimals and never exposes raw precision.
     assert.ok(html.includes("-0.0084"));
     assert.ok(!html.includes("-0.0084000000000000001"));
-    // The reference is named as a preview, never as a committed instrument.
-    assert.ok(html.includes("PREVIEW — NOT COMMITTED"));
+    // The reference is named as a preview candidate, never as a committed instrument.
+    assert.ok(html.includes("PREVIEW CANDIDATE — NOT COMMITTED"));
+    assert.ok(!/ams-nearby-row--reference[^]*?SELECTED \/ 選定/.test(html));
 });
 
 test("R1-10 the compact strip precedes the collapsible ranking section", async () => {

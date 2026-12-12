@@ -7108,6 +7108,32 @@ collapsed accordions (capital details / ranking / diagnostics).
     overflow-wrap: anywhere;
 }
 
+/* R1-12: evidence-generation mismatch is a warning, never silent. */
+.ams-consistency-drift {
+    margin: 0;
+    padding: 5px 9px;
+    border-left: 3px solid #d8a13a;
+    background: #17130b;
+    color: #e2c27a;
+    font-family: "Consolas", monospace;
+    font-size: 10px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+/* Table caption kept for screen readers without changing the compact layout. */
+.ams-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
 .ams-warning {
     display: flex;
     flex-wrap: wrap;

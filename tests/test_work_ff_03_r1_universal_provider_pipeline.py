@@ -47,6 +47,7 @@ from backend.auto_market_selection.provider_contract import (
     ProviderRegistration,
     ProviderRegistry,
     ProviderResolutionStatus,
+    SelectionAccountContext,
     resolve_provider_registration,
 )
 from backend.auto_market_selection.provider_selection import (
@@ -642,6 +643,57 @@ def test_provider_without_compatible_market_data_fails_closed():
 # ---------------------------------------------------------------------------
 # The remaining CC01 dependency is explicit, not hidden
 # ---------------------------------------------------------------------------
+
+def test_future_provider_resolves_a_prop_account_through_the_common_contract():
+    """A non-crypto provider with PROP capability resolves without special cases.
+
+    The common selection contract must name a *future* PROP provider (commodity
+    instruments, contract quantity units, USD settlement) exactly as it names
+    HyroTrader or KuCoin: only the registration supplies the capabilities.
+    """
+
+    from backend.auto_market_selection.provider_contract import (
+        IDENTITY_SOURCE_RUNTIME_ACCOUNT,
+        resolve_selection_account_context,
+    )
+
+    registry = ProviderRegistry([future_registration()])
+    context = SelectionAccountContext(
+        account_type=AccountType.PROP,
+        execution_mode="EXTERNAL_SIMULATION",
+        execution_venue=FUTURE_VENUE,
+        provider_id=FUTURE_PROVIDER,
+        stage="CHALLENGE",
+        identity_source=IDENTITY_SOURCE_RUNTIME_ACCOUNT,
+        identity_verified=True,
+        context_key="fixture-future-prop",
+        prop_program="SYNTHETIC",
+        prop_phase="CHALLENGE",
+    )
+    resolution = resolve_selection_account_context(context, registry)
+    assert resolution.status is ProviderResolutionStatus.RESOLVED
+    assert resolution.registration is not None
+    assert resolution.registration.display_name.startswith("Synthetic Future Provider")
+    assert resolution.registration.supported_asset_classes == (
+        AssetClass.COMMODITY,
+        AssetClass.INDEX,
+    )
+    # Naming the provider never grants authority.
+    assert resolution.execution_authority is False
+
+    # The same context with an unverified identity fails closed with evidence.
+    unverified = replace(context, identity_verified=False,
+                         reason_codes=("RUNTIME_ACCOUNT_AUTHORITY_UNVERIFIED",))
+    blocked = resolve_selection_account_context(unverified, registry)
+    assert blocked.status is ProviderResolutionStatus.ACCOUNT_IDENTITY_UNVERIFIED
+    assert "RUNTIME_ACCOUNT_AUTHORITY_UNVERIFIED" in blocked.reason_codes
+    # A provider that does not declare PROP rules can never resolve a PROP scope.
+    no_prop_rules = ProviderRegistry([
+        future_registration(prop_rule_capability=CapabilityStatus.UNAVAILABLE)
+    ])
+    invalid = resolve_selection_account_context(context, no_prop_rules)
+    assert invalid.status is ProviderResolutionStatus.REGISTRATION_INVALID
+
 
 def test_second_prop_programme_requires_cc01_account_contract_extension():
     """PROP provider identity is derived from the CC01-owned PropProgram enum.

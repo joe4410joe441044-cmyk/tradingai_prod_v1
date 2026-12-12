@@ -45,7 +45,17 @@ test("provider hook rejects late responses after switching, unmounting and remou
         // resolve it by URL instead of inlining a stub.
         .replace('from "../features/market-selection/propSelectionContext.js";', `from "${new URL("../features/market-selection/propSelectionContext.js", import.meta.url).href}";`);
     const { useProviderMarketSelection: runHook } = await import(dataUrl(source));
-    const normal = { activeSymbol: "NORMAL_ONLY" };
+    const normal = {
+        activeSymbol: "NORMAL_ONLY",
+        providerResolution: {
+            provider: "KUCOIN_FUTURES",
+            registry: {
+                providers: [
+                    { providerId: "KUCOIN_FUTURES", displayName: "KuCoin Futures" },
+                ],
+            },
+        },
+    };
     const render = () => {
         let result;
         do {
@@ -59,7 +69,14 @@ test("provider hook rejects late responses after switching, unmounting and remou
     try {
         assert.equal(render().loading, true); await flush();
         harness.operator.accountMode = "KUCOIN";
-        assert.equal(render().status, normal);
+        // R1-10: the NORMAL label follows the resolved capability registration,
+        // not a hard-coded "KuCoin" assumption.
+        const normalResult = render();
+        assert.equal(normalResult.status, normal);
+        assert.equal(normalResult.providerLabel, "KuCoin Futures");
+        assert.equal(normalResult.accountContextLabel, "NORMAL / KuCoin Futures");
+        assert.equal(normalResult.isProp, false);
+        assert.equal(normalResult.registration?.displayName, "KuCoin Futures");
         assert.equal(pending[0].signal.aborted, true);
         pending[0].resolve({ ok: true, snapshot: { status: { activeSymbol: "STALE_PROP" } } });
         await flush(); assert.equal(render().status, normal);

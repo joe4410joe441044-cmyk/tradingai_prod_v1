@@ -15,6 +15,8 @@ const loadPanel = async () => {
     const temporary = await mkdtemp(join(directory, ".mi-ams-panel-test-"));
     const output = join(temporary, "AutoMarketSelectionPanel.mjs");
     const cardStub = moduleUrl("export default function Card(props){return {type:'card',props}}");
+    const scopeNoticeStub = moduleUrl("export default function ScopeNotice(props){return {type:'scope-notice',props}}");
+    const propUnavailableStub = moduleUrl("export default function PropUnavailable(props){return {type:'prop-unavailable',props}}");
     const providerStub = moduleUrl("export const useMarketIntelligence=()=>globalThis.__MI_AMS_CONTEXT__");
     const apiStub = moduleUrl("export const API={paperAutoReselect:()=>'/api/runtime/paper-auto/reselect'}");
     const authStub = moduleUrl("export const authenticatedControlRequest=async()=>({ok:true})");
@@ -29,6 +31,8 @@ const loadPanel = async () => {
     const reactStub = moduleUrl("export const useState=(initial)=>[initial,()=>{}]");
     const code = transformed.code
         .replace('from "../AutoMarketSelectionCard";', `from "${cardStub}";`)
+        .replace('from "./ProviderScopeNotice";', `from "${scopeNoticeStub}";`)
+        .replace('from "./PropMarketAnalysisUnavailable";', `from "${propUnavailableStub}";`)
         .replace('from "../../state/market-intelligence/MarketIntelligenceProvider.jsx";', `from "${providerStub}";`)
         .replace('from "../../api/index.js";', `from "${apiStub}";`)
         .replace('from "../../features/auth/operatorAuth.js";', `from "${authStub}";`)
@@ -50,6 +54,19 @@ const findCard = (node) => {
     const list = Array.isArray(children) ? children : [children];
     for (const child of list) {
         const found = findCard(child);
+        if (found) return found;
+    }
+    return null;
+};
+
+// Walk the rendered tree for one stubbed element type (function or literal).
+const findNode = (node, type, name) => {
+    if (!node || typeof node !== "object") return null;
+    if (node.type === type || (name && node.type?.name === name)) return node;
+    const children = node.props?.children;
+    const list = Array.isArray(children) ? children : [children];
+    for (const child of list) {
+        const found = findNode(child, type, name);
         if (found) return found;
     }
     return null;
@@ -118,6 +135,18 @@ test("MI AUTO card switches to the PROP saved-snapshot selection and disables un
         assert.equal(card.props.reselectDisabled, true);
         assert.equal(card.props.reselectReason, "PROP_HISTORICAL_READ_ONLY");
         assert.equal(card.props.reselectBusy, false);
+
+        // R1-03/R1-10/R1-11: the scope and market-evidence notices describe the
+        // SAME resolved context as the card — not a second, static assumption.
+        const scopeNotice = findNode(Panel(), "scope-notice", "ScopeNotice");
+        assert.ok(scopeNotice, "PROP renders the provider scope notice");
+        assert.equal(scopeNotice.props.providerLabel, "HyroTrader");
+        assert.equal(scopeNotice.props.accountContextLabel, "PROP / HyroTrader");
+        const propNotice = findNode(Panel(), "prop-unavailable", "PropUnavailable");
+        assert.ok(propNotice, "PROP keeps the market-evidence notice");
+        assert.equal(propNotice.props.providerLabel, "HyroTrader");
+        assert.equal(propNotice.props.orderAuthority, false);
+        assert.ok(["UNAVAILABLE", "UNKNOWN"].includes(propNotice.props.officialUniverseStatus));
     } finally {
         delete globalThis.__MI_AMS_CONTEXT__;
         delete globalThis.__MI_PROVIDER_SELECTION__;

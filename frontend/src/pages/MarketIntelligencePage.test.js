@@ -17,8 +17,6 @@ const loadPage = async () => {
     const aiWorkspaceStub = moduleUrl("export default ({finalDecision})=>({type:'section',props:{children:['AI INTELLIGENCE','Real-time Market Recognition & AI Decision Engine',finalDecision,'Detector Summary','Feature Snapshot','Strategy','AI Review','Governance','EXECUTION / POSITION']}})");
     const autoMarketSelectionStub = componentStub("AUTO MARKET SELECTION COLLAPSIBLE");
     const accountSwitchStub = componentStub("ACCOUNT SWITCH");
-    const scopeNoticeStub = componentStub("PROVIDER SCOPE NOTICE");
-    const propUnavailableStub = componentStub("PROP MARKET ANALYSIS UNAVAILABLE");
     const operatorStub = moduleUrl("export const useOptionalHyroTrialOperator=()=>globalThis.__MI_OPERATOR__ || null;");
     const boundaryStub = moduleUrl("export default ({children})=>children");
     const providerStub = moduleUrl("export const MarketIntelligenceProvider=({children})=>children");
@@ -28,8 +26,6 @@ const loadPage = async () => {
         `from "${aiWorkspaceStub}";`)
         .replace('from "../components/market-intelligence/AutoMarketSelectionPanel";', `from "${autoMarketSelectionStub}";`)
         .replace('from "../components/prop-accounts/AccountSwitch";', `from "${accountSwitchStub}";`)
-        .replace('from "../components/market-intelligence/ProviderScopeNotice";', `from "${scopeNoticeStub}";`)
-        .replace('from "../components/market-intelligence/PropMarketAnalysisUnavailable";', `from "${propUnavailableStub}";`)
         .replace('from "../state/hyro-trial/HyroTrialOperatorContext.jsx";', `from "${operatorStub}";`);
     const replacements = [
         ["DecisionRailway", "DECISION RAILWAY", "export const DecisionRailwaySummary=()=>({type:'section',props:{children:'AI FINAL DECISION'}})"], ["MarketIntelligenceHeader", "MI HEADER"],
@@ -66,7 +62,7 @@ const textOf = (node) => {
 test("MarketIntelligencePage prioritizes market selection primary, AI secondary, replay investigation collapsed", async () => {
     const { default: Page } = await loadPage();
     const text = textOf(Page());
-    for (const expected of ["MARKET INTELLIGENCE（市場インテリジェンス）", "ACCOUNT SWITCH", "PROVIDER SCOPE NOTICE", "MI TOOLBAR", "REPLAY MARKET VIEW",
+    for (const expected of ["MARKET INTELLIGENCE（市場インテリジェンス）", "ACCOUNT SWITCH", "MI TOOLBAR", "REPLAY MARKET VIEW",
         "AUTO MARKET SELECTION COLLAPSIBLE", "AI INTELLIGENCE", "Real-time Market Recognition & AI Decision Engine", "AI FINAL DECISION",
         "Detector Summary", "Feature Snapshot", "Strategy", "AI Review", "Governance", "EXECUTION / POSITION",
         "REPLAY / INVESTIGATION", "REPLAY CONTROLLER", "DECISION RAILWAY", "REPLAY INSPECTOR", "POSITION TIMELINE", "REPLAY TIMELINE"])
@@ -82,18 +78,22 @@ test("MarketIntelligencePage prioritizes market selection primary, AI secondary,
     assert.equal(text.indexOf("POSITION TIMELINE") < text.indexOf("REPLAY TIMELINE"), true);
 });
 
-test("PROP scope shows the shared selection card first and hides NORMAL-only market analysis", async () => {
+test("PROP scope shows only the shared selection card and hides NORMAL-only market analysis", async () => {
     const { default: Page } = await loadPage();
     globalThis.__MI_OPERATOR__ = { enabled: true, accountMode: "HYRO" };
     try {
         const text = textOf(Page());
-        for (const expected of ["MARKET INTELLIGENCE（市場インテリジェンス）", "ACCOUNT SWITCH", "PROVIDER SCOPE NOTICE",
-            "MI TOOLBAR", "AUTO MARKET SELECTION COLLAPSIBLE", "PROP MARKET ANALYSIS UNAVAILABLE"])
+        // The scope notice and the PROP market-evidence notice are rendered by
+        // the selection panel itself (the resolved account context owns them),
+        // so the page must not render a second, static copy.
+        for (const expected of ["MARKET INTELLIGENCE（市場インテリジェンス）", "ACCOUNT SWITCH",
+            "MI TOOLBAR", "AUTO MARKET SELECTION COLLAPSIBLE"])
             assert.match(text, new RegExp(expected));
         for (const hidden of ["REPLAY MARKET VIEW", "AI INTELLIGENCE", "REPLAY / INVESTIGATION", "REPLAY CONTROLLER",
-            "DECISION RAILWAY", "REPLAY INSPECTOR", "POSITION TIMELINE", "REPLAY TIMELINE"])
+            "DECISION RAILWAY", "REPLAY INSPECTOR", "POSITION TIMELINE", "REPLAY TIMELINE",
+            "PROVIDER SCOPE NOTICE", "PROP MARKET ANALYSIS UNAVAILABLE"])
             assert.doesNotMatch(text, new RegExp(hidden));
-        assert.equal(text.indexOf("AUTO MARKET SELECTION COLLAPSIBLE") < text.indexOf("PROP MARKET ANALYSIS UNAVAILABLE"), true);
+        assert.equal(text.indexOf("ACCOUNT SWITCH") < text.indexOf("AUTO MARKET SELECTION COLLAPSIBLE"), true);
     } finally {
         delete globalThis.__MI_OPERATOR__;
     }
