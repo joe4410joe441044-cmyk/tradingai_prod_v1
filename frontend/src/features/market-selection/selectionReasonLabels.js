@@ -142,6 +142,17 @@ export const SELECTION_REASON_LABELS = Object.freeze({
         ja: "選定を実行できません",
         sentence: "選定に必要な証跡が揃っていないため、選定を実行できません。",
     },
+    // R1-09/R1-11: the compact nearby strip prints a candidate's *status*, not a
+    // rejection reason.  These are the engine's own CandidateSelectionStatus
+    // values; they carry no Japanese sentence so that the primary-reason
+    // sentence is still chosen from real blocking codes only.
+    SELECTED: { en: "SELECTED", ja: "選定済み", sentence: null },
+    FALLBACK_SELECTED: { en: "FALLBACK SELECTED", ja: "代替選定", sentence: null },
+    MARKET_TOP: { en: "MARKET TOP", ja: "市場評価1位", sentence: null },
+    EXECUTION_ELIGIBLE: { en: "EXECUTION ELIGIBLE", ja: "実行適格", sentence: null },
+    EXECUTION_INELIGIBLE: { en: "EXECUTION INELIGIBLE", ja: "実行不可", sentence: null },
+    MARKET_INELIGIBLE: { en: "MARKET INELIGIBLE", ja: "市場評価対象外", sentence: null },
+    UNEVALUATED: { en: "UNEVALUATED", ja: "未評価", sentence: null },
 });
 
 const normalize = (code) => (typeof code === "string" ? code.trim().toUpperCase() : "");

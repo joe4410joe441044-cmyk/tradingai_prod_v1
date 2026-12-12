@@ -16,13 +16,29 @@ import {
  * invents a reason, and an unknown code must stay visible.
  */
 
-test("every label carries English, Japanese and a sentence", () => {
+test("every label carries English and Japanese; blocking codes also carry a sentence", () => {
     for (const [code, label] of Object.entries(SELECTION_REASON_LABELS)) {
         assert.equal(typeof label.en, "string", `${code} needs an English label`);
         assert.equal(typeof label.ja, "string", `${code} needs a Japanese label`);
-        assert.ok(label.sentence.length > 0, `${code} needs a Japanese sentence`);
         assert.ok(label.ja.length > 0);
+        // Candidate *statuses* deliberately carry no sentence: a status must
+        // never be promoted into the primary blocking-reason sentence.
+        assert.ok(
+            label.sentence === null || label.sentence.length > 0,
+            `${code} needs either a Japanese sentence or an explicit null`,
+        );
     }
+});
+
+test("a candidate status is labelled without becoming a blocking reason", () => {
+    assert.equal(describeReason("EXECUTION_ELIGIBLE"), "EXECUTION_ELIGIBLE · 実行適格");
+    assert.equal(describeReason("MARKET_INELIGIBLE"), "MARKET_INELIGIBLE · 市場評価対象外");
+    // No sentence means it can never win the primary-reason slot.
+    assert.equal(reasonSentenceJa("EXECUTION_ELIGIBLE"), null);
+    assert.equal(
+        primaryReasonSentenceJa(["EXECUTION_ELIGIBLE", "MARKET_DATA_UNAVAILABLE"]),
+        "互換性が確認できる市場観測がないため、市場評価を実行できません。",
+    );
 });
 
 test("known codes render code plus Japanese label", () => {
