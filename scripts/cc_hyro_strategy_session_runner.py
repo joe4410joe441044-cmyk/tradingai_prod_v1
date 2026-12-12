@@ -516,8 +516,18 @@ def build_dependencies_from_fixture(
                 or BYBIT_DEMO_DATA_VENUE
             ),
         )
+        market_rows = dict(fixture.get("market") or {})
+
+        def _fixture_capital_eligible(symbol: str) -> bool:
+            if fixture.get("capitalEligible") is True:
+                return True
+            row = market_rows.get(symbol) or market_rows.get(str(symbol).upper()) or {}
+            return isinstance(row, Mapping) and row.get("capitalEligible") is True
+
         producer = BybitDemoMarketDataProducer(
-            source, execution_venue=identity.execution_venue.value,
+            source,
+            execution_venue=identity.execution_venue.value,
+            capital_authority=_fixture_capital_eligible,
         )
         base_reader = HyroUniverseProvider(
             wrapped, trial_public_id=trial, clock=clock,
@@ -640,6 +650,15 @@ def _observation_from_fixture(
         sequence=int(row.get("sequence", 1)),
         data_venue=str(row.get("dataVenue") or f"{producer_kind}_FIXTURE"),
         producer_kind=producer_kind,
+        # A fixture may *declare* an authoritative capital basis (a confirmed
+        # available-margin source said this symbol is affordable).  Absent that
+        # declaration the observation stays execution-ineligible: equity or
+        # balance is never substituted for available margin, and a market row
+        # by itself can never authorize an executable size.
+        capital_eligible=(
+            row.get("capitalEligible") is True
+            or fixture.get("capitalEligible") is True
+        ),
     )
 
 

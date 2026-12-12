@@ -754,3 +754,368 @@ def test_journal_resolves_a_complete_read(tmp_path):
     entry = journal.entries()[0]
     assert entry["venueOrderId"] == "venue-9"
     assert entry["observedFillState"] == "UNKNOWN"
+
+
+# --------------------------------------------------------------------------- #
+# 7. FIX-R9 orphaned lease ownership + explicit operator reconciliation
+# --------------------------------------------------------------------------- #
+
+
+def _automation_app(service: HyroAutomationService, *, csrf: bool = True) -> FastAPI:
+    from backend.api.hyro_automation import create_hyro_automation_router
+    from backend.auth.dependencies import (
+        require_csrf as csrf_dependency,
+        require_operator_session as session_dependency,
+    )
+
+    app = FastAPI()
+    app.dependency_overrides[session_dependency] = lambda: "operator"
+    if csrf:
+        app.dependency_overrides[csrf_dependency] = lambda: "fixture"
+    app.include_router(create_hyro_automation_router(service))
+    return app
+
+
+def test_stop_never_releases_a_lease_this_process_does_not_own(state_root):
+    """A bare STOP must not clear a dead runtime's lease.
+
+    ``release(runtime_id=None)`` removes whatever document is present, so a
+    STOP from a process that never started (a second worker, or the process that
+    came up after a crash) used to destroy the ``ORPHANED`` evidence that an
+    ambiguous prior execution requires an operator decision for.
+    """
+
+    _bind()
+    service, _adapter = _service(state_root)
+    lease = HyroRuntimeLeaseStore(state_root / LEASE_FILE_NAME)
+    lease.acquire(
+        account_id=ACCOUNT_A, binding_revision=1, runtime_id="runtime-elsewhere"
+    )
+
+    stopped = service.stop()
+
+    snapshot = lease.read()
+    assert snapshot.state is RuntimeLeaseState.ACTIVE
+    assert snapshot.lease.runtime_id == "runtime-elsewhere"
+    assert stopped["leaseRelease"] == "NOT_OWNED_BY_THIS_PROCESS"
+    # The route still refuses to open because the slot is held elsewhere.
+    assert stopped["bindingMutationAllowed"] is False
+
+
+def test_operator_reconciliation_requires_an_explicit_confirmation(state_root):
+    service, _adapter = _service(state_root)
+    HyroRuntimeLeaseStore(state_root / LEASE_FILE_NAME).acquire(
+        account_id=ACCOUNT_A, binding_revision=1, runtime_id="runtime-dead"
+    )
+    for confirm in (None, "", "clear", "CLEAR_LEASE"):
+        result = service.reconcile_runtime_lease(confirm=confirm)
+        assert result["ok"] is False
+        assert result["error"]["code"] == (
+            "HYRO_RUNTIME_LEASE_CONFIRMATION_REQUIRED"
+        )
+    assert (
+        HyroRuntimeLeaseStore(state_root / LEASE_FILE_NAME).read().state
+        is RuntimeLeaseState.ACTIVE
+    )
+
+
+def test_operator_reconciliation_clears_only_an_orphaned_lease(
+    state_root, monkeypatch
+):
+    from backend.prop_trading import hyro_runtime_coordination as coordination
+
+    HyroRuntimeLeaseStore(state_root / LEASE_FILE_NAME).acquire(
+        account_id=ACCOUNT_A, binding_revision=1, runtime_id="runtime-dead"
+    )
+    # The owning process is gone from the service's point of view.
+    monkeypatch.setattr(
+        coordination, "_default_process_alive", lambda _pid: False
+    )
+    service, _adapter = _service(state_root)
+    assert service.runtime_lease().state is RuntimeLeaseState.ORPHANED
+    assert service.binding_mutation_block() == (
+        "HYRO_EXECUTION_RUNTIME_LEASE_ORPHANED"
+    )
+
+    mismatched = service.reconcile_runtime_lease(
+        confirm="CLEAR_ORPHANED_LEASE", expected_runtime_id="runtime-other"
+    )
+    assert mismatched["ok"] is False
+    assert mismatched["error"]["code"] == "HYRO_RUNTIME_LEASE_ID_MISMATCH"
+    assert service.runtime_lease().state is RuntimeLeaseState.ORPHANED
+
+    cleared = service.reconcile_runtime_lease(
+        confirm="CLEAR_ORPHANED_LEASE", expected_runtime_id="runtime-dead"
+    )
+    assert cleared["ok"] is True
+    assert cleared["mutation"] == "CLEARED"
+    assert cleared["unresolvedExecutionCount"] == 0
+    assert cleared["runtimeLease"]["state"] == "ABSENT"
+    assert service.binding_mutation_block() is None
+
+
+def test_operator_reconciliation_refuses_a_live_lease(state_root):
+    service, _adapter = _service(state_root)
+    HyroRuntimeLeaseStore(state_root / LEASE_FILE_NAME).acquire(
+        account_id=ACCOUNT_A, binding_revision=1, runtime_id="runtime-live"
+    )
+    result = service.reconcile_runtime_lease(confirm="CLEAR_ORPHANED_LEASE")
+    assert result["ok"] is False
+    assert result["error"]["code"] == "HYRO_RUNTIME_LEASE_NOT_ORPHANED"
+    assert (
+        HyroRuntimeLeaseStore(state_root / LEASE_FILE_NAME).read().state
+        is RuntimeLeaseState.ACTIVE
+    )
+
+
+def test_reconciliation_endpoint_requires_csrf_origin_and_a_body(state_root):
+    service, _adapter = _service(state_root)
+    HyroRuntimeLeaseStore(state_root / LEASE_FILE_NAME).acquire(
+        account_id=ACCOUNT_A, binding_revision=1, runtime_id="runtime-live"
+    )
+    client = TestClient(_automation_app(service, csrf=False), base_url="http://testserver")
+    blocked = client.post(
+        "/api/prop-accounts/hyro-automation/runtime-lease/reconcile",
+        json={"confirm": "CLEAR_ORPHANED_LEASE"},
+        headers={"origin": "http://testserver"},
+    )
+    assert blocked.status_code == 403
+
+    client = TestClient(_automation_app(service), base_url="http://testserver")
+    refused_origin = client.post(
+        "/api/prop-accounts/hyro-automation/runtime-lease/reconcile",
+        json={"confirm": "CLEAR_ORPHANED_LEASE"},
+        headers={"origin": "https://attacker.invalid"},
+    )
+    assert refused_origin.status_code == 403
+    bad_body = client.post(
+        "/api/prop-accounts/hyro-automation/runtime-lease/reconcile",
+        content=b"not-json",
+        headers={"origin": "http://testserver"},
+    )
+    assert bad_body.status_code == 400
+    live = client.post(
+        "/api/prop-accounts/hyro-automation/runtime-lease/reconcile",
+        json={"confirm": "CLEAR_ORPHANED_LEASE"},
+        headers={"origin": "http://testserver"},
+    )
+    assert live.status_code == 409
+    assert live.json()["error"]["code"] == "HYRO_RUNTIME_LEASE_NOT_ORPHANED"
+
+
+def test_reconciliation_endpoint_clears_an_orphan_over_http(state_root, monkeypatch):
+    from backend.prop_trading import hyro_runtime_coordination as coordination
+
+    HyroRuntimeLeaseStore(state_root / LEASE_FILE_NAME).acquire(
+        account_id=ACCOUNT_A, binding_revision=1, runtime_id="runtime-dead"
+    )
+    monkeypatch.setattr(
+        coordination, "_default_process_alive", lambda _pid: False
+    )
+    service, _adapter = _service(state_root)
+    client = TestClient(_automation_app(service), base_url="http://testserver")
+    response = client.post(
+        "/api/prop-accounts/hyro-automation/runtime-lease/reconcile",
+        json={"confirm": "CLEAR_ORPHANED_LEASE", "expectedRuntimeId": "runtime-dead"},
+        headers={"origin": "http://testserver"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mutation"] == "CLEARED"
+    assert body["runtimeLease"]["state"] == "ABSENT"
+    assert body["automation"]["bindingMutationAllowed"] is True
+
+
+def test_stop_keeps_the_route_closed_when_authority_revocation_fails(state_root):
+    """FIX-R10: a failed revocation is a coded refusal, not a silent 500."""
+
+    from backend.execution.adapter_contracts import (
+        BoundExecutionRequest,
+        ExecutionIntent,
+        ExecutionOperation,
+        OrderSide,
+        OrderType,
+    )
+
+    _bind()
+    service, adapter = _service(state_root)
+    manager = FakeManager()
+    service.start(manager=manager)
+
+    def _refuse(_value):
+        raise RuntimeError("manager unavailable")
+
+    manager.set_execution_enabled = _refuse
+    with pytest.raises(HyroTradingError) as raised:
+        service.stop()
+    assert raised.value.safe_code == "HYRO_RUNTIME_STOP_INCOMPLETE"
+
+    # Nothing was lied about: the lease and the capture survive, the adapter is
+    # stopped, and the send boundary refuses a new entry.
+    assert adapter.state is HyroRuntimeState.STOPPED
+    status = service.status()
+    assert status["runtimeLease"]["state"] == "ACTIVE"
+    assert status["botManagerBinding"] == "BOUND"
+    assert status["bindingMutationAllowed"] is False
+
+    sink = service._bound_sink
+    assert sink is not None
+    execution_adapter = sink.execution_adapter
+    intent = ExecutionIntent(
+        account_id=execution_adapter.binding.identity.account_id,
+        client_order_id="stop-incomplete-probe",
+        operation=ExecutionOperation.ENTRY,
+        instrument_id="BTCUSDT",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        quantity=Decimal("1"),
+        reduce_only=False,
+        created_at=datetime.now(timezone.utc),
+    )
+    result = execution_adapter.submit_order(
+        BoundExecutionRequest(execution_adapter.binding, intent)
+    )
+    assert result.result.status.value == "REJECTED"
+    assert adapter.orders == []
+
+
+# --------------------------------------------------------------------------- #
+# 8. FIX-R11 BOT configuration binding
+# --------------------------------------------------------------------------- #
+
+
+def _governed_service(state_root, revision: int, *, account_id: str = ACCOUNT_A):
+    holder = {
+        "current": {
+            "key": f"HYROTRADER|CORE|PHASE_1|{account_id}",
+            "revision": revision,
+        }
+    }
+
+    def provider():
+        return dict(holder["current"]) if holder["current"] else None
+
+    adapter = FakeMcpAdapter()
+    service = HyroAutomationService(
+        config=HyroTradingConfig(True, "HYRO_MCP_TRADING_TOKEN", TRIAL),
+        adapter=adapter,
+        capabilities=confirmed_capabilities(),
+        journal=HyroExecutionJournal(state_root / "hyro_execution"),
+        configuration_authority=provider,
+    )
+    return service, adapter, holder
+
+
+def test_start_refuses_when_the_governing_configuration_is_unavailable(state_root):
+    _bind()
+    service, _adapter = _service(state_root)
+    service._configuration_authority_override = lambda: None
+    with pytest.raises(HyroTradingError) as raised:
+        service.start(manager=FakeManager())
+    assert raised.value.safe_code == "HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED"
+    assert service.runtime_lease().state is RuntimeLeaseState.ABSENT
+    assert service._bound_manager is None
+
+
+def test_start_refuses_a_configuration_for_another_account(state_root):
+    _bind()
+    service, _adapter, _holder = _governed_service(
+        state_root, 3, account_id=ACCOUNT_B
+    )
+    with pytest.raises(HyroTradingError) as raised:
+        service.start(manager=FakeManager())
+    assert raised.value.safe_code == "HYRO_RUNTIME_CONFIGURATION_ACCOUNT_MISMATCH"
+    assert service.runtime_lease().state is RuntimeLeaseState.ABSENT
+
+
+def test_start_captures_the_governing_configuration(state_root):
+    _bind()
+    service, _adapter, _holder = _governed_service(state_root, 3)
+    status = service.start(manager=FakeManager())
+    assert status["configurationBinding"] == "BOUND"
+    assert status["boundConfiguration"] == {
+        "key": f"HYROTRADER|CORE|PHASE_1|{ACCOUNT_A}",
+        "revision": 3,
+    }
+    assert status["configurationAuthorityGrantsAuthority"] is False
+    assert status["entryAuthorityBlock"] is None
+
+
+def test_a_save_under_a_live_route_blocks_every_entry(state_root):
+    _bind()
+    service, adapter, holder = _governed_service(state_root, 3)
+    service.start(manager=FakeManager())
+    sink = service._bound_sink
+    assert sink is not None
+
+    # The operator saves (or appliest) a new revision while the BOT is armed.
+    holder["current"]["revision"] = 4
+    status = service.status()
+    assert status["entryAuthorityBlock"] == (
+        "HYRO_ENTRY_CONFIGURATION_REVISION_CHANGED"
+    )
+    # The account itself did not diverge.
+    assert status["executionAccountDivergence"] == "NONE"
+
+    outcome = sink.submit_entry(
+        symbol="BTCUSDT", side="BUY", quantity=0.001, price=None,
+        trace_id="trace-r11", signal_id="signal-r11",
+    )
+    assert outcome["orderAttempted"] is False
+    assert outcome["reason"] == "HYRO_ENTRY_CONFIGURATION_REVISION_CHANGED"
+    assert adapter.orders == []
+    assert service._journal.entries() == ()
+
+
+def test_a_different_governing_configuration_blocks_every_entry(state_root):
+    _bind()
+    service, adapter, holder = _governed_service(state_root, 3)
+    service.start(manager=FakeManager())
+    holder["current"]["key"] = f"HYROTRADER|CORE|PHASE_1|{ACCOUNT_B}"
+    assert service.entry_authority_block() == "HYRO_ENTRY_CONFIGURATION_CHANGED"
+    outcome = service._bound_sink.submit_entry(
+        symbol="BTCUSDT", side="BUY", quantity=0.001, price=None,
+        trace_id="trace-r11b", signal_id="signal-r11b",
+    )
+    assert outcome["orderAttempted"] is False
+    assert adapter.orders == []
+
+
+def test_losing_the_governing_configuration_blocks_every_entry(state_root):
+    _bind()
+    service, adapter, holder = _governed_service(state_root, 3)
+    service.start(manager=FakeManager())
+    holder["current"] = None
+    assert service.entry_authority_block() == (
+        "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE"
+    )
+    outcome = service._bound_sink.submit_entry(
+        symbol="BTCUSDT", side="BUY", quantity=0.001, price=None,
+        trace_id="trace-r11c", signal_id="signal-r11c",
+    )
+    assert outcome["orderAttempted"] is False
+    assert adapter.orders == []
+
+
+def test_stop_clears_the_configuration_binding(state_root):
+    _bind()
+    service, _adapter, _holder = _governed_service(state_root, 3)
+    service.start(manager=FakeManager())
+    stopped = service.stop()
+    assert stopped["configurationBinding"] == "NOT_CONFIGURED"
+    assert stopped["boundConfiguration"] is None
+
+
+def test_a_composition_without_the_provider_is_reported_honestly(state_root):
+    """Backward-compatible: no provider wired => nothing is captured.
+
+    The real composition wires the provider (``main.py``), so this state only
+    arises for a service built by a test or a tool that opted out.  It is
+    reported as ``NOT_CONFIGURED`` rather than silently claiming a binding.
+    """
+
+    _bind()
+    service, _adapter = _service(state_root)
+    status = service.start(manager=FakeManager())
+    assert status["configurationBinding"] == "NOT_CONFIGURED"
+    assert status["boundConfiguration"] is None

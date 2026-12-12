@@ -7,6 +7,7 @@ or places an order.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
@@ -53,6 +54,17 @@ def _safe_error(status: int, code: str, message: str, *, fields=None) -> JSONRes
         status_code=status,
         content={"code": code, "message": message, "fields": fields or {}},
     )
+
+
+@contextmanager
+def _null_lock():
+    """No-op stand-in used when this composition has no coordination root.
+
+    A runtime cannot be live without a durable lease, so a composition with no
+    resolvable lease path has nothing to serialise against.
+    """
+
+    yield
 
 
 def _now() -> datetime:
@@ -553,52 +565,130 @@ def create_prop_configuration_router(
                 "expectedRevision must be a positive integer.",
                 fields={"expectedRevision": "invalid"},
             )
-        try:
-            configuration = store_for(request).get(
+
+        def read_configuration():
+            """Read the saved document; the caller owns the store error mapping."""
+
+            return store_for(request).get(
                 payload["providerId"],
                 payload["challengeId"],
                 payload["phaseId"],
                 normalized_account,
             )
-        except PropConfigurationCorruptError:
-            return _safe_error(
-                503,
-                "PROP_CONFIGURATION_CORRUPT",
-                "Persisted PROP configuration is unreadable.",
-            )
-        except PropConfigurationStoreError:
+
+        def configuration_refusal(configuration):
+            """Validate the document a caller is about to apply, or return a reply."""
+
+            if configuration is None:
+                return _safe_error(
+                    404,
+                    "PROP_CONFIGURATION_NOT_FOUND",
+                    "No saved configuration exists for this key.",
+                )
+            if configuration.configuration_revision != expected_revision:
+                return _safe_error(
+                    409,
+                    "PROP_CONFIGURATION_REVISION_CONFLICT",
+                    "The configuration revision is stale.",
+                    fields={
+                        "currentRevision": str(configuration.configuration_revision)
+                    },
+                )
+            if configuration.configuration_status != "VALIDATED":
+                return _safe_error(
+                    409,
+                    "PROP_CONFIGURATION_NOT_VALIDATED",
+                    "Only a validated configuration may be applied.",
+                )
+            if not configuration.is_contract_verified:
+                return _safe_error(
+                    409,
+                    "PROP_CONFIGURATION_CONTRACT_UNVERIFIED",
+                    "An unverified contract cannot be applied to the runtime.",
+                )
+            return None
+
+        def store_error_reply(error: Exception) -> JSONResponse:
+            if isinstance(error, PropConfigurationCorruptError):
+                return _safe_error(
+                    503,
+                    "PROP_CONFIGURATION_CORRUPT",
+                    "Persisted PROP configuration is unreadable.",
+                )
             return _safe_error(
                 503,
                 "PROP_CONFIGURATION_UNAVAILABLE",
                 "PROP configuration storage is unavailable.",
             )
-        if configuration is None:
-            return _safe_error(
-                404,
-                "PROP_CONFIGURATION_NOT_FOUND",
-                "No saved configuration exists for this key.",
-            )
-        if configuration.configuration_revision != expected_revision:
+
+        from backend.prop_trading.hyro_automation_service import (
+            get_existing_hyro_automation_service,
+        )
+        from backend.prop_trading.hyro_runtime_coordination import (
+            HyroRuntimeLeaseStore,
+            RuntimeLeaseError,
+            RuntimeLeaseSnapshot,
+            RuntimeLeaseState,
+            binding_mutation_block,
+            coordination_lock,
+            resolve_runtime_lease_path,
+        )
+
+        def live_runtime_block(lease) -> str | None:
+            """Block code for "a runtime is live", or ``None``.
+
+            The durable lease is authoritative across processes and is consulted
+            even when this process holds no service instance; the in-process
+            service only adds the window where a manager is bound before its
+            lease write lands.  The service projection is read lock-free, because
+            taking the service lock here would invert the ``service ->
+            coordination`` order that ``start`` uses.
+            """
+
+            service = get_existing_hyro_automation_service()
+            bound = bool(service is not None and service.runtime_bound)
+            if lease is None and not bound:
+                # Neither a durable lease nor a locally bound manager: no
+                # runtime can be live behind this route.  ``start`` refuses
+                # without a durable root, so there is nothing to prove.
+                return None
+            return binding_mutation_block(lease=lease, in_process_bound=bound)
+
+        def read_lease():
+            """The durable lease snapshot and its directory, or ``(None, None)``.
+
+            No resolvable lease path means no runtime can have started: ``start``
+            itself refuses without a durable root, so there is nothing to race.
+            """
+
+            lease_path = resolve_runtime_lease_path()
+            if lease_path is None:
+                return None, None
+            try:
+                return lease_path, HyroRuntimeLeaseStore(lease_path).read()
+            except Exception:
+                return lease_path, RuntimeLeaseSnapshot(
+                    RuntimeLeaseState.UNSAFE, detail="LEASE_READ_FAILED"
+                )
+
+        def runtime_active_reply(block: str) -> JSONResponse:
+            # The runtime is live: a new revision must not be declared in force
+            # under it.  Report the specific reason as a field so the operator sees
+            # why, under a code that names this operation.
             return _safe_error(
                 409,
-                "PROP_CONFIGURATION_REVISION_CONFLICT",
-                "The configuration revision is stale.",
-                fields={
-                    "currentRevision": str(configuration.configuration_revision)
-                },
+                "PROP_RUNTIME_APPLICATION_RUNTIME_ACTIVE",
+                "A runtime is live; the applied revision cannot change.",
+                fields={"block": block},
             )
-        if configuration.configuration_status != "VALIDATED":
-            return _safe_error(
-                409,
-                "PROP_CONFIGURATION_NOT_VALIDATED",
-                "Only a validated configuration may be applied.",
-            )
-        if not configuration.is_contract_verified:
-            return _safe_error(
-                409,
-                "PROP_CONFIGURATION_CONTRACT_UNVERIFIED",
-                "An unverified contract cannot be applied to the runtime.",
-            )
+
+        try:
+            configuration = read_configuration()
+        except (PropConfigurationCorruptError, PropConfigurationStoreError) as error:
+            return store_error_reply(error)
+        refusal = configuration_refusal(configuration)
+        if refusal is not None:
+            return refusal
         applications = applications_for(request)
         if applications is None:
             return _safe_error(
@@ -606,33 +696,56 @@ def create_prop_configuration_router(
                 "PROP_RUNTIME_APPLICATION_UNCONFIGURED",
                 "No durable location for the runtime application record.",
             )
-        # A live execution runtime must not be re-pointed at a new revision,
-        # for the same reason its binding must not change under it.
-        from backend.prop_trading.hyro_automation_service import (
-            get_existing_hyro_automation_service,
-        )
 
-        service = get_existing_hyro_automation_service()
-        if service is not None:
-            block = service.binding_mutation_block()
-            if block is not None:
-                # The runtime is live: a new revision must not be declared in
-                # force under it.  Report the specific reason as a field so the
-                # operator sees why, under a code that names this operation.
-                return _safe_error(
-                    409,
-                    "PROP_RUNTIME_APPLICATION_RUNTIME_ACTIVE",
-                    "A runtime is live; the applied revision cannot change.",
-                    fields={"block": block},
-                )
+        # FIX-R8 (START / apply race): the "is a runtime live" check and the write
+        # that declares a new revision in force must be one critical section.  A
+        # START acquires its durable lease under this same cross-process lock, so
+        # without it a START that landed between the check and the write would have
+        # a revision declared in force underneath it.  The lease, the saved
+        # document and the gate are all re-read inside the lock, so the revision
+        # that is applied is the revision that was verified under that lock.
+        lease_path, lease = read_lease()
+        block = live_runtime_block(lease)
+        if block is not None:
+            return runtime_active_reply(block)
+        if lease_path is not None:
+            lock = coordination_lock(lease_path.parent)
+        else:
+            lock = _null_lock()
         try:
-            status, record = applications.apply(
-                configuration_key=configuration.key,
-                expected_revision=configuration.configuration_revision,
-                account_id=configuration.account_id,
-                contract_sha256_value=contract_sha256(configuration.contract_rules),
-            )
-        except PropRuntimeApplicationError as error:
+            with lock:
+                # Another process may have started a runtime, cleared an
+                # orphaned lease, or advanced the saved revision while this
+                # request waited for the lock.  Re-evaluate both, and re-read
+                # the document, so the revision applied is the verified one.
+                if lease_path is not None:
+                    _lease_path, lease = read_lease()
+                block = live_runtime_block(lease)
+                if block is not None:
+                    return runtime_active_reply(block)
+                try:
+                    configuration = read_configuration()
+                except (
+                    PropConfigurationCorruptError,
+                    PropConfigurationStoreError,
+                ) as error:
+                    return store_error_reply(error)
+                refusal = configuration_refusal(configuration)
+                if refusal is not None:
+                    return refusal
+                try:
+                    status, record = applications.apply(
+                        configuration_key=configuration.key,
+                        expected_revision=configuration.configuration_revision,
+                        account_id=configuration.account_id,
+                        contract_sha256_value=contract_sha256(
+                            configuration.contract_rules
+                        ),
+                    )
+                except PropRuntimeApplicationError as error:
+                    return _safe_error(409, error.safe_code)
+        except RuntimeLeaseError as error:
+            # Cannot prove the runtime is stopped, so the revision is not promoted.
             return _safe_error(409, error.safe_code)
         projection = applications.get(configuration.key)
         return {

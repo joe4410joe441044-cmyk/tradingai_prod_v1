@@ -132,6 +132,10 @@ def _fixture(
         "trialPublicId": TRIAL,
         "stagePublicId": STAGE,
         "targetBindingKey": BINDING,
+        # An authoritative capital basis is declared explicitly.  Execution
+        # eligibility is opt-in (PHASE C): a market row is never an
+        # available-margin authority, so the fixture has to say so.
+        "capitalEligible": True,
         "instruments": instruments,
         "market": market,
         "positions": list(positions or []),
@@ -460,3 +464,25 @@ def test_universe_snapshot_is_stale_after_its_max_age(tmp_path):
     snapshot = deps.universe_provider.fetch(now=NOW)
     assert snapshot.is_fresh(NOW, max_age_seconds=1) is True
     assert snapshot.is_fresh(NOW + timedelta(seconds=2), max_age_seconds=1) is False
+
+
+def test_a_session_without_a_capital_authority_never_places_an_order(tmp_path):
+    """PHASE C end-to-end: no margin authority => no entry, even with a signal.
+
+    The same fixture that trades when it declares a capital basis must place
+    nothing when it does not.  This is the fail-closed default, asserted through
+    the whole session rather than at a single helper.
+    """
+
+    fixture = _fixture(features=_features_long())
+    fixture.pop("capitalEligible", None)
+    code, deps = _run(tmp_path, fixture, session_mode=SESSION_MODE_SYNTHETIC)
+    assert code == 0
+    transport = deps.universe_provider.transport
+    assert [name for name, _args in transport.calls if name == "place_order"] == []
+    state = deps.store.load()
+    assert state["counters"]["newOrders"] == 0
+    cycle = state["cycles"][0]
+    assert cycle["decision"] == "NO_EXECUTABLE_SYMBOL"
+    assert cycle["selectionStatus"] == "NO_EXECUTABLE_SYMBOL"
+    assert deps.ports.mutations_attempted == 0

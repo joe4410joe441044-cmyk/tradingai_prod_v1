@@ -229,7 +229,11 @@ class MarketObservation:
     venue: str = "HYRO_MCP"
     feature_source: str = "UNKNOWN"
     sequence: int | None = None
-    capital_eligible: bool = True
+    # Execution eligibility is opt-in.  A producer that has no authoritative
+    # capital / available-margin source must leave this False: equity or balance
+    # is never a substitute for an available-margin authority, and a missing
+    # authority is an execution block, not an assumption.
+    capital_eligible: bool = False
     max_feature_age_seconds: int = DEFAULT_MAX_FEATURE_AGE_SECONDS
     # The market-data source is deliberately a different attribute from the
     # order destination.  ``venue`` is the execution venue; ``data_venue`` is

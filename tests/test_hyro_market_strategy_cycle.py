@@ -733,3 +733,51 @@ def test_reduced_session_budget_blocks_the_next_entry():
     assert blocked.should_send is False
     assert blocked.status == "MM_BLOCK"
     assert blocked.reason == "SESSION_LOSS_BUDGET_EXHAUSTED"
+
+
+def test_execution_eligibility_is_opt_in_not_a_default():
+    """PHASE C: a market row alone never authorizes an executable size.
+
+    The producer carries no authoritative available-margin source, so it must
+    not claim capital eligibility.  Equity or balance is deliberately not
+    substituted, and the symbol stays ranked but not executable.
+    """
+
+    observation = _observation(capital_eligible=False)
+    selection = select_executable_candidates(
+        [observation], now=NOW, requested_leverage=Decimal("1"),
+    )
+    assert selection.market_eligible_symbols == ("BTCUSDT",)
+    assert selection.execution_eligible_symbols == ()
+    assert selection.selected_symbol is None
+    assert selection.status == "NO_EXECUTABLE_SYMBOL"
+    assert "EXECUTION_CAPITAL_INELIGIBLE" in selection.execution_rejections[
+        "BTCUSDT"
+    ]
+
+
+def test_an_undecided_observation_is_not_capital_eligible():
+    """The dataclass default is False, so forgetting the field fails closed."""
+
+    from backend.prop_trading.hyro_market_strategy_cycle import MarketObservation
+
+    observation = _observation()
+    assert isinstance(observation, MarketObservation)
+    without_flag = MarketObservation(
+        symbol=observation.symbol,
+        contract=observation.contract,
+        best_bid=observation.best_bid,
+        best_ask=observation.best_ask,
+        bid_size=observation.bid_size,
+        ask_size=observation.ask_size,
+        last_price=observation.last_price,
+        activity_metric=observation.activity_metric,
+        strategy_features=dict(observation.strategy_features),
+        runtime_context=dict(observation.runtime_context),
+        parameter_authority=None,
+        observed_at=observation.observed_at,
+        venue=observation.venue,
+        feature_source=observation.feature_source,
+        sequence=observation.sequence,
+    )
+    assert without_flag.capital_eligible is False

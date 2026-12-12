@@ -348,7 +348,13 @@ def bybit_producer(rows, *, data_venue=BYBIT_DEMO_DATA_VENUE,
         },
     )
     return BybitDemoMarketDataProducer(
-        source, execution_venue=execution_venue,
+        source,
+        execution_venue=execution_venue,
+        # PHASE C: execution eligibility is opt-in.  This fixture declares a
+        # confirmed available-margin basis (``providerSelection.account
+        # .availableMargin``), which is the only thing that may authorize an
+        # executable size.
+        capital_authority=lambda _symbol: True,
     )
 
 

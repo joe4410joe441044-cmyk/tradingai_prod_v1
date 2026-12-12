@@ -416,7 +416,9 @@ def test_apply_endpoint_refuses_while_a_runtime_is_live(tmp_path, monkeypatch):
     from backend.prop_trading import hyro_automation_service as service_module
 
     class _LiveRuntime:
-        def binding_mutation_block(self):
+        runtime_bound = True
+
+        def binding_mutation_block(self, manager=None):
             return "HYRO_EXECUTION_BINDING_RUNTIME_ACTIVE"
 
     monkeypatch.setattr(
@@ -710,3 +712,175 @@ def test_process_concurrent_bind_has_one_winner(tmp_path):
     snapshot = ExecutionAccountBindingStore(tmp_path / "binding.json").read()
     assert snapshot.bound is True
     assert snapshot.binding_revision == 1
+
+
+# --------------------------------------------------------------------------- #
+# FIX-R8: START and configuration apply are one critical section
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def lease_root(tmp_path, monkeypatch):
+    """A configured durable coordination root for the FIX-R8 race tests."""
+
+    root = tmp_path / "hyro_state"
+    root.mkdir()
+    monkeypatch.setenv("TRADINGAI_HYRO_STATE_DIR", str(root))
+    monkeypatch.delenv("TRADINGAI_HYRO_RUNTIME_LEASE_PATH", raising=False)
+    monkeypatch.delenv("TRADINGAI_HYRO_EXECUTION_BINDING_PATH", raising=False)
+    return root
+
+
+def _apply_request(client):
+    return client.post(
+        "/api/prop-configuration/configuration/apply",
+        json={"providerId": "HYROTRADER", "challengeId": "CORE",
+              "phaseId": "PHASE_1", "expectedRevision": 3},
+        headers=_headers(),
+    )
+
+
+def test_apply_is_refused_when_another_process_holds_the_lease(
+    tmp_path, lease_root, monkeypatch
+):
+    """A live lease refuses the apply even with no in-process service."""
+
+    from backend.prop_trading import hyro_automation_service as service_module
+    from backend.prop_trading.hyro_runtime_coordination import (
+        HyroRuntimeLeaseStore,
+    )
+
+    monkeypatch.setattr(
+        service_module, "get_existing_hyro_automation_service", lambda: None
+    )
+    HyroRuntimeLeaseStore(lease_root / "hyro_runtime_lease.json").acquire(
+        account_id=ACCOUNT_A, binding_revision=1, runtime_id="runtime-elsewhere",
+    )
+    applications = PropRuntimeApplicationStore(tmp_path / "application.json")
+    client = _client(
+        config_store=_FakeConfigStore(_configuration(revision=3)),
+        registry=_Registry(),
+        applications=applications,
+    )
+    response = _apply_request(client)
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["code"] == "PROP_RUNTIME_APPLICATION_RUNTIME_ACTIVE"
+    assert body["fields"]["block"] == "HYRO_EXECUTION_BINDING_RUNTIME_ACTIVE"
+    # Nothing was promoted.
+    assert applications.get(_configuration(revision=3).key)["state"] == "ABSENT"
+
+
+def test_apply_is_refused_when_the_lease_appears_while_it_waits(
+    tmp_path, lease_root, monkeypatch
+):
+    """A START that wins the lock first is observed by the re-check."""
+
+    from backend.prop_trading import hyro_automation_service as service_module
+    from backend.prop_trading import hyro_runtime_coordination as coordination
+
+    monkeypatch.setattr(
+        service_module, "get_existing_hyro_automation_service", lambda: None
+    )
+    lease_store = coordination.HyroRuntimeLeaseStore(
+        lease_root / "hyro_runtime_lease.json"
+    )
+    real_lock = coordination.coordination_lock
+    entered: list[str] = []
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def racing_lock(directory, **kwargs):
+        with real_lock(directory, **kwargs):
+            if not entered:
+                entered.append(str(directory))
+                # Another process starts a runtime after our first (unlocked)
+                # check but before this request inspects the state again.
+                lease_store.acquire(
+                    account_id=ACCOUNT_A,
+                    binding_revision=1,
+                    runtime_id="runtime-racing",
+                )
+            yield
+
+    monkeypatch.setattr(coordination, "coordination_lock", racing_lock)
+    applications = PropRuntimeApplicationStore(tmp_path / "application.json")
+    client = _client(
+        config_store=_FakeConfigStore(_configuration(revision=3)),
+        registry=_Registry(),
+        applications=applications,
+    )
+    response = _apply_request(client)
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "PROP_RUNTIME_APPLICATION_RUNTIME_ACTIVE"
+    assert applications.get(_configuration(revision=3).key)["state"] == "ABSENT"
+    assert entered
+
+
+def test_apply_is_refused_when_the_lease_is_untrusted(tmp_path, lease_root, monkeypatch):
+    """A corrupt lease is never read as "no runtime"."""
+
+    from backend.prop_trading import hyro_automation_service as service_module
+
+    monkeypatch.setattr(
+        service_module, "get_existing_hyro_automation_service", lambda: None
+    )
+    (lease_root / "hyro_runtime_lease.json").write_text("{not json", encoding="utf-8")
+    applications = PropRuntimeApplicationStore(tmp_path / "application.json")
+    client = _client(
+        config_store=_FakeConfigStore(_configuration(revision=3)),
+        registry=_Registry(),
+        applications=applications,
+    )
+    response = _apply_request(client)
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["code"] == "PROP_RUNTIME_APPLICATION_RUNTIME_ACTIVE"
+    assert body["fields"]["block"] == "HYRO_EXECUTION_RUNTIME_LEASE_UNTRUSTED"
+    assert applications.get(_configuration(revision=3).key)["state"] == "ABSENT"
+
+
+def test_apply_decides_under_the_coordination_lock(
+    tmp_path, lease_root, monkeypatch
+):
+    """The block check and the promotion happen while the lock is held."""
+
+    from backend.prop_trading import hyro_automation_service as service_module
+    from backend.prop_trading import hyro_runtime_coordination as coordination
+    from backend.prop_trading.prop_runtime_application import (
+        PropRuntimeApplicationStore as Store,
+    )
+
+    monkeypatch.setattr(
+        service_module, "get_existing_hyro_automation_service", lambda: None
+    )
+    state = {"held": False, "write_while_held": None}
+    real_lock = coordination.coordination_lock
+    real_apply = Store.apply
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def watched_lock(directory, **kwargs):
+        with real_lock(directory, **kwargs):
+            state["held"] = True
+            try:
+                yield
+            finally:
+                state["held"] = False
+
+    def watched_apply(self, **kwargs):
+        state["write_while_held"] = state["held"]
+        return real_apply(self, **kwargs)
+
+    monkeypatch.setattr(coordination, "coordination_lock", watched_lock)
+    monkeypatch.setattr(Store, "apply", watched_apply)
+    client = _client(
+        config_store=_FakeConfigStore(_configuration(revision=3)),
+        registry=_Registry(),
+        applications=PropRuntimeApplicationStore(tmp_path / "application.json"),
+    )
+    response = _apply_request(client)
+    assert response.status_code == 200, response.text
+    assert state["write_while_held"] is True

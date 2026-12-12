@@ -100,4 +100,48 @@ def create_hyro_automation_router(
     ) -> JSONResponse:
         return mutate(request, runtime.stop)
 
+    @router.post("/runtime-lease/reconcile")
+    async def reconcile_runtime_lease(
+        request: Request,
+        _identity: str = Depends(require_operator_session),
+        _csrf: str = Depends(require_csrf),
+    ) -> JSONResponse:
+        """Clear an ORPHANED runtime lease left by a dead process.
+
+        This is the only supported recovery for a lease whose owner is gone, and
+        it is deliberately explicit: the operator confirms the action and may pin
+        the runtime id they reviewed.  An ACTIVE lease is never cleared here.
+        """
+
+        if not _same_origin(request):
+            return JSONResponse(
+                status_code=403,
+                content={"ok": False, "error": {"code": "ORIGIN_REJECTED"}},
+            )
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "error": {"code": "HYRO_RUNTIME_LEASE_REQUEST_INVALID"},
+                },
+            )
+        if not isinstance(payload, dict):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "error": {"code": "HYRO_RUNTIME_LEASE_REQUEST_INVALID"},
+                },
+            )
+        result = runtime.reconcile_runtime_lease(
+            confirm=payload.get("confirm"),
+            expected_runtime_id=payload.get("expectedRuntimeId"),
+        )
+        if result.get("ok") is not True:
+            return JSONResponse(status_code=409, content=result)
+        return JSONResponse(status_code=200, content=result)
+
     return router

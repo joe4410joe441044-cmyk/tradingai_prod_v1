@@ -71,6 +71,57 @@ def _trial_journal_dir():
     return override if override is not None else hyro_state_root()
 
 
+# Block codes produced by the PROP configuration binding (FIX-R11).  They are a
+# different axis from the execution-account divergence: the account may be
+# perfectly well bound while the configuration the route captured is no longer
+# the one in force.
+_CONFIGURATION_BLOCKS = frozenset(
+    {
+        "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE",
+        "HYRO_ENTRY_CONFIGURATION_CHANGED",
+        "HYRO_ENTRY_CONFIGURATION_REVISION_CHANGED",
+    }
+)
+
+
+def read_configuration_binding(
+    provider: Callable[[], dict[str, Any] | None] | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Resolve the single governing configuration, or say why there is none.
+
+    Returns ``({"key", "revision"}, "BOUND")`` only for a complete answer.  A
+    missing provider is ``NOT_CONFIGURED`` (a composition that never wired the
+    authority); a provider that answers ``None``, raises, or returns a malformed
+    record is ``UNAVAILABLE``, which is a *blocking* state — never "no
+    configuration needed".
+    """
+
+    if provider is None:
+        return None, "NOT_CONFIGURED"
+    try:
+        current = provider()
+    except Exception:
+        return None, "UNAVAILABLE"
+    if not isinstance(current, dict):
+        return None, "UNAVAILABLE"
+    key = current.get("key")
+    revision = current.get("revision")
+    if not isinstance(key, str) or not key.strip():
+        return None, "UNAVAILABLE"
+    if type(revision) is not int or revision < 1:
+        return None, "UNAVAILABLE"
+    return {"key": key.strip(), "revision": revision}, "BOUND"
+
+
+def configuration_key_account(key: str) -> str | None:
+    """The account segment of a ``provider|challenge|phase|account`` key."""
+
+    if not isinstance(key, str) or "|" not in key:
+        return None
+    account = key.rsplit("|", 1)[-1].strip()
+    return account or None
+
+
 class HyroAutomationService:
     """Shared BOT/MANUAL execution boundary without a browser order method."""
 
@@ -83,6 +134,7 @@ class HyroAutomationService:
         journal: HyroExecutionJournal | None = None,
         binding_store: ExecutionAccountBindingStore | None = None,
         lease_store: HyroRuntimeLeaseStore | None = None,
+        configuration_authority: Callable[[], dict[str, Any] | None] | None = None,
     ) -> None:
         self._config = config or HyroTradingConfig.from_environment()
         self._adapter = adapter or HyroMcpTradingAdapter(config=self._config)
@@ -131,6 +183,15 @@ class HyroAutomationService:
                 binding_store.path if binding_store is not None else None
             )
         )
+        # FIX-R11: the PROP configuration the BOT route executes under.  The
+        # provider is the same one the MANUAL path uses (one applied-and-verified
+        # configuration, or nothing).  It is captured at START and re-checked at
+        # every send, so a save/apply under a live route cannot silently change
+        # the contract the BOT is trading against.
+        self._configuration_authority_override = configuration_authority
+        self._bound_configuration_provider: Callable[[], dict[str, Any] | None] | None = None
+        self._bound_configuration: dict[str, Any] | None = None
+        self._configuration_binding: str = "NOT_CONFIGURED"
 
     @staticmethod
     def _default_manager():
@@ -249,6 +310,26 @@ class HyroAutomationService:
         self._bound_identity = None
         self._bound_binding_revision = None
         self._bound_runtime_id = None
+        self._bound_configuration_provider = None
+        self._bound_configuration = None
+        self._configuration_binding = "NOT_CONFIGURED"
+
+    def seek_configuration_binding(self, manager: object | None) -> tuple[
+        dict[str, Any] | None, str, Callable[[], dict[str, Any] | None] | None
+    ]:
+        """Resolve the configuration provider this route must obey.
+
+        An explicitly injected provider wins.  Otherwise the manager's own
+        provider is used — the same wiring that governs the MANUAL path — so the
+        BOT and MANUAL routes are bound to one configuration authority.
+        """
+
+        provider = self._configuration_authority_override
+        if provider is None:
+            candidate = getattr(manager, "_configuration_authority_provider", None)
+            provider = candidate if callable(candidate) else None
+        configuration, status = read_configuration_binding(provider)
+        return configuration, status, provider
 
     def entry_authority_block(self) -> str | None:
         """Final pre-send authority re-check for the live route.
@@ -288,6 +369,24 @@ class HyroAutomationService:
                 and snapshot.binding.binding_revision != self._bound_binding_revision
             ):
                 return "HYRO_ENTRY_BINDING_REVISION_CHANGED"
+            # FIX-R11: the configuration the route was armed under must still be
+            # the configuration in force.  A save (or a new apply) after START
+            # changes the governing revision, and the BOT must not keep trading
+            # against a contract the operator has replaced.
+            binding_status = self._configuration_binding
+            if binding_status == "UNAVAILABLE":
+                return "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE"
+            if binding_status == "BOUND":
+                bound = self._bound_configuration or {}
+                current, status = read_configuration_binding(
+                    self._bound_configuration_provider
+                )
+                if status != "BOUND" or current is None:
+                    return "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE"
+                if current["key"] != bound.get("key"):
+                    return "HYRO_ENTRY_CONFIGURATION_CHANGED"
+                if current["revision"] != bound.get("revision"):
+                    return "HYRO_ENTRY_CONFIGURATION_REVISION_CHANGED"
             return None
 
     def _configured_account(self) -> dict[str, Any]:
@@ -374,6 +473,10 @@ class HyroAutomationService:
             return "NOT_RUNNING"
         if block is None:
             return "NONE"
+        if block in _CONFIGURATION_BLOCKS:
+            # The account identity is intact; the block is the configuration
+            # axis and must not be reported as an account divergence.
+            return "NONE"
         return {
             "HYRO_ENTRY_ACCOUNT_MISMATCH": "ACCOUNT_MISMATCH",
             "HYRO_ENTRY_BINDING_REVISION_CHANGED": "BINDING_REVISION_CHANGED",
@@ -383,12 +486,19 @@ class HyroAutomationService:
             "HYRO_ENTRY_RUNTIME_NOT_BOUND": "RUNTIME_NOT_BOUND",
         }.get(block, "UNKNOWN")
 
-    def _release_lease(self, runtime_id: str | None) -> None:
-        """Release the durable lease under the coordination lock.
+    def _release_lease(self, runtime_id: str | None) -> bool:
+        """Release the durable lease *this* runtime owns, under the lock.
 
         Best effort by design: a release failure must never mask the stop that
         already revoked authority, and a stale lease can only ever *block*
         mutations (fail-closed), never enable one.
+
+        FIX-R9: an unknown runtime id releases nothing.  ``HyroRuntimeLeaseStore
+        .release(runtime_id=None)`` removes whatever lease is present, so calling
+        it from a process that never started (a second worker, or the process
+        that came up after a crash) would silently delete an ``ORPHANED`` lease
+        and bypass the explicit operator reconciliation that an ambiguous prior
+        execution requires.
 
         If the coordination lock cannot be taken (another process is mid
         mutation) the owning runtime still releases directly: its own lease
@@ -397,20 +507,19 @@ class HyroAutomationService:
         """
 
         store = self._lease_store
-        if store is None:
-            return
+        if store is None or runtime_id is None:
+            return False
         try:
             with coordination_lock(store.path.parent):
-                store.release(runtime_id=runtime_id)
-            return
+                return bool(store.release(runtime_id=runtime_id))
         except RuntimeLeaseError:
             pass
         except Exception:
-            return
+            return False
         try:
-            store.release(runtime_id=runtime_id)
+            return bool(store.release(runtime_id=runtime_id))
         except Exception:
-            pass
+            return False
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -466,6 +575,16 @@ class HyroAutomationService:
                 ),
                 "bindingMutationAllowed": mutation_allowed,
                 "bindingMutationBlock": mutation_block,
+                # FIX-R11: which PROP configuration revision this route was
+                # armed under, and whether it is still the governing one.  The
+                # projection grants no authority; the send boundary re-checks it.
+                "configurationBinding": self._configuration_binding,
+                "boundConfiguration": (
+                    dict(self._bound_configuration)
+                    if self._bound_configuration is not None
+                    else None
+                ),
+                "configurationAuthorityGrantsAuthority": False,
                 "executionBinding": binding_snapshot.to_dict(),
                 "reconciliationStatus": (
                     "UNRESOLVED_PRIOR_EXECUTION"
@@ -486,6 +605,87 @@ class HyroAutomationService:
                     else "DISABLED"
                 ),
             }
+
+    def reconcile_runtime_lease(
+        self,
+        *,
+        confirm: object,
+        expected_runtime_id: object = None,
+    ) -> dict[str, Any]:
+        """Explicit operator reconciliation of an ``ORPHANED`` runtime lease.
+
+        A lease whose owner process is dead is ``ORPHANED``, never ``ABSENT``,
+        because that process may have left an ambiguous order behind.  Clearing
+        it is the only way to unblock a binding mutation or a new START, so it
+        is a deliberate, confirmed, operator-only action:
+
+        * ``confirm`` must be the literal ``CLEAR_ORPHANED_LEASE``; a typo must
+          never remove durable safety evidence;
+        * an ``ACTIVE`` lease is never cleared, and neither is a lease this
+          process currently owns;
+        * the caller may pin the runtime id it reviewed, so a lease that was
+          replaced between the review and the clear is not removed;
+        * the response reports the unresolved executions that the dead runtime
+          may have left behind, so the operator sees what the lease was
+          protecting.
+        """
+
+        store = self._lease_store
+        if store is None:
+            return {
+                "ok": False,
+                "error": {"code": "HYRO_EXECUTION_BINDING_COORDINATION_UNAVAILABLE"},
+            }
+        if confirm != "CLEAR_ORPHANED_LEASE":
+            return {
+                "ok": False,
+                "error": {"code": "HYRO_RUNTIME_LEASE_CONFIRMATION_REQUIRED"},
+            }
+        if self._bound_manager is not None:
+            return {
+                "ok": False,
+                "error": {"code": "HYRO_EXECUTION_BINDING_RUNTIME_ACTIVE"},
+            }
+        pinned = None
+        if expected_runtime_id is not None:
+            if not isinstance(expected_runtime_id, str) or not expected_runtime_id.strip():
+                return {
+                    "ok": False,
+                    "error": {"code": "HYRO_RUNTIME_LEASE_ID_INVALID"},
+                }
+            pinned = expected_runtime_id.strip()
+        unresolved = 0
+        if self._journal is not None:
+            try:
+                unresolved = len(self._journal.unresolved_entries())
+            except Exception:
+                unresolved = -1
+        try:
+            with coordination_lock(store.path.parent):
+                status, snapshot = store.clear_orphan(
+                    expected_runtime_id=pinned,
+                )
+        except RuntimeLeaseError as error:
+            return {"ok": False, "error": {"code": error.safe_code}}
+        if status == "NOT_ORPHANED":
+            return {
+                "ok": False,
+                "error": {"code": "HYRO_RUNTIME_LEASE_NOT_ORPHANED"},
+                "runtimeLease": snapshot.to_dict(),
+            }
+        if status == "RUNTIME_ID_MISMATCH":
+            return {
+                "ok": False,
+                "error": {"code": "HYRO_RUNTIME_LEASE_ID_MISMATCH"},
+                "runtimeLease": snapshot.to_dict(),
+            }
+        return {
+            "ok": True,
+            "mutation": status,
+            "unresolvedExecutionCount": unresolved,
+            "runtimeLease": store.read().to_dict(),
+            "automation": self.status(),
+        }
 
     def reconcile(
         self,
@@ -577,6 +777,30 @@ class HyroAutomationService:
             lease_store = self._lease_store
             if lease_store is None:
                 raise HyroTradingError("HYRO_EXECUTION_BINDING_COORDINATION_UNAVAILABLE")
+            # FIX-R11: arming execution requires the governing PROP
+            # configuration.  When a provider is wired (the real composition
+            # wires the same one the MANUAL path uses), "no single applied and
+            # verified configuration" is a refusal, not an implicit "no
+            # configuration needed".  The configuration must also name the
+            # account being armed, so a contract for another account can never
+            # govern this route.
+            (
+                bound_configuration,
+                configuration_binding,
+                configuration_provider,
+            ) = self.seek_configuration_binding(manager)
+            if configuration_binding == "UNAVAILABLE":
+                raise HyroTradingError("HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED")
+            if configuration_binding == "BOUND" and bound_configuration is not None:
+                contract_account = configuration_key_account(
+                    str(bound_configuration.get("key") or "")
+                )
+                if contract_account is None:
+                    raise HyroTradingError("HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED")
+                if contract_account != identity.account_id.value:
+                    raise HyroTradingError(
+                        "HYRO_RUNTIME_CONFIGURATION_ACCOUNT_MISMATCH"
+                    )
             binding_snapshot = self.execution_binding()
             if (
                 binding_snapshot.state is not BindingState.BOUND
@@ -631,6 +855,9 @@ class HyroAutomationService:
                 self._bound_identity = identity
                 self._bound_binding_revision = captured_revision
                 self._bound_runtime_id = runtime_id
+                self._bound_configuration_provider = configuration_provider
+                self._bound_configuration = bound_configuration
+                self._configuration_binding = configuration_binding
                 setattr(manager, "_hyro_automation_service", self)
                 return self.status()
             except Exception as error:
@@ -656,20 +883,47 @@ class HyroAutomationService:
             self._adapter.stop()
             manager = self._bound_manager
             engine = self._bound_engine
-            if manager is not None:
-                manager.set_execution_enabled(False)
-                manager.stop_loop()
+            # FIX-R10: revoking execution authority is the one step that must be
+            # provable.  If it raises, the bound state and the lease are kept so
+            # the route stays closed (the adapter is already stopped, and a live
+            # lease still blocks a binding mutation), and the caller receives a
+            # coded refusal instead of an unstructured 500.  Retrying STOP is
+            # the recovery path.
+            try:
+                if manager is not None:
+                    manager.set_execution_enabled(False)
+                    manager.stop_loop()
+            except Exception:
+                raise HyroTradingError("HYRO_RUNTIME_STOP_INCOMPLETE") from None
             if engine is not None:
-                from backend.prop_trading.hyro_strategy_order_bridge import remove_hyro_execution_route
-                remove_hyro_execution_route(engine)
+                try:
+                    from backend.prop_trading.hyro_strategy_order_bridge import remove_hyro_execution_route
+                    remove_hyro_execution_route(engine)
+                except Exception:
+                    # The engine route is inert once the adapter is stopped and
+                    # the sink's authority check is the real boundary.
+                    pass
             if manager is not None and getattr(manager, "_hyro_automation_service", None) is self:
-                delattr(manager, "_hyro_automation_service")
+                try:
+                    delattr(manager, "_hyro_automation_service")
+                except Exception:
+                    pass
             runtime_id = self._bound_runtime_id
             # Release the runtime slot only after authority is revoked, so the
-            # durable lease never outlives the authority it describes.
-            self._release_lease(runtime_id)
+            # durable lease never outlives the authority it describes.  Only a
+            # lease this process owns is released: a lease left behind by a dead
+            # process is cleared by the explicit operator reconciliation
+            # (``reconcile_runtime_lease``), never by a bare STOP.
+            released = self._release_lease(runtime_id)
             self._reset_bound_state()
-            return self.status()
+            result = self.status()
+            if runtime_id is None and not released:
+                result["leaseRelease"] = (
+                    "NOT_OWNED_BY_THIS_PROCESS"
+                    if self._lease_store is not None
+                    else "NO_DURABLE_ROOT"
+                )
+            return result
 
     def submit_strategy_order(self, intent: HyroStrategyOrder):
         """Internal BOT/MANUAL-common ingress; never exposed to the browser.
@@ -816,6 +1070,22 @@ class HyroAutomationService:
             add("instrumentEligibility", "BLOCKED", "CANONICAL_SYMBOL_UNAVAILABLE")
 
         add("propRules", "UNCONFIRMED", "HYRO_PROP_RULES_UNCONFIRMED")
+
+        # FIX-R11: report the configuration axis the send boundary enforces.
+        # Only a composition that wired the authority has anything to say here;
+        # NOT_CONFIGURED stays silent rather than inventing a requirement.
+        if self._configuration_binding == "BOUND":
+            block = self.entry_authority_block()
+            if block in _CONFIGURATION_BLOCKS:
+                add("propConfiguration", "BLOCKED", block)
+            else:
+                add("propConfiguration", "READY")
+        elif self._configuration_binding == "UNAVAILABLE":
+            add(
+                "propConfiguration",
+                "BLOCKED",
+                "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE",
+            )
 
         if self._journal is not None:
             try:
