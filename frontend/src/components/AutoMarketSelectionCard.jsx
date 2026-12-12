@@ -316,6 +316,17 @@ export default function AutoMarketSelectionCard({
         ].filter(Boolean).join(" · ")
         : null);
     const comparisonRows = comparison?.rows || [];
+    // R1-07/R1-10: the operator compares the reference candidate with at most
+    // four neighbours without expanding anything.  This compact strip is a
+    // summary of the ranking order; the RANKING section keeps the detailed
+    // table with reason codes and the truncated-count evidence.
+    const compactNearbyRows = comparisonRows.slice(0, 5);
+    const anchorRoleLabel = (() => {
+        const role = String(comparison?.anchorRole || "").toUpperCase();
+        if (role === "PREVIEW_CANDIDATE") return bi("PREVIEW — NOT COMMITTED", "プレビュー・未確定");
+        if (role === "COMMITTED_ACTIVE") return bi("COMMITTED", "確定");
+        return role || null;
+    })();
     const similarMarkets = comparison?.similarMarkets || null;
     const fallbackCandidates = comparison?.fallbackCandidates || [];
     const historyEvents = selectionHistory?.events || [];
@@ -415,6 +426,61 @@ export default function AutoMarketSelectionCard({
                         ) : null}
                     </div>
                 )}
+
+                {/* R1-07: compact ranking neighbours — visible by default so the
+                    operator never scrolls a rejected-instrument list to find the
+                    next-best candidates. Detail stays in the RANKING section. */}
+                <div className="ams-nearby" data-testid="ams-nearby-compact">
+                    <div className="ams-nearby-head">
+                        <span className="ams-nearby-title">{bi("NEARBY CANDIDATES", "近接候補")}</span>
+                        {present(comparison?.anchorSymbol) && (
+                            <span className="ams-nearby-anchor" data-testid="ams-nearby-anchor">
+                                {`${bi("REFERENCE", "基準")}: ${comparison.anchorSymbol}`}
+                                {anchorRoleLabel ? ` · ${anchorRoleLabel}` : ""}
+                                {present(comparison?.totalCandidates)
+                                    ? ` · ${displayAmsValue(comparison.returned)} / ${displayAmsValue(comparison.totalCandidates)}`
+                                    : ""}
+                            </span>
+                        )}
+                    </div>
+                    {compactNearbyRows.length > 0 ? (
+                        <table className="ams-nearby-table" data-testid="ams-nearby-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">RANK</th>
+                                    <th scope="col">SYMBOL</th>
+                                    <th scope="col">SCORE</th>
+                                    <th scope="col">Δ</th>
+                                    <th scope="col">{bi("STATUS", "状態")}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {compactNearbyRows.map((row) => (
+                                    <tr
+                                        key={`nearby-${row.symbol}-${row.rank ?? "x"}`}
+                                        className={row.isReference ? "ams-nearby-row ams-nearby-row--reference" : "ams-nearby-row"}
+                                    >
+                                        <td>{row.rank ?? "—"}</td>
+                                        <td>{row.symbol}</td>
+                                        <td>{formatScore(row.score)}</td>
+                                        <td>{row.isReference ? "—" : formatSignedDelta(row.scoreDifference)}</td>
+                                        <td className={statusClass(row.status)}>{row.statusLabel}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    ) : (
+                        <p className="ams-nearby-empty" data-testid="ams-nearby-empty">
+                            {comparison
+                                ? (comparison.reasonCodes?.length
+                                    ? comparison.reasonCodes.join(" · ")
+                                    : bi("NO COMPARABLE CANDIDATE EVIDENCE", "比較可能な候補証跡なし"))
+                                : (blockingReasonCodes.length
+                                    ? `${bi("NO NEARBY CANDIDATE", "近接候補なし")} · ${blockingReasonCodes.join(" · ")}`
+                                    : bi("NEARBY COMPARISON UNAVAILABLE", "近接比較は利用不可"))}
+                        </p>
+                    )}
+                </div>
 
                 {warnings.length > 0 && (
                     <div className="ams-warnings" data-testid="auto-market-selection-warnings" aria-label="Primary warnings">

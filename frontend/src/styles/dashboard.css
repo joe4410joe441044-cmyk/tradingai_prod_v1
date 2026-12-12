@@ -7040,6 +7040,74 @@ collapsed accordions (capital details / ranking / diagnostics).
     background: #0b1019;
 }
 
+/* R1-07/R1-10 — compact nearby candidates, always visible in the default view. */
+.ams-nearby {
+    display: grid;
+    gap: 5px;
+    padding: 8px 9px;
+    border: 1px solid #1a2330;
+    background: #0b1019;
+}
+
+.ams-nearby-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.ams-nearby-title {
+    color: #cfd6e0;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}
+
+.ams-nearby-anchor {
+    color: #7f8b9c;
+    font-size: 9px;
+    overflow-wrap: anywhere;
+}
+
+.ams-nearby-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: "Consolas", monospace;
+    font-size: 10px;
+    table-layout: auto;
+}
+
+.ams-nearby-table th,
+.ams-nearby-table td {
+    padding: 3px 6px;
+    border-bottom: 1px solid #1a2330;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.ams-nearby-table th {
+    color: #7f8b9c;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+.ams-nearby-table td {
+    color: #cfd6e0;
+}
+
+.ams-nearby-row--reference td {
+    background: #0d1622;
+    font-weight: 600;
+}
+
+.ams-nearby-empty {
+    margin: 0;
+    color: #9aa6b6;
+    font-size: 10px;
+    overflow-wrap: anywhere;
+}
+
 .ams-warning {
     display: flex;
     flex-wrap: wrap;

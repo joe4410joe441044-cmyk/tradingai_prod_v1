@@ -195,7 +195,10 @@ const selectionStatusLabel = (status) => {
 const normalizeComparisonRow = (row) => ({
     rank: row?.rank ?? null,
     symbol: present(row?.symbol) ? String(row.symbol) : "UNAVAILABLE",
-    score: present(row?.score) ? String(row.score) : "UNAVAILABLE",
+    // The ranking projection has carried both names; neither may be dropped.
+    score: present(row?.score)
+        ? String(row.score)
+        : (present(row?.rankingScore) ? String(row.rankingScore) : "UNAVAILABLE"),
     scoreDifference: present(row?.scoreDifference) ? String(row.scoreDifference) : "UNAVAILABLE",
     marketEligible: row?.marketEligible ?? null,
     executionEligible: row?.executionEligible ?? null,

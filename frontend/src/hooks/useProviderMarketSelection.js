@@ -54,6 +54,12 @@ export function useProviderMarketSelection(normalStatus = null) {
         || normalStatus?.providerSelection?.providerResolution?.registry
         || null;
     const registration = findProviderRegistration(registry);
+    // R1-10: the displayed provider name follows the resolved account context.
+    // The capability registration is authoritative when it resolves; the static
+    // account-mode label is only the fallback for an unregistered provider.
+    const providerLabel = (typeof registration?.displayName === "string" && registration.displayName.trim())
+        ? registration.displayName.trim()
+        : context.providerLabel;
 
     useEffect(() => {
         generation.current += 1;
@@ -120,7 +126,7 @@ export function useProviderMarketSelection(normalStatus = null) {
     const snapshotStatus = propState.phase === "READY" ? propState.status : null;
     const status = snapshotStatus || buildPropUnavailableStatus({
         registration,
-        providerLabel: context.providerLabel,
+        providerLabel,
         snapshotReason: propState.error,
         accountContext: {
             accountType: "PROP",
@@ -135,6 +141,7 @@ export function useProviderMarketSelection(normalStatus = null) {
     return {
         accountMode,
         ...context,
+        providerLabel,
         isProp: true,
         phase: propState.phase,
         loading: propState.phase === "LOADING",

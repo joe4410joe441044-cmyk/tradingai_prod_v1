@@ -322,3 +322,39 @@ test("R1-10 hundreds of candidates never render as hundreds of cards", async () 
     assert.ok(rejectedBlock.includes("12"));
     assert.ok(rejectedBlock.includes("LIQUIDITY_INSUFFICIENT"));
 });
+
+// R1-07/R1-10 second pass — the nearby comparison is visible without expanding
+// anything, while the detailed ranking table stays collapsed.
+test("R1-07 the compact nearby strip renders in the default view", async () => {
+    const html = await render({ status: normalStatus, collapsible: true });
+    assert.ok(html.includes("NEARBY CANDIDATES / 近接候補"));
+    assert.ok(html.includes('data-testid="ams-nearby-table"'));
+    assert.ok(html.includes('data-testid="ams-nearby-anchor"'));
+    assert.ok(html.includes("GALAUSDT"));
+    assert.ok(html.includes("MEWUSDT"));
+    // Score difference keeps four decimals and never exposes raw precision.
+    assert.ok(html.includes("-0.0084"));
+    assert.ok(!html.includes("-0.0084000000000000001"));
+    // The reference is named as a preview, never as a committed instrument.
+    assert.ok(html.includes("PREVIEW — NOT COMMITTED"));
+});
+
+test("R1-10 the compact strip precedes the collapsible ranking section", async () => {
+    const html = await render({ status: normalStatus, collapsible: true });
+    const strip = html.indexOf('data-testid="ams-nearby-compact"');
+    const rankingToggle = html.indexOf('data-testid="auto-market-selection-ranking-toggle"');
+    assert.ok(strip > 0, "the compact strip must render by default");
+    assert.ok(rankingToggle > strip, "the compact strip must precede the ranking toggle");
+    // The detailed neighbours table is still collapsed, so nothing is duplicated.
+    assert.ok(!html.includes("RANKING NEIGHBOURS / 近接銘柄"));
+});
+
+test("R1-11 an unavailable account explains the absent nearby comparison", async () => {
+    const html = await render({ status: propStatus, collapsible: true });
+    assert.ok(html.includes('data-testid="ams-nearby-compact"'));
+    assert.ok(html.includes('data-testid="ams-nearby-empty"'));
+    assert.ok(html.includes("NO NEARBY CANDIDATE / 近接候補なし"));
+    assert.ok(html.includes("HYRO_SNAPSHOT_UNAVAILABLE"));
+    assert.ok(!html.includes("NEARBY COMPARISON UNAVAILABLE / 近接比較は利用不可")
+        || html.includes("HYRO_SNAPSHOT_UNAVAILABLE"));
+});
