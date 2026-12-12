@@ -163,6 +163,43 @@ class NginxTemplateContractTest(unittest.TestCase):
     def test_config_location_exact(self):
         self.assertTrue(any("= /config" in line for line in self.lines))
 
+    def test_prop_paper_profile_transport_is_allowed(self):
+        """The browser must be able to reach the PROP PAPER profile mutations.
+
+        The generic /api/ policy denies every non-GET method, so each mutating
+        route needs its own route-scoped transport. Without these the profile
+        form renders but SAVE / VALIDATE / CONFIRM / ACTIVATE all fail with an
+        nginx 403 before the backend sees them.
+        """
+        unified = " ".join(self.lines)
+
+        draft = re.search(
+            r"location ~ \^/api/prop/paper-profile/draft\$ \{"
+            r"\s*limit_except GET HEAD OPTIONS PUT \{ deny all; \}",
+            unified,
+        )
+        lifecycle = re.search(
+            r"location ~ \^/api/prop/paper-profile/"
+            r"\(validate\|confirm\|activate\|deactivate\|restart\)\$ \{"
+            r"\s*limit_except GET HEAD OPTIONS POST \{ deny all; \}",
+            unified,
+        )
+
+        self.assertIsNotNone(draft, "PUT transport missing for the profile draft")
+        self.assertIsNotNone(
+            lifecycle, "POST transport missing for the profile lifecycle actions"
+        )
+
+    def test_prop_paper_profile_transport_stays_route_scoped(self):
+        """The new transports must not widen the /api/ mutation policy."""
+        api_policy = None
+        for index, line in enumerate(self.lines):
+            if line.startswith("location /api/"):
+                api_policy = self.lines[index + 1]
+                break
+        self.assertIsNotNone(api_policy, "generic /api/ policy missing")
+        self.assertEqual(api_policy, "limit_except GET HEAD OPTIONS {")
+
     def test_websocket_upgrade_headers(self):
         self.assertTrue(any("Upgrade $http_upgrade" in line for line in self.lines))
         self.assertTrue(
