@@ -324,6 +324,14 @@ class PaperPropProtection:
         if not self.bands:
             return self._publish(now, "NOT_CONFIGURED")
         sample = self._read_loss()
+        # The reader samples the live ledger with its own clock, so a sample
+        # taken after this evaluation started carries a later ``observed_at``.
+        # Judging it against the earlier timestamp would mark every sample
+        # "from the future" and pin the protection at LOSS_AUTHORITY_UNKNOWN
+        # forever. The sample is the later observation of the same process, so
+        # the evaluation timestamp follows it instead of discarding it.
+        if isinstance(sample, PaperPropLoss) and sample.observed_at > now:
+            now = sample.observed_at
         period = _loss_period(sample, self.account, now)
         if period is None or (self.last_sample and (
             sample.observed_at < self.last_sample.observed_at

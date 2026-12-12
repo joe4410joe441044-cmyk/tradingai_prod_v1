@@ -101,6 +101,41 @@ def _set_equity(engine, equity):
     engine.unrealized_pnl = 0.0
 
 
+def test_advancing_clock_does_not_pin_loss_authority_unknown(tmp_path):
+    """A live clock must not be rejected as a future sample.
+
+    The evaluation timestamps itself before it samples the ledger, so a
+    real clock returns an ``observed_at`` a few microseconds ahead of the
+    evaluation instant. Treating that as "from the future" would keep the
+    protection at LOSS_AUTHORITY_UNKNOWN forever, which is what production
+    did while the frozen-clock tests passed.
+    """
+
+    ticks = iter(range(1, 10000))
+    clock = [NOW]
+
+    def advancing():
+        # Every call moves the process clock forward, like datetime.now().
+        clock[0] = NOW + timedelta(microseconds=next(ticks))
+        return clock[0]
+
+    app, engine, manager, store, _ = _setup(tmp_path)
+    manager.clock = advancing
+    activated = _confirmed(manager)
+    runtime = activated["runtime"]
+    assert runtime["evaluationStatus"] == "FRESH"
+    assert runtime["lossAuthority"] == "SERVER_BOUND_PAPER_PROP_LEDGER"
+    assert runtime["protectionDisplayStatus"] == "ACTIVE"
+    assert runtime["entryBlockState"] == "INACTIVE"
+    assert runtime["lossPercent"]["DAILY"] == "0.000000"
+
+    service = engine.paper_prop_protection
+    service.clock = advancing
+    state = service.evaluate()
+    assert state["evaluationStatus"] == "FRESH"
+    assert state["stopReason"] is None
+
+
 def test_profile_create_save_reload_validate_confirm_activate(tmp_path):
     app, engine, manager, store, clock = _setup(tmp_path)
     initial = manager.status()
