@@ -370,3 +370,20 @@ test("FF03-R1 a complete similarity result with zero matches names the threshold
     assert.ok(html.includes("0.2500"));
     assert.ok(html.includes("MAX DISTANCE / 最大距離"));
 });
+
+test("FF03-R1 the ranking header separates the preview candidate from the committed instrument", async () => {
+    const html = await render({
+        ...ff03Status,
+        activeSymbol: null,
+        providerSelection: { ...ff03Status.providerSelection, selectedSymbol: null },
+        executionEligibility: {
+            ...ff03Status.executionEligibility,
+            selectedSymbol: "GALAUSDT",
+            marketTopSymbol: "GALAUSDT",
+        },
+    }, { expand: true });
+    assert.ok(html.includes("SELECTED CANDIDATE / 選定候補"));
+    assert.ok(html.includes("ACTIVE INSTRUMENT / 確定銘柄"));
+    assert.ok(html.includes("プレビュー・未確定"));
+    assert.ok(!html.includes("EXECUTION SELECTED / 実行選定銘柄"));
+});

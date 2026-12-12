@@ -275,6 +275,8 @@ export default function AutoMarketSelectionCard({
     const evaluationScope = execution.evaluationScope || model.evaluationScope || {};
     const accountContext = evaluationScope.accountContext
         || capital.inputAuthority || capital.capitalSource || null;
+    // Only the provider selection (or the runtime active symbol) is committed.
+    const committedSymbol = provider?.selectedSymbol || model.activeSymbol || null;
     const fallbackLabel = execution.fallbackApplied === true
         ? "YES"
         : execution.fallbackApplied === false ? "NO" : "UNAVAILABLE";
@@ -595,7 +597,19 @@ export default function AutoMarketSelectionCard({
                         <div className="ams-section">
                             <h4>{bi("SELECTION RESULT", "選定結果")}</h4>
                             <Field label={bi("MARKET TOP", "市場最上位")} value={execution.marketTopSymbol ?? top.symbol} wrap />
-                            <Field label={bi("EXECUTION SELECTED", "実行選定銘柄")} value={execution.selectedSymbol} wrap />
+                            {/* R1-05: a ranked candidate is not an active instrument. */}
+                            <Field
+                                label={bi("ACTIVE INSTRUMENT", "確定銘柄")}
+                                value={committedSymbol || bi("NO ACTIVE SYMBOL", "確定銘柄なし")}
+                                wrap
+                            />
+                            <Field
+                                label={bi("SELECTED CANDIDATE", "選定候補")}
+                                value={execution.selectedSymbol
+                                    ? `${execution.selectedSymbol}${committedSymbol ? "" : ` · ${bi("PREVIEW — NOT COMMITTED", "プレビュー・未確定")}`}`
+                                    : "—"}
+                                wrap
+                            />
                             <Field label={bi("FALLBACK APPLIED", "次候補採用")} value={fallbackLabel} wrap />
                             <Field label={bi("MARKET ELIGIBLE / REJECTED", "市場適格 / 除外")} value={`${countLabel(execution.marketEligibleCount)} / ${countLabel(execution.marketRejectedCount)}`} wrap />
                             <Field label={bi("EXECUTION ELIGIBLE / REJECTED", "実行適格 / 除外")} value={`${countLabel(execution.executionEligibleCount)} / ${countLabel(execution.executionRejectedCount)}`} wrap />

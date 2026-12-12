@@ -129,7 +129,7 @@ test("G6 expanded accordion groups are bilingual", async () => {
         "REQUIRED MARGIN / 必要証拠金", "AVAILABLE MARGIN / 利用可能証拠金",
         "LIQUIDITY STATUS / 流動性状態", "GLOBAL MM STATUS / グローバルMM状態",
         "SELECTION RESULT / 選定結果", "MARKET TOP / 市場最上位",
-        "EXECUTION SELECTED / 実行選定銘柄", "FALLBACK APPLIED / 次候補採用",
+        "SELECTED CANDIDATE / 選定候補", "ACTIVE INSTRUMENT / 確定銘柄", "FALLBACK APPLIED / 次候補採用",
         "RANKED CANDIDATES / 候補ランキング",
         "SELECTION MODE / 選定モード", "NEXT REQUESTED SYMBOL / 次回要求銘柄",
         "AUTO RUNTIME MODE / 自動実行モード", "RUNTIME STATE / 実行状態",

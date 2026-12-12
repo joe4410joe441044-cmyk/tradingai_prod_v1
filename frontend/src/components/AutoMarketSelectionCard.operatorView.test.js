@@ -209,7 +209,7 @@ test("RANKING expands to ranked candidates, eligibility and rejection reasons", 
         assert.ok(panel, "ranking panel must expand");
         const html = renderToStaticMarkup(createElement(({ children }) => children, null, panel.props.children));
         for (const expected of [
-            "SELECTION RESULT", "MARKET TOP", "EXECUTION SELECTED",
+            "SELECTION RESULT", "MARKET TOP", "SELECTED CANDIDATE",
             "FALLBACK APPLIED", "RANKED CANDIDATES", "1. DYMUSDT", "2. ETHUSDT",
             "EXECUTABLE", "NOT EXECUTABLE", "MINIMUM_NOTIONAL_EXCEEDS_CAPITAL",
         ]) {
