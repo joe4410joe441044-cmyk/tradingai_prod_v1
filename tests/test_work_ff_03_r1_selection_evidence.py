@@ -85,7 +85,8 @@ def hyro_identity():
 # ---------------------------------------------------------------------------
 
 def test_paper_account_context_resolves_without_registry_identity():
-    context = build_paper_account_context()
+    # Verification is derived from the Money Management capital authority.
+    context = build_paper_account_context(capital_source="PAPER_ACCOUNT")
 
     assert context.resolved is True
     assert context.identity_source == IDENTITY_SOURCE_PAPER_RUNTIME
@@ -102,6 +103,19 @@ def test_paper_account_context_resolves_without_registry_identity():
     # Resolution never grants order authority, on any path.
     assert context.to_dict()["orderAuthority"] is False
     assert context.to_dict()["executionAuthority"] == "DISABLED"
+
+
+def test_paper_identity_is_unverified_without_capital_authority_evidence():
+    """A constant `true` would be a claim; the flag must follow the evidence."""
+
+    context = build_paper_account_context()
+    assert context.resolved is True
+    assert context.identity_verified is False
+    assert context.reason_codes == ("PAPER_CAPITAL_AUTHORITY_UNVERIFIED",)
+
+    verified = build_paper_account_context(capital_source="PAPER_ACCOUNT")
+    assert verified.identity_verified is True
+    assert verified.reason_codes == ()
 
 
 def test_paper_context_key_is_a_fingerprint_not_an_account_id():

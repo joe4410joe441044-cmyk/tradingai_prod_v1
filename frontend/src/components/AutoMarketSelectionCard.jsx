@@ -209,7 +209,9 @@ export default function AutoMarketSelectionCard({
     // R1-05 / R1-06: "no blocking reason" must not read like missing evidence.
     // When nothing is blocking but no instrument is committed, the reason is the
     // selection mode itself: MANUAL requires an explicit operator commit.
-    const hasCommittedSelection = present(model.activeSymbol) || present(provider?.selectedSymbol);
+    // R1-05: only the runtime active symbol is committed; a provider-selected
+    // preview candidate is not a commitment.
+    const hasCommittedSelection = present(model.activeSymbol);
     const awaitingManualCommit = !savedSnapshot
         && model.availability === "AVAILABLE"
         && !hasCommittedSelection
@@ -275,8 +277,10 @@ export default function AutoMarketSelectionCard({
     const evaluationScope = execution.evaluationScope || model.evaluationScope || {};
     const accountContext = evaluationScope.accountContext
         || capital.inputAuthority || capital.capitalSource || null;
-    // Only the provider selection (or the runtime active symbol) is committed.
-    const committedSymbol = provider?.selectedSymbol || model.activeSymbol || null;
+    // R1-05: only the runtime active symbol is a committed instrument.
+    // providerSelection.selectedSymbol / executionEligibility.selectedSymbol are
+    // engine candidates and must never be promoted to "active".
+    const committedSymbol = model.activeSymbol || null;
     const fallbackLabel = execution.fallbackApplied === true
         ? "YES"
         : execution.fallbackApplied === false ? "NO" : "UNAVAILABLE";
@@ -677,8 +681,14 @@ export default function AutoMarketSelectionCard({
                                 <Field label={bi("STATUS", "状態")} value={similarMarkets?.status} className={statusClass(similarMarkets?.status)} wrap />
                                 <Field label={bi("METHOD", "手法")} value={similarMarkets?.method} wrap />
                                 <Field label={bi("OBSERVATIONS", "観測数")} value={`${displayAmsValue(similarMarkets?.observations)} / ${displayAmsValue(similarMarkets?.minimumObservations)}`} wrap />
-                                <Field label={bi("WINDOW", "評価窓")} value={similarMarkets?.evidenceScope} wrap />
-                                <Field label={bi("CORRELATION", "相関")} value={similarMarkets?.correlationAvailable ? "AVAILABLE" : "UNAVAILABLE"} className={similarMarkets?.correlationAvailable ? "" : "status-warning"} wrap />
+                                <Field label={bi("EVIDENCE SCOPE", "評価範囲")} value={similarMarkets?.evidenceScope} wrap />
+                                <Field
+                                    label={bi("RETURN CORRELATION", "リターン相関")}
+                                    value={similarMarkets?.correlationAvailable
+                                        ? bi("AVAILABLE", "利用可能")
+                                        : bi("NOT USED — DISTANCE ONLY", "未使用 — 距離のみ")}
+                                    wrap
+                                />
                                 {similarMarkets?.maximumDistance && (
                                     <Field
                                         label={bi("MAX DISTANCE", "最大距離")}

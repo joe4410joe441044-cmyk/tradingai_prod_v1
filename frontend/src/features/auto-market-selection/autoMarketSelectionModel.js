@@ -494,6 +494,9 @@ export function buildAutoMarketSelectionModel(status, requestedSymbol) {
 // merged into one list.
 // ---------------------------------------------------------------------------
 
+// Backend DEFAULT_NEIGHBOUR_LIMIT = 5 returns the reference plus four
+// neighbours; this limit counts *neighbours*, so 4 keeps the two contracts
+// aligned rather than off by one.
 export const NEARBY_CANDIDATE_LIMIT = 4;
 
 export const ANCHOR_ROLE_LABELS = Object.freeze({

@@ -564,6 +564,7 @@ def build_paper_account_context(
     prop_program: Optional[str] = None,
     prop_phase: Optional[str] = None,
     account_type: AccountType = AccountType.NORMAL,
+    capital_source: Optional[str] = None,
 ) -> SelectionAccountContext:
     """Canonical account context of the internal PAPER account.
 
@@ -571,9 +572,15 @@ def build_paper_account_context(
     and risk budget come from the Money Management capital contract with
     ``PAPER_ACCOUNT`` authority.  No registry record is required to evaluate it
     and no ``acc_`` identifier is invented for it.
+
+    ``capital_source`` is the observed authority from that contract.  The
+    identity is only *verified* when the evidence actually names
+    ``PAPER_ACCOUNT``; a caller that cannot supply it gets an unverified context
+    with an explicit reason instead of a constant ``true``.
     """
 
     execution_venue = str(execution_venue).strip().upper()
+    verified = str(capital_source or "").strip().upper() == "PAPER_ACCOUNT"
     return SelectionAccountContext(
         account_type=account_type,
         execution_mode="PAPER",
@@ -581,7 +588,8 @@ def build_paper_account_context(
         provider_id=provider_id,
         stage=(prop_phase or "NORMAL"),
         identity_source=IDENTITY_SOURCE_PAPER_RUNTIME,
-        identity_verified=True,
+        identity_verified=verified,
+        reason_codes=() if verified else ("PAPER_CAPITAL_AUTHORITY_UNVERIFIED",),
         context_key=account_context_key(
             account_type, "PAPER", execution_venue, provider_id
         ),
@@ -598,6 +606,7 @@ def build_runtime_account_context(
     provider_id: str = KUCOIN_FUTURES_PROVIDER,
     prop_program: Optional[str] = None,
     prop_phase: Optional[str] = None,
+    account_authority_observed: Optional[bool] = None,
 ) -> SelectionAccountContext:
     """Account context derived from the observed runtime account authority.
 
@@ -606,10 +615,15 @@ def build_runtime_account_context(
     observed, but no immutable registry identity is bound to it.  The context is
     therefore verified as a *runtime* scope, and is labelled as such so the UI
     never claims a registered account identity.
+
+    ``account_authority_observed`` is the read result of that authority.  Only a
+    positive observation verifies the scope; ``None`` stays unverified with an
+    explicit reason instead of a constant ``true``.
     """
 
     execution_venue = str(execution_venue).strip().upper()
     mode = str(execution_mode).strip().upper()
+    verified = account_authority_observed is True
     return SelectionAccountContext(
         account_type=account_type,
         execution_mode=mode,
@@ -617,7 +631,8 @@ def build_runtime_account_context(
         provider_id=provider_id,
         stage=(prop_phase or "NORMAL"),
         identity_source=IDENTITY_SOURCE_RUNTIME_ACCOUNT,
-        identity_verified=True,
+        identity_verified=verified,
+        reason_codes=() if verified else ("RUNTIME_ACCOUNT_AUTHORITY_UNVERIFIED",),
         context_key=account_context_key(
             account_type, mode, execution_venue, provider_id
         ),

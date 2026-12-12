@@ -21,6 +21,7 @@ const REASON = Object.freeze({
     CAPITAL: "CAPITAL_AUTHORITY_UNAVAILABLE",
     ACCOUNT: "ACCOUNT_CONTEXT_UNAVAILABLE",
     PROVIDER: "PROVIDER_REGISTRATION_INVALID",
+    PROVIDER_UNKNOWN: "PROVIDER_RESOLUTION_UNAVAILABLE",
 });
 
 const capabilityOf = (registration, key) => {
@@ -40,9 +41,9 @@ const isAvailable = (status) => status === "AVAILABLE";
  */
 export function derivePropBlockingReasons(registration, { snapshotAvailable = false } = {}) {
     const reasons = [];
-    if (!registration) {
-        reasons.push(REASON.PROVIDER);
-    }
+    // Capability blockers come first: they are the real gate the operator must
+    // clear.  Missing registry evidence is reported last and never as an
+    // assertion that the provider registration itself is invalid.
     if (!isAvailable(capabilityOf(registration, "instrumentUniverse"))) {
         reasons.push(REASON.UNIVERSE);
     }
@@ -54,6 +55,9 @@ export function derivePropBlockingReasons(registration, { snapshotAvailable = fa
     }
     if (!snapshotAvailable) {
         reasons.push(REASON.SNAPSHOT_MISSING);
+    }
+    if (!registration) {
+        reasons.push(REASON.PROVIDER_UNKNOWN);
     }
     return [...new Set(reasons)];
 }
@@ -135,8 +139,8 @@ export function buildPropUnavailableStatus({
             providerDisplayName: providerLabel,
             stage: "PROP",
             accountType: PROP_ACCOUNT_TYPE,
-            dataSource: "LIVE_RUNTIME",
-            notLiveObservation: false,
+            dataSource: "PROVIDER_CONTEXT_UNAVAILABLE",
+            notLiveObservation: true,
             status: "UNAVAILABLE",
             selectedSymbol: null,
             completeness: registration?.universeScope || "UNKNOWN",

@@ -219,6 +219,8 @@ class SelectionReportBuilder:
         )
         comparison = build_candidate_comparison(
             result, ranking=ranking, scanner=scanner, limit=comparison_limit,
+            # R1-05: only the configured active instrument is committed.
+            committed_symbol=(str(active_symbol).upper() if active_symbol else None),
         )
 
         history_event = None

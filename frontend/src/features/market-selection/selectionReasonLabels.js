@@ -87,6 +87,11 @@ export const SELECTION_REASON_LABELS = Object.freeze({
         ja: "類似評価の観測数不足",
         sentence: "比較可能な観測数が不足しているため、類似銘柄を算出できません。",
     },
+    PROVIDER_RESOLUTION_UNAVAILABLE: {
+        en: "PROVIDER RESOLUTION UNAVAILABLE",
+        ja: "プロバイダー解決の証跡なし",
+        sentence: "プロバイダー解決の証跡がこの画面に供給されていないため、能力判定を確定できません。",
+    },
     SIMILARITY_ANCHOR_FEATURES_INCOMPLETE: {
         en: "SIMILARITY ANCHOR FEATURES INCOMPLETE",
         ja: "基準銘柄の特徴量不足",

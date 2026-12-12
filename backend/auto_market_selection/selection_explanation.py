@@ -671,10 +671,18 @@ def build_selection_explanation(
             execution_eligible = bool(selected_candidate.get("executionEligible"))
         if market_eligible is None and selected_candidate.get("marketEligible") is not None:
             market_eligible = bool(selected_candidate.get("marketEligible"))
+    # Eligibility must come from the subject's own evaluated evidence when the
+    # scanner document does not carry it.  It is never inferred from commitment.
+    if execution_eligible is None and anchor_ranking.get("executionEligible") is not None:
+        execution_eligible = bool(anchor_ranking.get("executionEligible"))
+    if market_eligible is None and anchor_ranking.get("scannerEligible") is not None:
+        market_eligible = bool(anchor_ranking.get("scannerEligible"))
     anchor_rejections = _unique(_reason_from(anchor_scanner))
-    committed = bool(subject_symbol) and subject_symbol == selected and status in {
-        "SELECTED", "FALLBACK_SELECTED", "EXECUTABLE_CANDIDATE_AVAILABLE",
-    }
+    # R1-05: only the configured active instrument is committed.  The engine
+    # status (including EXECUTABLE_CANDIDATE_AVAILABLE) and its selectedSymbol
+    # are a preview candidate, so they must never mark the subject as committed.
+    normalized_active_for_commit = str(active_symbol).upper() if active_symbol else None
+    committed = bool(subject_symbol) and normalized_active_for_commit == subject_symbol
     if execution_eligible is True or (execution_eligible is None and committed):
         eligibility_phrase = "market and execution eligible"
     elif execution_eligible is False:

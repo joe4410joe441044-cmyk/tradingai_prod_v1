@@ -63,8 +63,11 @@ test("a declared unavailable capability is reported by name", () => {
     assert.deepEqual(reasons, ["CAPITAL_AUTHORITY_UNAVAILABLE"]);
 
     const allMissing = derivePropBlockingReasons(null);
-    assert.ok(allMissing.includes("PROVIDER_REGISTRATION_INVALID"));
-    assert.ok(allMissing.includes("OFFICIAL_UNIVERSE_UNAVAILABLE"));
+    // No registry evidence is a missing resolution, not proof of invalidity,
+    // and the real capability gate is reported first.
+    assert.ok(allMissing.includes("PROVIDER_RESOLUTION_UNAVAILABLE"));
+    assert.ok(!allMissing.includes("PROVIDER_REGISTRATION_INVALID"));
+    assert.equal(allMissing[0], "OFFICIAL_UNIVERSE_UNAVAILABLE");
 });
 
 test("PROP never claims order or execution authority", () => {

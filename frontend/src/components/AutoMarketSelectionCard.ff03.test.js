@@ -372,10 +372,12 @@ test("FF03-R1 a complete similarity result with zero matches names the threshold
 });
 
 test("FF03-R1 the ranking header separates the preview candidate from the committed instrument", async () => {
+    // Backend shape that actually occurs: the engine selected a candidate and
+    // providerSelection repeats it, but no instrument is committed (active null).
     const html = await render({
         ...ff03Status,
         activeSymbol: null,
-        providerSelection: { ...ff03Status.providerSelection, selectedSymbol: null },
+        providerSelection: { ...ff03Status.providerSelection, selectedSymbol: "GALAUSDT" },
         executionEligibility: {
             ...ff03Status.executionEligibility,
             selectedSymbol: "GALAUSDT",
@@ -383,7 +385,26 @@ test("FF03-R1 the ranking header separates the preview candidate from the commit
         },
     }, { expand: true });
     assert.ok(html.includes("SELECTED CANDIDATE / 選定候補"));
+    assert.ok(html.includes("GALAUSDT · PREVIEW — NOT COMMITTED / プレビュー・未確定"));
     assert.ok(html.includes("ACTIVE INSTRUMENT / 確定銘柄"));
-    assert.ok(html.includes("プレビュー・未確定"));
+    // The active instrument is empty even though both selections name GALAUSDT.
+    assert.ok(html.includes("NO ACTIVE SYMBOL / 確定銘柄なし"));
     assert.ok(!html.includes("EXECUTION SELECTED / 実行選定銘柄"));
+});
+
+test("FF03-R1 only the active symbol is a committed instrument", async () => {
+    const html = await render({
+        ...ff03Status,
+        activeSymbol: "BTCUSDT",
+        providerSelection: { ...ff03Status.providerSelection, selectedSymbol: "BTCUSDT" },
+        executionEligibility: {
+            ...ff03Status.executionEligibility,
+            selectedSymbol: "GALAUSDT",
+            marketTopSymbol: "GALAUSDT",
+        },
+    }, { expand: true });
+    assert.ok(html.includes("ACTIVE INSTRUMENT / 確定銘柄"));
+    assert.ok(html.includes("BTCUSDT"));
+    assert.ok(html.includes("GALAUSDT"));
+    assert.ok(!html.includes("プレビュー・未確定"));
 });

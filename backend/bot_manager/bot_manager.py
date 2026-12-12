@@ -5878,10 +5878,17 @@ class BotManager:
         )
 
         counts = live.to_dict() if hasattr(live, "to_dict") else {}
+        capital_source = counts.get("capitalSource") or getattr(capital, "capital_source", None)
         if paper_mode:
-            account_context = build_paper_account_context()
+            # R1-04: verification comes from the Money Management capital
+            # authority, never from a constant.
+            account_context = build_paper_account_context(capital_source=capital_source)
         else:
-            account_context = build_runtime_account_context()
+            account_context = build_runtime_account_context(
+                account_authority_observed=bool(
+                    counts.get("accountFresh") and counts.get("authorityFresh")
+                ),
+            )
         resolution = resolve_selection_account_context(account_context)
         registration = resolution.registration
         resolved = resolution.resolved
