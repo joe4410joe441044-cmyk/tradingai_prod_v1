@@ -129,6 +129,21 @@ test("reselect control requires AUTO mode with an active symbol", () => {
     );
 });
 
+test("R1-10 a PROP read-only account states the structural reason, not a generic one", () => {
+    assert.deepEqual(
+        deriveReselectControl(
+            { availability: "UNAVAILABLE", selectionMode: "UNAVAILABLE", activeSymbol: null },
+            { disabled: true, reason: "PROP_HISTORICAL_READ_ONLY" },
+        ),
+        { disabled: true, reason: "PROP_HISTORICAL_READ_ONLY" },
+    );
+    // The override never widens availability for an ordinary account.
+    assert.deepEqual(
+        deriveReselectControl(null, { disabled: false, reason: null }),
+        { disabled: true, reason: "SELECTION_UNAVAILABLE" },
+    );
+});
+
 test("reselect control blocks during an in-flight switch and honors overrides", () => {
     assert.deepEqual(
         deriveReselectControl({

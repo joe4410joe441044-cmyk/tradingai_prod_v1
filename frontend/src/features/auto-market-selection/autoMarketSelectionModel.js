@@ -397,6 +397,12 @@ const RESELECT_BLOCKED_SWITCH_STATES = new Set([
 
 export function deriveReselectControl(status, overrides = {}) {
     const model = buildAutoMarketSelectionModel(status);
+    // A read-only historical account cannot re-select for a structural reason
+    // that the availability check would otherwise mask as a generic
+    // SELECTION_UNAVAILABLE (R1-10: the control states its real reason).
+    if (overrides.disabled && overrides.reason === "PROP_HISTORICAL_READ_ONLY") {
+        return { disabled: true, reason: "PROP_HISTORICAL_READ_ONLY" };
+    }
     if (model.availability !== "AVAILABLE") {
         return { disabled: true, reason: "SELECTION_UNAVAILABLE" };
     }
