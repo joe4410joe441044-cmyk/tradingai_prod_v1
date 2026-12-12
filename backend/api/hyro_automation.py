@@ -136,10 +136,16 @@ def create_hyro_automation_router(
                     "error": {"code": "HYRO_RUNTIME_LEASE_REQUEST_INVALID"},
                 },
             )
-        result = runtime.reconcile_runtime_lease(
-            confirm=payload.get("confirm"),
-            expected_runtime_id=payload.get("expectedRuntimeId"),
-        )
+        try:
+            result = runtime.reconcile_runtime_lease(
+                confirm=payload.get("confirm"),
+                expected_runtime_id=payload.get("expectedRuntimeId"),
+            )
+        except HyroTradingError as error:
+            return JSONResponse(
+                status_code=409,
+                content={"ok": False, "error": {"code": error.safe_code}},
+            )
         if result.get("ok") is not True:
             return JSONResponse(status_code=409, content=result)
         return JSONResponse(status_code=200, content=result)
