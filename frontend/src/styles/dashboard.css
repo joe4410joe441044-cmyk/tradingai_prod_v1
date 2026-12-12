@@ -5149,13 +5149,23 @@ Collapsed by default; expands to show runtime diagnostics.
 
 .ams-reselect-cell {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
+    gap: 4px 8px;
     min-width: 0;
     min-height: 34px;
     padding: 7px 9px;
     border: 1px solid #1a2330;
     background: #0d131c;
+}
+
+.ams-reselect-reason {
+    color: #d8a13a;
+    font-family: "Consolas", monospace;
+    font-size: 9px;
+    letter-spacing: 0.3px;
+    overflow-wrap: anywhere;
 }
 
 .ams-reselect:hover:not(:disabled) {

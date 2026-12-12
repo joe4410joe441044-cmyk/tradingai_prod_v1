@@ -539,6 +539,13 @@ export default function AutoMarketSelectionCard({
                             <span className="ams-reselect-label">{reselectLabel}</span>
                             <span className="ams-reselect-label-ja">{reselectJapanese}</span>
                         </button>
+                        {/* R1-10: a disabled control must state its reason, not
+                            only bury it in a tooltip/aria-label. */}
+                        {reselectBlocked && (
+                            <span className="ams-reselect-reason" data-testid="auto-market-selection-reselect-reason">
+                                {describeReason(reselectTitle)}
+                            </span>
+                        )}
                     </div>
                 </div>
             </div>
