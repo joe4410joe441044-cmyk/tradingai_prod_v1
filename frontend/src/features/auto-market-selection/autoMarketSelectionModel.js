@@ -636,3 +636,15 @@ export const IDENTITY_SOURCE_LABELS = Object.freeze({
     RUNTIME_ACCOUNT_CONTEXT: "RUNTIME ACCOUNT / 実行中口座",
     UNAVAILABLE: "UNRESOLVED / 未解決",
 });
+
+// Work FF-03-R1 — bilingual selection-reason labels and the PROP unavailable
+// explanation are re-exported here so the card keeps a single presentation
+// import surface (the card test harness rewrites exactly this module path).
+export {
+    SELECTION_REASON_LABELS,
+    describeReason,
+    primaryReasonSentenceJa,
+    reasonLabel,
+    reasonSentenceJa,
+} from "../market-selection/selectionReasonLabels.js";
+export { buildPropUnavailableSummaryJa } from "../market-selection/propSelectionContext.js";

@@ -10,6 +10,9 @@ import {
     formatCapital,
     formatScore,
     formatSignedDelta,
+    buildPropUnavailableSummaryJa,
+    describeReason,
+    reasonSentenceJa,
 } from "../features/auto-market-selection/autoMarketSelectionModel.js";
 
 const statusClass = (value) => {
@@ -174,10 +177,35 @@ export default function AutoMarketSelectionCard({
     const showTopCandidate = present(top.symbol) && top.symbol !== activeSymbolLabel && !savedSnapshot;
     const availableCapital = execution.availableCapital ?? capital.availableCapital;
     const riskBudget = execution.riskBudget ?? capital.riskBudget;
-    const currentReason = currentReasons[0]
-        || (savedSnapshot || model.availability !== "AVAILABLE"
+    const selectionModeLabel = String(model.selectionMode || autoRuntime.mode || "").toUpperCase();
+    // R1-05 / R1-06: "no blocking reason" must not read like missing evidence.
+    // When nothing is blocking but no instrument is committed, the reason is the
+    // selection mode itself: MANUAL requires an explicit operator commit.
+    const hasCommittedSelection = present(model.activeSymbol) || present(provider?.selectedSymbol);
+    const awaitingManualCommit = !savedSnapshot
+        && model.availability === "AVAILABLE"
+        && !hasCommittedSelection
+        && selectionModeLabel === "MANUAL";
+    const primaryReasonCode = currentReasons[0] || (awaitingManualCommit ? "AWAITING_OPERATOR_COMMIT_MANUAL_MODE" : null);
+    const currentReason = primaryReasonCode
+        ? describeReason(primaryReasonCode)
+        : (savedSnapshot || model.availability !== "AVAILABLE"
             ? bi("REASON EVIDENCE UNAVAILABLE", "理由の証跡がありません")
             : bi("NO BLOCKING REASON RECORDED", "阻害理由の記録なし"));
+    const currentReasonSentenceJa = primaryReasonCode
+        ? reasonSentenceJa(primaryReasonCode)
+        : null;
+    // R1-11: a PROP account with no live evidence still gets a deterministic
+    // Japanese explanation assembled from its real blocking codes.
+    const isPropAccount = String(model.providerSelection?.accountType || model.providerContext?.accountType || "").toUpperCase() === "PROP";
+    const propUnavailableJa = (isPropAccount && model.availability !== "AVAILABLE")
+        ? buildPropUnavailableSummaryJa(
+            model.providerSelection?.blockingReasonCodes || model.reasons || [],
+            model.providerSelection?.providerDisplayName || "HyroTrader",
+        )
+        : null;
+    const fallbackSummaryJa = propUnavailableJa
+        || (awaitingManualCommit ? currentReasonSentenceJa : null);
     const REASON_SCOPE_LABELS = {
         ACCOUNT_PROVIDER: bi("ACCOUNT / PROVIDER", "口座・プロバイダー"),
         SYMBOL_SWITCH: bi("SYMBOL SWITCH", "銘柄切替"),
@@ -308,7 +336,7 @@ export default function AutoMarketSelectionCard({
                     {showTopCandidate && (
                         <PrimaryCard label={bi("TOP CANDIDATE", "最有力候補") + " · PREVIEW"} value={topCandidateLabel} />
                     )}
-                    <PrimaryCard label={bi("EXECUTION ELIGIBILITY", "実行適格性")} value={primaryExecution} className={statusClass(primaryExecution)} testId="auto-market-selection-evaluation" />
+                    <PrimaryCard label={bi("EXECUTION ELIGIBILITY", "実行適格性")} value={describeReason(primaryExecution) || primaryExecution} className={statusClass(primaryExecution)} testId="auto-market-selection-evaluation" />
                     <PrimaryCard label={bi("AVAILABLE CAPITAL", "利用可能資金")} value={capitalValue(availableCapital)} />
                     <PrimaryCard label={bi("RISK BUDGET", "リスク予算")} value={capitalValue(riskBudget)} />
                     <PrimaryCard
@@ -321,15 +349,16 @@ export default function AutoMarketSelectionCard({
                     />
                 </div>
 
-                {(explanationSummaryJa || explanationSummary) && (
+                {(explanationSummaryJa || explanationSummary || fallbackSummaryJa) && (
                     <div className="ams-selection-summary" data-testid="ams-selection-summary">
                         <span className="ams-selection-summary-subject">
-                            {explanationSubject || bi("SELECTION SUBJECT", "説明対象")}
+                            {explanationSubject
+                                || (propUnavailableJa ? bi("PROP SELECTION", "PROP選定") : bi("SELECTION SUBJECT", "説明対象"))}
                             {explanation?.subjectSymbol ? ` · ${explanation.subjectSymbol}` : ""}
                         </span>
-                        {explanationSummaryJa ? (
-                            <span className="ams-selection-summary-text" data-testid="ams-selection-summary-ja" title={explanationSummaryJa}>
-                                {explanationSummaryJa}
+                        {(explanationSummaryJa || fallbackSummaryJa) ? (
+                            <span className="ams-selection-summary-text" data-testid="ams-selection-summary-ja" title={explanationSummaryJa || fallbackSummaryJa}>
+                                {explanationSummaryJa || fallbackSummaryJa}
                             </span>
                         ) : null}
                         {explanationSummaryEn ? (

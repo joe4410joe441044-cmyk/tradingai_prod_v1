@@ -202,3 +202,35 @@ test("the card preserves order-authority false for both accounts", async () => {
         assert.ok(!/ORDER AUTHORITY \/ 注文権限<\/span><strong[^>]*>YES/.test(html));
     }
 });
+
+test("R1-05/R1-06 a MANUAL account with no committed instrument states the real reason", async () => {
+    // Production shape: nothing is blocking, yet no instrument is committed.
+    // "NO BLOCKING REASON RECORDED" read like missing evidence; the true reason
+    // is the selection mode, which requires an explicit operator commit.
+    const html = await render({ status: { ...normalStatus, selectionExplanation: null, reasons: [] } });
+    assert.ok(html.includes("AWAITING_OPERATOR_COMMIT_MANUAL_MODE"));
+    assert.ok(html.includes("手動モードのため未確定"));
+    assert.ok(!html.includes("NO BLOCKING REASON RECORDED"));
+});
+
+test("R1-11 the PROP blocker is bilingual and explained in Japanese", async () => {
+    const html = await render({ status: propStatus });
+    // The reason cell keeps the auditable code AND a Japanese label.
+    assert.ok(html.includes("HYRO_SNAPSHOT_UNAVAILABLE · PROP保存スナップショットなし"));
+    assert.ok(!html.includes("NONE REPORTED / 報告なし"));
+    // A deterministic Japanese explanation is present for the unavailable state.
+    assert.ok(html.includes('data-testid="ams-selection-summary-ja"'));
+    assert.ok(html.includes("PROP SELECTION / PROP選定"));
+    assert.ok(html.includes("HyroTrader接続で公式銘柄ユニバースを取得すると、選定対象が表示されます。"));
+});
+
+test("R1-09 an unknown reason code stays visible instead of being guessed", async () => {
+    const html = await render({
+        status: {
+            ...normalStatus,
+            selectionExplanation: null,
+            providerSelection: { ...normalStatus.providerSelection, status: "UNAVAILABLE", reasonCodes: ["SOME_NEW_CODE_V9"] },
+        },
+    });
+    assert.ok(html.includes("SOME_NEW_CODE_V9"));
+});

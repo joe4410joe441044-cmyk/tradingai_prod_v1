@@ -102,3 +102,10 @@ site-packages/
 
 # Local credentials must never be tracked
 /token_chatID_BinanceAPI.txt
+
+# Test harness scratch directories (mkdtemp under the source tree)
+frontend/src*/**/.*-test-*/
+frontend/src/**/.*-test-*/
+frontend/src/**/.*-test-[A-Za-z0-9]*/
+frontend/src/**/.ams-card-*/
+fork_backend_test

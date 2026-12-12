@@ -9,6 +9,8 @@
 // Nothing here fabricates market evidence. Every blocking reason is derived
 // from a declared provider capability or from a real read failure.
 
+import { primaryReasonSentenceJa } from "./selectionReasonLabels.js";
+
 export const PROP_PROVIDER_ID = "HYROTRADER";
 export const PROP_ACCOUNT_TYPE = "PROP";
 
@@ -190,4 +192,24 @@ export function findProviderRegistration(registry, providerId = PROP_PROVIDER_ID
     const providers = Array.isArray(registry?.providers) ? registry.providers : [];
     const target = String(providerId || "").toUpperCase();
     return providers.find((item) => String(item?.providerId || "").toUpperCase() === target) || null;
+}
+
+const UNIVERSE_CODES = new Set([REASON.UNIVERSE, REASON.MARKET_DATA]);
+
+/**
+ * Deterministic Japanese explanation for a PROP account with no live selection.
+ *
+ * It is assembled only from codes the engine or the capability matrix really
+ * produced, plus the documented next step for the missing official universe. No
+ * market evidence is implied.
+ */
+export function buildPropUnavailableSummaryJa(reasonCodes = [], providerLabel = "HyroTrader") {
+    const codes = Array.isArray(reasonCodes) ? reasonCodes.filter(Boolean) : [];
+    const sentence = primaryReasonSentenceJa(codes)
+        || "選定に必要な証跡が揃っていないため、PROPの市場選定はまだ実行できません。";
+    const head = `${providerLabel}のPROP口座では、まだ市場選定を実行できません。`;
+    const next = codes.some((code) => UNIVERSE_CODES.has(code))
+        ? "HyroTrader接続で公式銘柄ユニバースを取得すると、選定対象が表示されます。"
+        : "証跡が揃うと選定対象が表示されます。";
+    return `${head}${sentence}${next}`;
 }

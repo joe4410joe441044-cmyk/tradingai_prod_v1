@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
     buildPropUnavailableStatus,
+    buildPropUnavailableSummaryJa,
     derivePropBlockingReasons,
     findProviderRegistration,
     PROP_PROVIDER_ID,
@@ -98,4 +99,23 @@ test("shared market observation is described as compatible, not as a native venu
     // Compatibility is declared, not proven: the data still reports unavailable.
     assert.equal(status.providerSelection.marketDataAvailable, false);
     assert.equal(status.providerUniverse.marketDataStatus, "UNAVAILABLE");
+});
+
+test("R1-06/R1-11 the unavailable PROP state explains itself in Japanese", () => {
+    const sentence = buildPropUnavailableSummaryJa([
+        "HYRO_SNAPSHOT_UNAVAILABLE",
+        "OFFICIAL_UNIVERSE_UNAVAILABLE",
+    ], "HyroTrader");
+    assert.match(sentence, /HyroTraderのPROP口座では、まだ市場選定を実行できません。/);
+    assert.match(sentence, /保存済みスナップショット/);
+    // The documented next step is named only because the universe really is missing.
+    assert.match(sentence, /HyroTrader接続で公式銘柄ユニバースを取得すると/);
+});
+
+test("the PROP explanation never claims a market fact", () => {
+    const sentence = buildPropUnavailableSummaryJa(["CAPITAL_AUTHORITY_UNAVAILABLE"], "HyroTrader");
+    assert.match(sentence, /資金権限/);
+    assert.ok(!/流動性|価格|スプレッド/.test(sentence));
+    // Unknown codes still produce a sentence that admits the gap.
+    assert.match(buildPropUnavailableSummaryJa(["SOMETHING_NEW"]), /証跡が揃っていない/);
 });
