@@ -4,6 +4,8 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from typing import Mapping
 
+from .read_model_projection import build_ff03_selection_view
+
 
 def _mapping(value):
     return value if isinstance(value, Mapping) else {}
@@ -50,6 +52,20 @@ def build_auto_market_selection_status(
         provider_selection.to_read_model()
         if hasattr(provider_selection, "to_read_model")
         else provider_selection
+    )
+    # Work FF-03: universal provider + explainable selection projection.
+    # Absent evidence stays absent (never a fabricated empty object).
+    provider_explanation = deepcopy(provider_data.get("explanation")) if provider_data else None
+    ff03_view_source = "PROVIDER_SELECTION_REPORT" if provider_explanation else None
+    candidate_comparison = (
+        deepcopy(provider_data.get("candidateComparison")) if provider_data else None
+    )
+    selection_history = (
+        deepcopy(provider_data.get("selectionHistory")) if provider_data else None
+    )
+    provider_universe = deepcopy(provider_data.get("universe")) if provider_data else None
+    provider_resolution = (
+        deepcopy(provider_data.get("providerResolution")) if provider_data else None
     )
     scanner = _mapping(audit.get("scannerSummary"))
     ranking = _mapping(audit.get("rankingSummary"))
@@ -352,6 +368,39 @@ def build_auto_market_selection_status(
         "readOnly": True,
     }
 
+    # --- Work FF-03: explainable selection + candidate comparison ----------
+    # When no authoritative provider selection report exists (for example a
+    # read-only KuCoin venue observation with no provider account binding), the
+    # same explanation/comparison surfaces are derived from the selection
+    # evidence that does exist.  Absent evidence still produces an explicit
+    # *unavailable* explanation, never an invented one.
+    if provider_explanation is None and (audit_has_summary or canonical_ranking):
+        derived_view = build_ff03_selection_view(
+            provider_selection=provider_data or None,
+            audit_event=audit or None,
+            ranking_result=canonical_ranking or None,
+            scanner_result=canonical_scanner or None,
+            selection_mode=selection_mode,
+            active_symbol=active_symbol,
+            selected_symbol=selected_symbol,
+            market_top_symbol=market_top_symbol,
+            status=execution_status,
+            provider=(provider_data or {}).get("provider"),
+            stage=(provider_data or {}).get("stage"),
+            universe=provider_universe,
+            provider_resolution=provider_resolution,
+            history=selection_history,
+        )
+        provider_explanation = derived_view.get("explanation")
+        candidate_comparison = derived_view.get("candidateComparison")
+        provider_universe = (
+            derived_view.get("providerUniverse") or provider_universe
+        )
+        provider_resolution = (
+            derived_view.get("providerResolution") or provider_resolution
+        )
+        if derived_view:
+            ff03_view_source = derived_view.get("source")
     return {
         "selectionMode": str(selection_mode or "MANUAL").upper(),
         "activeSymbol": str(active_symbol).upper() if active_symbol else None,
@@ -375,6 +424,12 @@ def build_auto_market_selection_status(
         "liveReadOnly": deepcopy(live_data) if live_data else None,
         "liveAuto": live_auto,
         "providerSelection": deepcopy(provider_data) if provider_data else None,
+        "selectionExplanation": provider_explanation,
+        "selectionExplanationSource": ff03_view_source,
+        "candidateComparison": candidate_comparison,
+        "selectionHistory": selection_history,
+        "providerUniverse": provider_universe,
+        "providerResolution": provider_resolution,
         "productionIntegration": deepcopy(integration_data),
         "executabilitySettings": deepcopy(executability_data),
         "liveAccountAuthority": deepcopy(account_data) if account_data else None,

@@ -46,6 +46,11 @@ from backend.prop_trading.contracts import (
 )
 
 from .candidate_ranking import CandidateRankingEngine, RankingStatus
+from .market_data_resolution import (
+    MarketDataResolutionStatus,
+    MarketDataSourceRegistry,
+    default_market_data_registry,
+)
 from .market_scanner import (
     MarketScanner,
     ScannerCandidate,
@@ -53,9 +58,17 @@ from .market_scanner import (
     ScannerInput,
     TickerSnapshot,
 )
+from .provider_contract import (
+    CapabilityStatus,
+    ProviderRegistration,
+    ProviderRegistry,
+    ProviderResolutionStatus,
+    resolve_provider_registration,
+)
 from .provider_universe import (
     HYRO_EXECUTION_VENUES,
     HYRO_PROVIDER,
+    AssetClass,
     ProviderUniverseSnapshot,
     UniverseCompleteness,
     account_stage,
@@ -295,6 +308,9 @@ class ProviderSelectionInput:
     maximum_compatibility_age_seconds: int = 60
     excluded_symbols: Tuple[str, ...] = ()
     require_market_data_compatibility: bool = True
+    provider_registry: Optional[ProviderRegistry] = None
+    market_data_registry: Optional[MarketDataSourceRegistry] = None
+    enforce_provider_capabilities: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.context, ProviderSelectionContext):
@@ -364,6 +380,12 @@ class ProviderSelectionResult:
     execution_unknown_count: int
     selected_evidence: Optional[dict] = None
     selected_market_context: Optional[dict] = None
+    provider_resolution_status: Optional[str] = None
+    market_data_status: Optional[str] = None
+    market_data_source_venue: Optional[str] = None
+    market_data_reason_codes: Tuple[str, ...] = ()
+    universe_scope: Optional[str] = None
+    asset_classes: Tuple[str, ...] = ()
     contract_version: str = PROVIDER_SELECTION_CONTRACT_VERSION
     order_authority: bool = False
     analysis_ranked_symbols: Tuple[str, ...] = ()
@@ -411,12 +433,37 @@ class ProviderSelectionResult:
             },
             "selectedEvidence": _encoded(self.selected_evidence),
             "selectedMarketContext": _encoded(self.selected_market_context),
+            "providerResolutionStatus": self.provider_resolution_status,
+            "marketDataStatus": self.market_data_status,
+            "marketDataSourceVenue": self.market_data_source_venue,
+            "marketDataReasonCodes": list(self.market_data_reason_codes),
+            "universeScope": self.universe_scope,
+            "assetClasses": list(self.asset_classes),
             "orderAuthority": False,
             "orderCreated": False,
             "orderSubmitted": False,
             "sizingStage": "PRE_SELECTION_ELIGIBILITY",
             "requiresExecutionTimeRevalidation": True,
         }
+
+    def evaluation_id(self) -> str:
+        """Deterministic evidence identifier for cross-report correlation."""
+
+        payload = {
+            "provider": self.provider,
+            "accountId": self.account_id,
+            "stage": self.stage,
+            "universeRevision": self.universe_revision,
+            "evaluatedAt": _encoded(self.evaluated_at),
+            "status": self.status.value,
+            "selectedSymbol": self.selected_symbol,
+            "reasonCodes": list(self.reason_codes),
+        }
+        import json
+        from hashlib import sha256
+
+        identity = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+        return "ams-selection-" + sha256(identity.encode("utf-8")).hexdigest()[:20]
 
     def to_read_model(self) -> dict:
         return {
@@ -452,6 +499,13 @@ class ProviderSelectionResult:
             "unevaluatedCandidates": [dict(item) for item in self.unevaluated_candidates],
             "executionOutcomes": [dict(item) for item in self.execution_outcomes],
             "orderAuthority": False,
+            "providerResolutionStatus": self.provider_resolution_status,
+            "marketDataStatus": self.market_data_status,
+            "marketDataSourceVenue": self.market_data_source_venue,
+            "marketDataReasonCodes": list(self.market_data_reason_codes),
+            "universeScope": self.universe_scope,
+            "assetClasses": list(self.asset_classes),
+            "evaluationId": self.evaluation_id(),
         }
 
     def to_analysis_handoff(self) -> dict:
@@ -694,10 +748,69 @@ def _observation_outcome(observation: Optional[ScannerCandidate]):
     return "REJECT", reasons
 
 
-def _gate_symbol(request, symbol, observation, instrument, prop_gate):
+def _capability_registration(request):
+    """Resolve the provider capability document when FF-03 enforcement is on.
+
+    A registration alone is not enough: the capabilities that selection
+    actually consumes must be available.  An incomplete provider stays
+    non-executable instead of silently producing a candidate.  Execution
+    capability is deliberately *not* required — market selection is not order
+    authority — but an unknown/unavailable observation or universe/metadata
+    capability fails closed.
+    """
+
+    if not (request.enforce_provider_capabilities or request.provider_registry is not None):
+        return None, None, ()
+    resolution = resolve_provider_registration(
+        request.context.account_identity, request.provider_registry
+    )
+    if not resolution.resolved:
+        return resolution.registration, resolution.status.value, tuple(resolution.reason_codes)
+    registration = resolution.registration
+    required = [
+        ("INSTRUMENT_UNIVERSE", registration.instrument_universe_capability),
+        ("INSTRUMENT_METADATA", registration.instrument_metadata_capability),
+        ("OBSERVATION", registration.observation_capability),
+        ("CAPITAL_AUTHORITY", registration.capital_authority_capability),
+    ]
+    if request.context.is_prop:
+        required.append(("PROP_RULE", registration.prop_rule_capability))
+    reasons = [
+        f"{name}_CAPABILITY_UNAVAILABLE"
+        for name, status in required
+        if status is not CapabilityStatus.AVAILABLE
+    ]
+    return registration, resolution.status.value, tuple(dict.fromkeys(reasons))
+
+
+def _effective_asset_class(instrument, registration) -> AssetClass:
+    """Adapter-declared asset class, else the provider's registered scope."""
+
+    if instrument.has_declared_asset_class:
+        return instrument.asset_class
+    if registration is not None and registration.supported_asset_classes:
+        return registration.supported_asset_classes[0]
+    return AssetClass.UNKNOWN
+
+
+def _gate_symbol(request, symbol, observation, instrument, prop_gate,
+                 registration=None, market_data_gate=None):
     if instrument is None:
         return "UNKNOWN", ("PROVIDER_INSTRUMENT_UNAVAILABLE",)
     outcomes = [_observation_outcome(observation)]
+
+    if registration is not None:
+        effective_asset_class = _effective_asset_class(instrument, registration)
+        if not registration.supports_asset_class(effective_asset_class):
+            outcomes.append(("REJECT", ("ASSET_CLASS_UNSUPPORTED",)))
+        if market_data_gate is not None:
+            md_status, md_reasons = market_data_gate
+            if md_status is MarketDataResolutionStatus.AVAILABLE:
+                outcomes.append(("PASS", ()))
+            elif md_status is MarketDataResolutionStatus.UNKNOWN:
+                outcomes.append(("UNKNOWN", md_reasons or ("MARKET_DATA_CONNECTIVITY_UNKNOWN",)))
+            else:
+                outcomes.append(("REJECT", md_reasons or ("MARKET_DATA_UNAVAILABLE",)))
 
     if instrument.account_eligible is None:
         outcomes.append(("UNKNOWN", ("ACCOUNT_INSTRUMENT_ELIGIBILITY_UNKNOWN",)))
@@ -742,6 +855,9 @@ def _market_context(instrument, observation, request) -> dict:
         "symbol": instrument.symbol,
         "exchangeSymbol": instrument.exchange_symbol,
         "quantityUnit": instrument.quantity_unit.value,
+        "assetClass": instrument.asset_class.value,
+        "providerSymbol": instrument.exchange_symbol,
+        "canonicalInstrumentId": instrument.canonical_instrument_id,
         "executionVenue": request.context.account_identity.execution_venue.value,
         "marketDataVenue": request.context.market_data_venue,
         "bestBid": _encoded(observation.best_bid),
@@ -764,8 +880,15 @@ def _market_context(instrument, observation, request) -> dict:
     }
 
 
-def select_provider_market(request: ProviderSelectionInput) -> ProviderSelectionResult:
-    """Run the provider-aware selection pipeline and return bound evidence."""
+def select_provider_market(
+    request: ProviderSelectionInput, *, evidence_out: Optional[dict] = None,
+) -> ProviderSelectionResult:
+    """Run the provider-aware selection pipeline and return bound evidence.
+
+    ``evidence_out`` is an optional mutable mapping used by FF-03's report
+    builder to receive the intermediate *existing* scanner/ranking cycles
+    without re-running them.  It never changes selection behaviour.
+    """
 
     if not isinstance(request, ProviderSelectionInput):
         raise TypeError("ProviderSelectionInput required")
@@ -801,8 +924,40 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
             market_eligible_count=0, market_rejected_count=0,
             execution_eligible_count=0, execution_rejected_count=0,
             execution_unknown_count=0,
+            universe_scope=universe.scope.value,
+            asset_classes=[item.value for item in universe.asset_classes],
             **result_binding,
         )
+
+    registration, provider_resolution_status, capability_reasons = _capability_registration(request)
+    if capability_reasons:
+        return ProviderSelectionResult(
+            status=ProviderSelectionStatus.UNAVAILABLE,
+            selected_symbol=None, selected_rank=None, fallback_applied=False,
+            prop_required=context.is_prop, prop_eligible=False,
+            ranked_symbols=(), skipped_candidates=(),
+            reason_codes=capability_reasons,
+            universe_count=len(universe.instruments), evaluated_count=0,
+            unevaluated_count=len(universe.instruments),
+            market_eligible_count=0, market_rejected_count=0,
+            execution_eligible_count=0, execution_rejected_count=0,
+            execution_unknown_count=0,
+            provider_resolution_status=provider_resolution_status,
+            universe_scope=universe.scope.value,
+            asset_classes=[item.value for item in universe.asset_classes],
+            **result_binding,
+        )
+
+    market_data_by_symbol = {}
+    if request.market_data_registry is not None:
+        registry = request.market_data_registry or default_market_data_registry()
+        for instrument in universe.instruments:
+            asset_class = _effective_asset_class(instrument, registration)
+            market_data_by_symbol[instrument.symbol] = registry.resolve(
+                provider_id=context.provider,
+                asset_class=asset_class,
+                requested_venue=context.market_data_venue,
+            )
 
     ticker_index = _ticker_index(request.ticker_snapshot)
     contracts, metadata_by_symbol, instruments, unevaluated = _build_contracts(
@@ -836,13 +991,23 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
         candidate_source="market_eligible",
     )
     observations = _observations(scanner_result)
+    if evidence_out is not None:
+        evidence_out["scanner"] = scanner_result
+        evidence_out["ranking"] = ranking
+        evidence_out["registration"] = registration
+        evidence_out["market_data"] = dict(market_data_by_symbol)
     prop_gate = _prop_gate(request)
 
     evaluated_symbols = tuple(sorted(metadata_by_symbol))
     outcomes = {}
     for symbol in evaluated_symbols:
+        resolution = market_data_by_symbol.get(symbol)
+        market_data_gate = None
+        if resolution is not None:
+            market_data_gate = (resolution.status, tuple(resolution.reason_codes))
         outcomes[symbol] = _gate_symbol(
-            request, symbol, observations.get(symbol), instruments.get(symbol), prop_gate
+            request, symbol, observations.get(symbol), instruments.get(symbol), prop_gate,
+            registration=registration, market_data_gate=market_data_gate,
         )
 
     market_eligible_count = sum(
@@ -945,6 +1110,22 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
         }
         for symbol, (outcome, reasons) in outcomes.items()
     )
+    summary_symbol = selected_symbol or (market_top if market_top else None)
+    summary_resolution = (
+        market_data_by_symbol.get(summary_symbol) if summary_symbol else None
+    )
+    if summary_resolution is None and market_data_by_symbol:
+        summary_resolution = next(iter(market_data_by_symbol.values()))
+    market_data_status = (
+        summary_resolution.status.value if summary_resolution is not None else None
+    )
+    market_data_venue = (
+        summary_resolution.venue_id if summary_resolution is not None else None
+    )
+    market_data_reasons = (
+        tuple(summary_resolution.reason_codes) if summary_resolution is not None else ()
+    )
+
     return ProviderSelectionResult(
         status=status,
         selected_symbol=selected_symbol,
@@ -970,6 +1151,12 @@ def select_provider_market(request: ProviderSelectionInput) -> ProviderSelection
         execution_unknown_count=execution_unknown_count,
         selected_evidence=selected_evidence,
         selected_market_context=selected_market_context,
+        provider_resolution_status=provider_resolution_status,
+        market_data_status=market_data_status,
+        market_data_source_venue=market_data_venue,
+        market_data_reason_codes=market_data_reasons,
+        universe_scope=universe.scope.value,
+        asset_classes=tuple(item.value for item in universe.asset_classes),
         **result_binding,
     )
 

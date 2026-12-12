@@ -248,7 +248,7 @@ AMS_READ_MODEL_OBSERVATION_KEYS = frozenset({
     "liveObservation", "liveAccountAuthority", "paperAccountAuthority",
     "capitalEligibility", "executabilitySettings",
     "capitalEligibilityContract", "productionIntegration",
-    "observationAuthority",
+    "observationAuthority", "providerSelection",
 })
 
 
@@ -5853,6 +5853,61 @@ class BotManager:
         )
         return state
 
+    def _ff03_venue_selection_context(self, *, live, capital, paper_mode):
+        """Read-only Work FF-03 venue context for the selection card.
+
+        This reports what the runtime actually observed about its *venue*: it
+        is not a provider account resolution.  No immutable account identity is
+        bound to the read-only runtime, so a provider selection is deliberately
+        left ``UNAVAILABLE`` with ``ACCOUNT_IDENTITY_UNAVAILABLE`` instead of
+        borrowing a KuCoin assumption.  Universe counts are real observations
+        (``None`` stays ``None`` and is never coerced to zero).
+        """
+
+        from backend.auto_market_selection.provider_contract import (
+            provider_capability_matrix,
+        )
+
+        counts = live.to_dict() if hasattr(live, "to_dict") else {}
+        reason_codes = ["ACCOUNT_IDENTITY_UNAVAILABLE"]
+        return {
+            "status": "UNAVAILABLE",
+            "reasonCodes": reason_codes,
+            "interpretation": "VENUE_READ_ONLY_CONTEXT",
+            "provider": "KUCOIN_FUTURES",
+            "stage": "NORMAL",
+            "accountId": None,
+            "accountType": None,
+            "selectedSymbol": None,
+            "selectedRank": None,
+            "fallbackApplied": None,
+            "universeRevision": None,
+            "completeness": "UNKNOWN",
+            "marketDataVenue": "KUCOIN_FUTURES_PUBLIC",
+            "marketDataStatus": (
+                "AVAILABLE" if counts.get("tickerEvaluatedAt") else "UNKNOWN"
+            ),
+            "evaluatedAt": getattr(live, "timestamp", None),
+            "counts": {
+                "universeCount": counts.get("universeCount"),
+                "evaluatedCount": counts.get("evaluatedCount"),
+                "marketEligibleCount": counts.get("eligibleCount"),
+                "executionEligibleCount": None,
+                "executionRejectedCount": None,
+                "capitalSource": getattr(capital, "capital_source", None),
+            },
+            "providerResolution": {
+                "status": "UNRESOLVED",
+                "reasonCodes": reason_codes,
+                "registry": provider_capability_matrix(),
+            },
+            "propRequired": False,
+            "propEligible": False,
+            "orderAuthority": False,
+            "executionAuthority": "DISABLED",
+            "readOnly": True,
+        }
+
     def refresh_production_ams_read_model(
         self, *, force=False, requested_mode=None, requested_dry_run=None,
     ):
@@ -6021,6 +6076,11 @@ class BotManager:
                     "authorityFresh": capital.authority_fresh,
                 },
             }
+            observation["providerSelection"] = (
+                self._ff03_venue_selection_context(
+                    live=live, capital=capital, paper_mode=paper_mode,
+                )
+            )
             if paper_mode:
                 observation["paperAccountAuthority"] = (
                     self._paper_observation_account(capital)
@@ -15568,6 +15628,7 @@ class BotManager:
                 observation.get("evaluationContext")
                 or observation.get("observationAuthority")
             ),
+            provider_selection=observation.get("providerSelection"),
             live_auto_runtime=self.live_auto_selection_runtime.get_status(),
         )
 

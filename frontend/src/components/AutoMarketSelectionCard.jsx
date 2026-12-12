@@ -120,6 +120,8 @@ export default function AutoMarketSelectionCard({
 }) {
     const [capitalExpanded, setCapitalExpanded] = useState(false);
     const [rankingExpanded, setRankingExpanded] = useState(false);
+    const [reasonExpanded, setReasonExpanded] = useState(false);
+    const [historyExpanded, setHistoryExpanded] = useState(false);
     const [providerExpanded, setProviderExpanded] = useState(false);
     const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(false);
     const model = buildAutoMarketSelectionModel(status, requestedSymbol);
@@ -187,6 +189,19 @@ export default function AutoMarketSelectionCard({
         ? "YES"
         : execution.fallbackApplied === false ? "NO" : "UNAVAILABLE";
     const countLabel = (value) => executionCountLabel(execution, value);
+
+    // Work FF-03 — explainable selection surfaces (all evidence-derived).
+    const explanation = model.selectionExplanation;
+    const comparison = model.candidateComparison;
+    const selectionHistory = model.selectionHistory;
+    const universeSummary = model.providerUniverse;
+    const explanationSummary = explanation?.summary || null;
+    const explanationSubject = explanation?.subjectLabel || null;
+    const comparisonRows = comparison?.rows || [];
+    const similarMarkets = comparison?.similarMarkets || null;
+    const fallbackCandidates = comparison?.fallbackCandidates || [];
+    const historyEvents = selectionHistory?.events || [];
+    const universeCountLabel = (value) => (present(value) ? String(value) : "UNAVAILABLE");
 
     return (
         <section
@@ -256,6 +271,18 @@ export default function AutoMarketSelectionCard({
                     <PrimaryCard label={bi("CURRENT REASON", "現在の理由")} value={currentReason} className="ams-current-reason" wide testId="auto-market-selection-current-reason" />
                 </div>
 
+                {explanationSummary && (
+                    <div className="ams-selection-summary" data-testid="ams-selection-summary">
+                        <span className="ams-selection-summary-subject">
+                            {explanationSubject || bi("SELECTION SUBJECT", "説明対象")}
+                            {explanation?.subjectSymbol ? ` · ${explanation.subjectSymbol}` : ""}
+                        </span>
+                        <span className="ams-selection-summary-text" title={explanationSummary}>
+                            {explanationSummary}
+                        </span>
+                    </div>
+                )}
+
                 {warnings.length > 0 && (
                     <div className="ams-warnings" data-testid="auto-market-selection-warnings" aria-label="Primary warnings">
                         {warnings.map((warning) => (
@@ -287,6 +314,80 @@ export default function AutoMarketSelectionCard({
 
             {/* COLLAPSIBLE SECONDARY INFORMATION — collapsed by default */}
             <div className="ams-accordions">
+                {explanation && (
+                    <Accordion
+                        id="ams-selection-reason"
+                        testId="auto-market-selection-reason-toggle"
+                        label={bi("SELECTION REASON", "選定理由")}
+                        expanded={reasonExpanded}
+                        onToggle={() => setReasonExpanded((value) => !value)}
+                    >
+                        <div className="ams-section-grid">
+                            <div className="ams-section">
+                                <h4>{bi("EXPLANATION SUBJECT", "説明対象")}</h4>
+                                <Field label={bi("SUBJECT", "対象区分")} value={explanation.subjectLabel} wrap />
+                                <Field label={bi("SYMBOL", "銘柄")} value={explanation.subjectSymbol} wrap />
+                                <Field label={bi("SELECTION MODE", "選定モード")} value={explanation.diagnostics.selectionMode} wrap />
+                                <Field label={bi("EVALUATION ID", "評価ID")} value={explanation.evaluationId} title={displayAmsValue(explanation.evaluationId)} wrap />
+                                <Field label={bi("EVALUATED AT", "評価時刻")} value={explanation.evaluatedAt} wrap />
+                                <p className="ams-explanation-summary" data-testid="ams-selection-explanation-summary">
+                                    {explanation.summary}
+                                </p>
+                                {explanation.rejectionReasons.length > 0 && (
+                                    <Field label={bi("REJECTION REASONS", "除外理由")} value={explanation.rejectionReasons.join(" · ")} wrap />
+                                )}
+                            </div>
+
+                            <div className="ams-section">
+                                <h4>{bi("EVALUATED COMPONENTS", "評価コンポーネント")}</h4>
+                                {explanation.components.length === 0 ? (
+                                    <p className="ams-empty">{bi("NO COMPONENT EVIDENCE", "評価証跡なし")}</p>
+                                ) : (
+                                    <ul className="ams-component-list" data-testid="ams-selection-components">
+                                        {explanation.components.map((component) => (
+                                            <li key={component.key} className="ams-component">
+                                                <span className="ams-component-label">{component.label}</span>
+                                                <strong className={`ams-component-value${component.available ? "" : " status-warning"}`}>
+                                                    {component.value}
+                                                    {component.unit ? ` ${component.unit}` : ""}
+                                                </strong>
+                                                <span className="ams-component-meta">
+                                                    {[component.stage, component.provenance].filter(Boolean).join(" · ") || "—"}
+                                                </span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
+
+                            <div className="ams-section ams-section--wide">
+                                <h4>{bi("EVALUATION STAGES", "評価ステージ")}</h4>
+                                <div className="ams-stage-list" data-testid="ams-selection-stages">
+                                    {explanation.stages.map((stage) => (
+                                        <span key={stage.stage} className={`ams-stage ${statusClass(stage.outcome)}`}>
+                                            <strong>{stage.stage}</strong>
+                                            <span>{stage.outcome}</span>
+                                        </span>
+                                    ))}
+                                </div>
+                                {explanation.checks.length > 0 && (
+                                    <div className="ams-check-grid" data-testid="ams-selection-checks">
+                                        {explanation.checks.map((check) => (
+                                            <Field
+                                                key={check.check}
+                                                label={check.check}
+                                                value={`${check.outcome}${check.detail ? ` · ${check.detail}` : ""}`}
+                                                className={statusClass(check.outcome)}
+                                                wrap
+                                            />
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </Accordion>
+                )}
+
                 <Accordion
                     id="ams-capital-details"
                     testId="auto-market-selection-capital-toggle"
@@ -334,7 +435,7 @@ export default function AutoMarketSelectionCard({
                 <Accordion
                     id="ams-ranking"
                     testId="auto-market-selection-ranking-toggle"
-                    label={bi("RANKING", "候補ランキング")}
+                    label={bi("RANKING", "候補ランキング・近接銘柄")}
                     expanded={rankingExpanded}
                     onToggle={() => setRankingExpanded((value) => !value)}
                 >
@@ -386,7 +487,139 @@ export default function AutoMarketSelectionCard({
                             )}
                         </div>
                     </div>
+
+                    {comparison && (
+                        <div className="ams-section-grid">
+                            <div className="ams-section ams-section--wide">
+                                <h4>
+                                    {bi("RANKING NEIGHBOURS", "近接銘柄")}
+                                    {` · ${displayAmsValue(comparison.anchorSymbol)} (${comparison.anchorRole})`}
+                                </h4>
+                                {comparisonRows.length === 0 ? (
+                                    <p className="ams-empty" data-testid="ams-comparison-empty">
+                                        {bi("NO COMPARABLE CANDIDATE EVIDENCE", "比較可能な候補証跡なし")}
+                                    </p>
+                                ) : (
+                                    <table className="ams-comparison-table" data-testid="ams-candidate-comparison">
+                                        <thead>
+                                            <tr>
+                                                <th scope="col">RANK</th>
+                                                <th scope="col">SYMBOL</th>
+                                                <th scope="col">SCORE</th>
+                                                <th scope="col">DIFF</th>
+                                                <th scope="col">STATUS</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {comparisonRows.map((row) => (
+                                                <tr key={`${row.symbol}-${row.rank ?? "x"}`} className={row.isSelected ? "ams-comparison-row ams-comparison-row--selected" : "ams-comparison-row"}>
+                                                    <td>{row.rank ?? "—"}</td>
+                                                    <td>{row.symbol}</td>
+                                                    <td>{row.score}</td>
+                                                    <td>{row.scoreDifference}</td>
+                                                    <td className={statusClass(row.status)}>
+                                                        {row.statusLabel}
+                                                        {row.reasonCodes.length > 0 && (
+                                                            <span className="ams-comparison-reason">{row.reasonCodes.join(" · ")}</span>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                )}
+                                {comparison.truncated && (
+                                    <p className="ams-note">
+                                        {bi("SHOWING", "表示")} {comparison.returned} / {comparison.totalCandidates}
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className="ams-section">
+                                <h4>{bi("SIMILAR MARKETS", "類似銘柄")}</h4>
+                                <Field label={bi("STATUS", "状態")} value={similarMarkets?.status} className={statusClass(similarMarkets?.status)} wrap />
+                                <Field label={bi("METHOD", "手法")} value={similarMarkets?.method} wrap />
+                                <Field label={bi("OBSERVATIONS", "観測数")} value={`${displayAmsValue(similarMarkets?.observations)} / ${displayAmsValue(similarMarkets?.minimumObservations)}`} wrap />
+                                <Field label={bi("WINDOW", "評価窓")} value={similarMarkets?.evidenceScope} wrap />
+                                <Field label={bi("CORRELATION", "相関")} value={similarMarkets?.correlationAvailable ? "AVAILABLE" : "UNAVAILABLE"} className={similarMarkets?.correlationAvailable ? "" : "status-warning"} wrap />
+                                {similarMarkets?.items?.length > 0 ? (
+                                    <ul className="ams-similar-list" data-testid="ams-similar-markets">
+                                        {similarMarkets.items.map((item) => (
+                                            <li key={`${item.symbol}-${item.distance}`}>
+                                                <strong>{item.symbol}</strong>
+                                                <span>{bi("DISTANCE", "距離")}: {item.distance}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                ) : (
+                                    <p className="ams-note">
+                                        {similarMarkets?.reasonCodes?.length
+                                            ? similarMarkets.reasonCodes.join(" · ")
+                                            : bi("SIMILARITY EVIDENCE UNAVAILABLE", "類似証跡なし")}
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className="ams-section">
+                                <h4>{bi("FALLBACK CANDIDATES", "次候補")}</h4>
+                                {fallbackCandidates.length === 0 ? (
+                                    <p className="ams-empty" data-testid="ams-fallback-empty">{bi("NO FALLBACK CANDIDATE", "次候補なし")}</p>
+                                ) : (
+                                    <ol className="ams-fallback-list" data-testid="ams-fallback-candidates">
+                                        {fallbackCandidates.map((row) => (
+                                            <li key={row.symbol}>
+                                                <strong>{row.rank ?? "—"}. {row.symbol}</strong>
+                                                <span>{row.score}</span>
+                                                <span>{row.statusLabel}</span>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                )}
+                            </div>
+                        </div>
+                    )}
                 </Accordion>
+
+                {selectionHistory && (
+                    <Accordion
+                        id="ams-selection-history"
+                        testId="auto-market-selection-history-toggle"
+                        label={bi("SELECTION HISTORY", "選定履歴")}
+                        expanded={historyExpanded}
+                        onToggle={() => setHistoryExpanded((value) => !value)}
+                    >
+                        {historyEvents.length === 0 ? (
+                            <p className="ams-empty" data-testid="ams-history-empty">
+                                {bi("NO RECORDED SELECTION EVENT", "選定履歴なし")}
+                            </p>
+                        ) : (
+                            <ul className="ams-history-list" data-testid="ams-selection-history">
+                                {historyEvents.map((event) => (
+                                    <li key={event.eventId || `${event.kind}-${event.evaluatedAt}`} className="ams-history-event">
+                                        <div className="ams-history-head">
+                                            <strong>{event.kindLabel}</strong>
+                                            <span>{displayAmsValue(event.selectedSymbol)}</span>
+                                            <span>{displayAmsValue(event.evaluatedAt)}</span>
+                                        </div>
+                                        <div className="ams-history-meta">
+                                            {event.previousSymbol && <span>{bi("PREVIOUS", "前回")}: {event.previousSymbol}</span>}
+                                            {event.changeReason && <span>{bi("CHANGE", "変更")}: {event.changeReason}</span>}
+                                            {event.fallbackReason && <span>{bi("FALLBACK", "次候補")}: {event.fallbackReason}</span>}
+                                            {event.noSelectionReason && <span>{bi("NO SELECTION", "選定なし")}: {event.noSelectionReason}</span>}
+                                            {event.selectionMode && <span>{bi("MODE", "モード")}: {event.selectionMode}</span>}
+                                        </div>
+                                        {event.reasonCodes.length > 0 && (
+                                            <div className="ams-history-reasons">{event.reasonCodes.join(" · ")}</div>
+                                        )}
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        <p className="ams-provider-note">
+                            {bi("PREVIEW EVALUATIONS ARE NOT SELECTION CHANGES", "プレビュー評価は選定変更ではありません")}
+                        </p>
+                    </Accordion>
+                )}
 
                 {provider && (
                     <Accordion
@@ -415,6 +648,28 @@ export default function AutoMarketSelectionCard({
                                 <Field label={bi("UNIVERSE INSTRUMENT COUNT", "対象銘柄数")} value={provider.universeInstrumentCount} />
                                 <Field label={bi("UNIVERSE VERIFIED EMPTY", "空ユニバース確認")} value={provider.universeCountIsVerifiedEmpty ? "YES" : "NO"} wrap />
                                 <Field label={bi("LIQUIDITY STATUS", "流動性状態")} value={provider.liquidityStatus} className={statusClass(provider.liquidityStatus)} wrap />
+                            </div>
+                            <div className="ams-section" data-testid="ams-provider-universe">
+                                <h4>{bi("PROVIDER UNIVERSE", "取扱銘柄")}</h4>
+                                <Field label={bi("PROVIDER", "プロバイダー")} value={universeSummary?.provider ?? provider.provider} wrap />
+                                <Field label={bi("UNIVERSE SCOPE", "対象範囲")} value={universeSummary?.scope} className={statusClass(universeSummary?.scope)} wrap />
+                                <Field label={bi("INSTRUMENTS", "対象銘柄数")} value={universeCountLabel(universeSummary?.instrumentCount)} />
+                                <Field label={bi("EVALUATED", "評価済み")} value={universeCountLabel(universeSummary?.evaluatedInstrumentCount)} />
+                                <Field label={bi("MARKET ELIGIBLE", "市場適格")} value={universeCountLabel(universeSummary?.marketEligibleCount)} />
+                                <Field label={bi("EXECUTION ELIGIBLE", "実行適格")} value={universeCountLabel(universeSummary?.eligibleCandidateCount)} />
+                                <Field label={bi("UNIVERSE REVISION", "対象市場リビジョン")} value={universeSummary?.universeRevision} wrap />
+                                <Field label={bi("MARKET DATA VENUE", "市場データ会場")} value={universeSummary?.marketDataVenue} wrap />
+                                <Field label={bi("MARKET DATA STATUS", "市場データ状態")} value={universeSummary?.marketDataStatus} className={statusClass(universeSummary?.marketDataStatus)} wrap />
+                                <Field label={bi("UNIVERSE EVALUATED AT", "対象市場評価時刻")} value={universeSummary?.evaluatedAt} wrap />
+                                {universeSummary?.assetClasses?.length > 0 && (
+                                    <Field label={bi("ASSET CLASSES", "資産クラス")} value={universeSummary.assetClasses.join(" · ")} wrap />
+                                )}
+                                <Field
+                                    label={bi("PROVIDER RESOLUTION", "プロバイダー解決")}
+                                    value={model.providerResolution?.status ?? "UNAVAILABLE"}
+                                    className={statusClass(model.providerResolution?.status ?? "UNAVAILABLE")}
+                                    wrap
+                                />
                             </div>
                             <div className="ams-section">
                                 <h4>{bi("CAPABILITY & AUTHORITY", "能力・権限")}</h4>
@@ -516,6 +771,22 @@ export default function AutoMarketSelectionCard({
                             <Field label={bi("LAST CYCLE REASONS", "前回サイクルの理由")} value={lastCycleReasons.length ? lastCycleReasons.join(" · ") : "—"} wrap />
                             <Field label={bi("REJECTION REASON", "除外理由")} value={selectedExecution.rejectionReason} wrap />
                             <Field label={bi("EXECUTION REASON CODES", "実行理由コード")} value={execution.reasonCodes?.length ? execution.reasonCodes.join(" · ") : "—"} wrap />
+                        </div>
+
+                        <div className="ams-section" data-testid="ams-explanation-provenance">
+                            <h4>{bi("EXPLANATION PROVENANCE", "説明の来歴")}</h4>
+                            <Field label={bi("SOURCE", "取得元")} value={model.selectionExplanationSource} wrap />
+                            <Field label={bi("EXPLANATION SUBJECT", "説明対象")} value={explanation?.subjectLabel} wrap />
+                            <Field label={bi("EVALUATION ID", "評価ID")} value={explanation?.evaluationId} wrap />
+                            <Field label={bi("EXPLANATION PROVIDER", "説明プロバイダー")} value={explanation?.diagnostics?.provider} wrap />
+                            <Field label={bi("EXPLANATION STAGE", "説明ステージ")} value={explanation?.diagnostics?.stage} wrap />
+                            <Field label={bi("UNIVERSE REVISION", "対象市場リビジョン")} value={explanation?.diagnostics?.universeRevision} wrap />
+                            <Field label={bi("MARKET DATA VENUE", "市場データ会場")} value={explanation?.diagnostics?.marketDataVenue} wrap />
+                            <Field label={bi("MARKET DATA STATUS", "市場データ状態")} value={explanation?.diagnostics?.marketDataStatus} className={statusClass(explanation?.diagnostics?.marketDataStatus)} wrap />
+                            <Field label={bi("SCANNER CYCLE", "スキャナーサイクル")} value={explanation?.diagnostics?.scannerCycleId} wrap />
+                            <Field label={bi("RANKING CYCLE", "ランキングサイクル")} value={explanation?.diagnostics?.rankingCycleId} wrap />
+                            <Field label={bi("MICROSTRUCTURE EDGE", "マイクロストラクチャー・エッジ")} value={explanation?.diagnostics?.microstructureEdge} wrap />
+                            <Field label={bi("DETERMINISTIC / LLM REQUIRED", "決定論 / LLM必須")} value={`${explanation?.deterministic === true ? "DETERMINISTIC" : "UNAVAILABLE"} / ${explanation?.llmRequired === true ? "YES" : "NO"}`} wrap />
                         </div>
                     </div>
                 </Accordion>

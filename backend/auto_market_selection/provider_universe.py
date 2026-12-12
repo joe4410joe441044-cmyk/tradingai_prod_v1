@@ -114,6 +114,23 @@ class UniverseCompleteness(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class AssetClass(str, Enum):
+    """Capability-level asset class of one normalized instrument.
+
+    ``UNKNOWN`` means the provider adapter did not declare the asset class.
+    It is never silently promoted to a tradable asset class; consumers that
+    require an explicit asset class fail closed on ``UNKNOWN``.
+    """
+
+    CRYPTOCURRENCY_FUTURES = "CRYPTOCURRENCY_FUTURES"
+    CRYPTOCURRENCY_SPOT = "CRYPTOCURRENCY_SPOT"
+    FX = "FX"
+    INDEX = "INDEX"
+    COMMODITY = "COMMODITY"
+    EQUITY = "EQUITY"
+    UNKNOWN = "UNKNOWN"
+
+
 class QuantityUnit(str, Enum):
     CONTRACT = "CONTRACT"
     BASE_ASSET = "BASE_ASSET"
@@ -192,12 +209,22 @@ class ProviderInstrument:
     observed_at: Optional[datetime] = None
     provenance: str = "UNKNOWN"
     missing_reason_codes: Tuple[str, ...] = ()
+    asset_class: AssetClass = AssetClass.UNKNOWN
+    trading_session: Optional[str] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symbol", normalize_provider_symbol(self.symbol))
         object.__setattr__(
             self, "exchange_symbol", normalize_provider_symbol(self.exchange_symbol)
         )
+        if not isinstance(self.asset_class, AssetClass):
+            object.__setattr__(
+                self, "asset_class", AssetClass(str(self.asset_class).upper())
+            )
+        if self.trading_session is not None:
+            object.__setattr__(
+                self, "trading_session", _optional_text("trading_session", self.trading_session)
+            )
         if not isinstance(self.quantity_unit, QuantityUnit):
             object.__setattr__(
                 self, "quantity_unit", QuantityUnit(str(self.quantity_unit).upper())
@@ -237,6 +264,27 @@ class ProviderInstrument:
             self.trading_status
             and self.trading_status.strip().upper() in _TRADABLE_STATUSES
         )
+
+    @property
+    def settlement_currency(self) -> Optional[str]:
+        """Alias exposing ``settle_asset`` under the settlement currency name."""
+
+        return self.settle_asset
+
+    @property
+    def canonical_instrument_id(self) -> str:
+        """Provider-neutral canonical instrument identity for this instrument.
+
+        Deliberately built only from evidence carried on the instrument; the
+        provider id is bound at the universe level so the identity stays stable
+        across providers that map to the same canonical symbol.
+        """
+
+        return self.symbol
+
+    @property
+    def has_declared_asset_class(self) -> bool:
+        return self.asset_class is not AssetClass.UNKNOWN
 
     def validation_reason_codes(self) -> Tuple[str, ...]:
         reasons = []
@@ -339,6 +387,9 @@ class ProviderInstrument:
             "lastPrice": _encoded(self.last_price),
             "observedAt": _encoded(self.observed_at),
             "provenance": self.provenance,
+            "assetClass": self.asset_class.value,
+            "tradingSession": self.trading_session,
+            "canonicalInstrumentId": self.canonical_instrument_id,
             "missingReasonCodes": list(self.validation_reason_codes()),
         }
 
@@ -409,6 +460,43 @@ class ProviderUniverseSnapshot:
         canonical = normalize_provider_symbol(symbol)
         return next((item for item in self.instruments if item.symbol == canonical), None)
 
+    @property
+    def scope(self) -> UniverseCompleteness:
+        """Explicit universe scope; a restricted response is never a full one."""
+
+        return self.completeness
+
+    @property
+    def asset_classes(self) -> Tuple[AssetClass, ...]:
+        return tuple(sorted({item.asset_class for item in self.instruments}, key=lambda item: item.value))
+
+    @property
+    def evaluated_instrument_count(self) -> int:
+        return sum(1 for item in self.instruments if item.structurally_usable)
+
+    def summary(self) -> dict:
+        """Compact, bounded universe summary for the Market Selection card."""
+
+        counts = {}
+        for item in self.instruments:
+            counts[item.asset_class.value] = counts.get(item.asset_class.value, 0) + 1
+        return {
+            "provider": self.provider,
+            "universeRevision": self.universe_revision,
+            "scope": self.scope.value,
+            "completeness": self.completeness.value,
+            "freshness": self.freshness,
+            "provenance": self.provenance,
+            "instrumentCount": len(self.instruments),
+            "evaluatedInstrumentCount": self.evaluated_instrument_count,
+            "excludedInstrumentCount": len(self.instruments) - self.evaluated_instrument_count,
+            "assetClassCounts": counts,
+            "assetClasses": [item.value for item in self.asset_classes],
+            "acquiredAt": _encoded(self.acquired_at),
+            "evaluatedAt": _encoded(self.evaluated_at),
+            "reasonCodes": list(self.reason_codes),
+        }
+
     def to_dict(self) -> dict:
         return {
             "schemaVersion": self.schema_version,
@@ -423,6 +511,8 @@ class ProviderUniverseSnapshot:
             "freshness": self.freshness,
             "provenance": self.provenance,
             "completeness": self.completeness.value,
+            "scope": self.scope.value,
+            "assetClasses": [item.value for item in self.asset_classes],
             "instruments": [item.to_dict() for item in self.instruments],
             "reasonCodes": list(self.reason_codes),
         }
@@ -434,6 +524,7 @@ __all__ = [
     "HYRO_EXECUTION_VENUES",
     "KUCOIN_MARKET_DATA_VENUES",
     "UniverseCompleteness",
+    "AssetClass",
     "QuantityUnit",
     "ProviderInstrumentReason",
     "ProviderInstrument",

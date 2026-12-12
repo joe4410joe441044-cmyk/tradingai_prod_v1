@@ -82,8 +82,10 @@ const renderExpanded = async () => {
     try {
         globalThis.__AMS_HOOK_INDEX__ = 0;
         let tree = module.default({ status, collapsible: true });
-        // Expand every accordion through its own hook.
-        for (const index of [0, 1, 2, 3]) globalThis.__AMS_HOOK_STORE__[index] = true;
+        // Expand every accordion through its own hook.  The number of
+        // detail panels is not fixed (Work FF-03 adds panels), so all boolean
+        // hooks are opened instead of relying on a fixed index list.
+        for (let index = 0; index < 8; index += 1) globalThis.__AMS_HOOK_STORE__[index] = true;
         globalThis.__AMS_HOOK_INDEX__ = 0;
         tree = module.default({ status, collapsible: true });
         return renderToStaticMarkup(createElement(({ children }) => children, null, tree.props.children));
