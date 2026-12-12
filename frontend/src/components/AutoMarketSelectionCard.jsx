@@ -99,6 +99,34 @@ const PrimaryCard = ({ label, value, className = "", wide = false, testId, hint 
     </div>
 );
 
+// R1-10: one bounded candidate row, shared by the preview list, the "show all"
+// disclosure and the nested rejected disclosure. Machine values stay verbatim.
+const CandidateRow = ({ candidate }) => (
+    <li className="ams-candidate">
+        <div className="ams-candidate-head">
+            <strong>{candidate.rank ?? "—"}. {displayAmsValue(candidate.symbol)}</strong>
+            <span className={statusClass(candidate.executionEligible === true ? "ELIGIBLE" : candidate.executionEligible === false ? "INELIGIBLE" : "UNKNOWN")}>
+                {candidate.executionEligible === true ? "EXECUTABLE" : candidate.executionEligible === false ? "NOT EXECUTABLE" : "NOT EVALUATED"}
+            </span>
+        </div>
+        <div className="ams-candidate-meta">
+            <span>{bi("MARKET", "市場")}: {candidate.marketEligible === true ? "ELIGIBLE" : candidate.marketEligible === false ? "INELIGIBLE" : "UNKNOWN"}</span>
+            <span>{bi("MIN NOTIONAL", "最小取引額")}: {displayAmsValue(candidate.minimumOrderNotional)}</span>
+            <span>{bi("REQUIRED MARGIN", "必要証拠金")}: {displayAmsValue(candidate.requiredMargin)}</span>
+            <span>{bi("LIQUIDITY", "流動性")}: {displayAmsValue(candidate.liquidityStatus)}</span>
+        </div>
+        {candidate.rejectionReason && (
+            <div className="ams-candidate-reason status-danger">{bi("REJECTED", "除外")}: {candidate.rejectionReason}</div>
+        )}
+    </li>
+);
+
+// The default view never renders hundreds of candidate cards (R1-10).
+const CANDIDATE_PREVIEW_LIMIT = 8;
+
+const isRejectedCandidate = (candidate) => present(candidate?.rejectionReason)
+    || candidate?.executionEligible === false;
+
 const Accordion = ({ id, label, testId, expanded, onToggle, children }) => (
     <div className={`ams-accordion${expanded ? " ams-accordion--open" : ""}`}>
         <h3 className="ams-accordion-heading">
@@ -231,6 +259,13 @@ export default function AutoMarketSelectionCard({
     ].filter(([, value]) => evidenceMissing(value)).map(([key]) => key);
     const candidates = Array.isArray(execution.candidates) ? execution.candidates : [];
     const candidateListStatus = executionCandidateListStatus(execution);
+    // R1-10: ranked candidates stay visible first, rejected instruments move into
+    // a nested disclosure with a count and a reason summary before the details.
+    const eligibleCandidates = candidates.filter((candidate) => !isRejectedCandidate(candidate));
+    const rejectedCandidates = candidates.filter(isRejectedCandidate);
+    const rejectedReasonSummary = [...new Set(rejectedCandidates
+        .map((candidate) => candidate.rejectionReason)
+        .filter((reason) => present(reason)))].join(" · ");
     const evaluationScope = execution.evaluationScope || model.evaluationScope || {};
     const accountContext = evaluationScope.accountContext
         || capital.inputAuthority || capital.capitalSource || null;
@@ -546,40 +581,6 @@ export default function AutoMarketSelectionCard({
                             />
                         </div>
 
-                        <div className="ams-section ams-section--candidates">
-                            <h4>{bi("RANKED CANDIDATES", "候補ランキング")}</h4>
-                            {candidateListStatus === "UNAVAILABLE" ? (
-                                <p className="ams-empty" data-testid="auto-market-selection-no-candidates">{bi("CANDIDATE LIST UNAVAILABLE / NOT EVALUATED", "候補リスト利用不可 / 未評価")}</p>
-                            ) : candidates.length === 0 ? (
-                                <p className="ams-empty" data-testid="auto-market-selection-no-candidates">
-                                    {String(execution.status || "").toUpperCase() === "NO_EXECUTABLE_SYMBOL"
-                                        ? bi("NO EXECUTABLE CANDIDATE", "実行可能な候補なし")
-                                        : bi("NO RANKED CANDIDATES", "ランク対象候補なし")}
-                                </p>
-                            ) : (
-                                <ul className="ams-candidate-list" data-testid="auto-market-selection-candidates">
-                                    {candidates.map((candidate, index) => (
-                                        <li key={`${candidate.symbol ?? "unknown"}-${candidate.rank ?? index}`} className="ams-candidate">
-                                            <div className="ams-candidate-head">
-                                                <strong>{candidate.rank ?? "—"}. {displayAmsValue(candidate.symbol)}</strong>
-                                                <span className={statusClass(candidate.executionEligible === true ? "ELIGIBLE" : candidate.executionEligible === false ? "INELIGIBLE" : "UNKNOWN")}>
-                                                    {candidate.executionEligible === true ? "EXECUTABLE" : candidate.executionEligible === false ? "NOT EXECUTABLE" : "NOT EVALUATED"}
-                                                </span>
-                                            </div>
-                                            <div className="ams-candidate-meta">
-                                                <span>{bi("MARKET", "市場")}: {candidate.marketEligible === true ? "ELIGIBLE" : candidate.marketEligible === false ? "INELIGIBLE" : "UNKNOWN"}</span>
-                                                <span>{bi("MIN NOTIONAL", "最小取引額")}: {displayAmsValue(candidate.minimumOrderNotional)}</span>
-                                                <span>{bi("REQUIRED MARGIN", "必要証拠金")}: {displayAmsValue(candidate.requiredMargin)}</span>
-                                                <span>{bi("LIQUIDITY", "流動性")}: {displayAmsValue(candidate.liquidityStatus)}</span>
-                                            </div>
-                                            {candidate.rejectionReason && (
-                                                <div className="ams-candidate-reason status-danger">{bi("REJECTED", "除外")}: {candidate.rejectionReason}</div>
-                                            )}
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </div>
                     </div>
 
                     {comparison && (
@@ -672,6 +673,54 @@ export default function AutoMarketSelectionCard({
                             </div>
                         </div>
                     )}
+
+                    <div className="ams-section-grid">
+                        <div className="ams-section ams-section--wide">
+                            <h4>{bi("RANKED CANDIDATES", "候補ランキング")}</h4>
+                            {candidateListStatus === "UNAVAILABLE" ? (
+                                <p className="ams-empty" data-testid="auto-market-selection-no-candidates">{bi("CANDIDATE LIST UNAVAILABLE / NOT EVALUATED", "候補リスト利用不可 / 未評価")}</p>
+                            ) : eligibleCandidates.length === 0 ? (
+                                <p className="ams-empty" data-testid="auto-market-selection-no-candidates">
+                                    {String(execution.status || "").toUpperCase() === "NO_EXECUTABLE_SYMBOL"
+                                        ? bi("NO EXECUTABLE CANDIDATE", "実行可能な候補なし")
+                                        : bi("NO RANKED CANDIDATES", "ランク対象候補なし")}
+                                </p>
+                            ) : (
+                                <>
+                                    <ul className="ams-candidate-list" data-testid="auto-market-selection-candidates">
+                                        {eligibleCandidates.slice(0, CANDIDATE_PREVIEW_LIMIT).map((candidate, index) => (
+                                            <CandidateRow key={`${candidate.symbol ?? "unknown"}-${candidate.rank ?? index}`} candidate={candidate} />
+                                        ))}
+                                    </ul>
+                                    {eligibleCandidates.length > CANDIDATE_PREVIEW_LIMIT && (
+                                        <details className="ams-candidate-more" data-testid="ams-candidates-more">
+                                            <summary>
+                                                {bi("SHOW ALL RANKED CANDIDATES", "全候補を表示")} · {eligibleCandidates.length}
+                                            </summary>
+                                            <ul className="ams-candidate-list">
+                                                {eligibleCandidates.slice(CANDIDATE_PREVIEW_LIMIT).map((candidate, index) => (
+                                                    <CandidateRow key={`${candidate.symbol ?? "unknown"}-${candidate.rank ?? index}`} candidate={candidate} />
+                                                ))}
+                                            </ul>
+                                        </details>
+                                    )}
+                                </>
+                            )}
+                            {rejectedCandidates.length > 0 && (
+                                <details className="ams-rejected" data-testid="ams-rejected-instruments">
+                                    <summary>
+                                        {bi("REJECTED INSTRUMENTS", "除外銘柄")} · {rejectedCandidates.length}
+                                        {rejectedReasonSummary ? ` · ${rejectedReasonSummary}` : ""}
+                                    </summary>
+                                    <ul className="ams-candidate-list">
+                                        {rejectedCandidates.map((candidate, index) => (
+                                            <CandidateRow key={`${candidate.symbol ?? "unknown"}-${candidate.rank ?? index}`} candidate={candidate} />
+                                        ))}
+                                    </ul>
+                                </details>
+                            )}
+                        </div>
+                    </div>
                 </Accordion>
 
                 {selectionHistory && (

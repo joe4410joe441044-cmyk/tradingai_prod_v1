@@ -40,6 +40,41 @@ const render = async (props) => {
     return renderToStaticMarkup(createElement(Card, props));
 };
 
+// Accordion panels are collapsed by default; these tests need the expanded
+// panels, so useState is stubbed with a store that starts open.
+const loadCardExpanded = async () => {
+    const sourceUrl = new URL("./AutoMarketSelectionCard.jsx", import.meta.url);
+    const transformed = await transformWithOxc(await readFile(sourceUrl, "utf8"), fileURLToPath(sourceUrl));
+    const temporary = await mkdtemp(join(directory, ".ams-card-r1x-"));
+    const output = join(temporary, "AutoMarketSelectionCard.mjs");
+    const modelUrl = pathToFileURL(join(directory,
+        "../features/auto-market-selection/autoMarketSelectionModel.js")).href;
+    const reactStub = `data:text/javascript,${encodeURIComponent(`
+export function useState(initial){
+    const i = globalThis.__AMS_HOOK_INDEX__ || 0;
+    globalThis.__AMS_HOOK_INDEX__ = i + 1;
+    const store = globalThis.__AMS_HOOK_STORE__ || (globalThis.__AMS_HOOK_STORE__ = []);
+    if (store[i] === undefined) store[i] = initial;
+    return [store[i], (value) => { store[i] = typeof value === "function" ? value(store[i]) : value; }];
+}`)}`;
+    const code = transformed.code
+        .replace('from "../features/auto-market-selection/autoMarketSelectionModel.js";', `from "${modelUrl}";`)
+        .replace('from "react";', `from "${reactStub}";`);
+    try {
+        await writeFile(output, code);
+        return await import(`${pathToFileURL(output).href}?stub=${Date.now()}`);
+    } finally {
+        await rm(temporary, { recursive: true, force: true });
+    }
+};
+
+const renderExpanded = async (props) => {
+    globalThis.__AMS_HOOK_STORE__ = [true, true, true, true, true, true];
+    globalThis.__AMS_HOOK_INDEX__ = 0;
+    const { default: Card } = await loadCardExpanded();
+    return renderToStaticMarkup(createElement(Card, props));
+};
+
 const normalStatus = {
     availability: "AVAILABLE",
     selectionMode: "MANUAL",
@@ -233,4 +268,57 @@ test("R1-09 an unknown reason code stays visible instead of being guessed", asyn
         },
     });
     assert.ok(html.includes("SOME_NEW_CODE_V9"));
+});
+
+test("R1-07/R1-10 the compact neighbour table precedes the full ranking", async () => {
+    const html = await renderExpanded({
+        status: {
+            ...normalStatus,
+            executionEligibility: {
+                ...normalStatus.executionEligibility,
+                candidates: [
+                    { symbol: "GALAUSDT", rank: 1, marketEligible: true, executionEligible: true, rejectionReason: null },
+                    { symbol: "MEWUSDT", rank: 2, marketEligible: true, executionEligible: true, rejectionReason: null },
+                ],
+            },
+        },
+    });
+    const neighbours = html.indexOf('data-testid="ams-candidate-comparison"');
+    const fullList = html.indexOf('data-testid="auto-market-selection-candidates"');
+    assert.ok(neighbours > 0, "the nearby comparison table must render");
+    assert.ok(fullList > 0, "the full ranking must stay available");
+    assert.ok(neighbours < fullList, "nearby candidates must not sit behind the full ranked list");
+});
+
+test("R1-10 hundreds of candidates never render as hundreds of cards", async () => {
+    const many = Array.from({ length: 40 }, (_, index) => ({
+        symbol: `SYM${index}USDT`, rank: index + 1, marketEligible: true,
+        executionEligible: true, liquidityStatus: "SUFFICIENT",
+        minimumOrderNotional: "1", requiredMargin: "1", rejectionReason: null,
+    }));
+    const rejected = Array.from({ length: 12 }, (_, index) => ({
+        symbol: `REJ${index}USDT`, rank: null, marketEligible: true,
+        executionEligible: false, liquidityStatus: "INSUFFICIENT",
+        rejectionReason: "LIQUIDITY_INSUFFICIENT",
+    }));
+    const html = await renderExpanded({
+        status: {
+            ...normalStatus,
+            executionEligibility: { ...normalStatus.executionEligibility, candidates: [...many, ...rejected] },
+        },
+    });
+    const previewList = html.slice(
+        html.indexOf('data-testid="auto-market-selection-candidates"'),
+        html.indexOf("</ul>", html.indexOf('data-testid="auto-market-selection-candidates"')),
+    );
+    const visibleCards = (previewList.match(/class="ams-candidate"/g) || []).length;
+    assert.ok(visibleCards <= 8, `default view rendered ${visibleCards} candidate cards`);
+    // The remainder is reachable through a native disclosure, not a custom control.
+    assert.ok(html.includes('data-testid="ams-candidates-more"'));
+    assert.ok(html.includes("SHOW ALL RANKED CANDIDATES / 全候補を表示"));
+    // Rejected instruments are nested, with a count and a reason summary first.
+    const rejectedBlock = html.slice(html.indexOf('data-testid="ams-rejected-instruments"'));
+    assert.ok(rejectedBlock.includes("REJECTED INSTRUMENTS / 除外銘柄"));
+    assert.ok(rejectedBlock.includes("12"));
+    assert.ok(rejectedBlock.includes("LIQUIDITY_INSUFFICIENT"));
 });

@@ -109,3 +109,5 @@ frontend/src/**/.*-test-*/
 frontend/src/**/.*-test-[A-Za-z0-9]*/
 frontend/src/**/.ams-card-*/
 fork_backend_test
+frontend/.[a-z]*.mjs
+tmp/chatgpt_reviews/evidence/scripts/

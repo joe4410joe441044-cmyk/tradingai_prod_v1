@@ -7183,6 +7183,38 @@ collapsed accordions (capital details / ranking / diagnostics).
     overflow-wrap: anywhere;
 }
 
+/* R1-10: bounded candidate rendering.  The preview list stays short; the full
+   ranking and the rejected instruments live behind native disclosures so the
+   default view never renders hundreds of cards. */
+.ams-candidate-more,
+.ams-rejected {
+    margin-top: 8px;
+    border: 1px solid #1a2330;
+    background: #0a0f17;
+}
+
+.ams-candidate-more > summary,
+.ams-rejected > summary {
+    cursor: pointer;
+    padding: 6px 8px;
+    color: #9aa7b8;
+    font-family: "Consolas", monospace;
+    font-size: 10px;
+    letter-spacing: 0.3px;
+    overflow-wrap: anywhere;
+}
+
+.ams-candidate-more > summary:focus-visible,
+.ams-rejected > summary:focus-visible {
+    outline: 2px solid #4f8cff;
+    outline-offset: 1px;
+}
+
+.ams-candidate-more > .ams-candidate-list,
+.ams-rejected > .ams-candidate-list {
+    padding: 0 8px 8px;
+}
+
 @media (max-width: 1100px) {
     .ams-control-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
