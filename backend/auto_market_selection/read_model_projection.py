@@ -186,6 +186,11 @@ def _derived_selection_document(
         "reasonCodes": list(
             _mapping(audit.get("scannerSummary")).get("globalRejectionReasons") or ()
         ),
+        # Aggregate scanner rejections describe the candidates that lost, not
+        # the subject of an explanation.
+        "rejectionAggregateCodes": list(
+            _mapping(audit.get("scannerSummary")).get("globalRejectionReasons") or ()
+        ),
         "counts": {
             "universeCount": universe.get("instrumentCount") or universe.get("universeCount"),
             "evaluatedCount": scanner_summary.get("evaluatedCount"),
@@ -293,6 +298,14 @@ def build_ff03_selection_view(
             list(derived.get("reasonCodes") or ())
             + [str(item) for item in (selection.get("reasonCodes") or ()) if item]
         ))
+        # Provider/account codes supplied by the context document are blockers
+        # for turning an eligible candidate into the active instrument.
+        merged["blockingReasonCodes"] = [
+            str(item) for item in (selection.get("reasonCodes") or ()) if item
+        ]
+        merged["rejectionAggregateCodes"] = list(
+            derived.get("rejectionAggregateCodes") or ()
+        )
         for key in ("propRequired", "propEligible", "orderAuthority",
                     "executionAuthority", "interpretation"):
             if selection.get(key) is not None:
@@ -327,17 +340,74 @@ def build_ff03_selection_view(
         scanner=scanner_document,
         limit=comparison_limit,
     )
+    comparison_read = comparison_model.to_read_model()
+    explanation_read = _scope_blocking_reasons(
+        explanation_model.to_read_model(), comparison_read, selection
+    )
     universe_view = universe_doc or _universe_document(selection)
     resolution = provider_resolution or selection.get("providerResolution")
     return {
         "providerSelection": selection,
-        "explanation": explanation_model.to_read_model(),
-        "candidateComparison": comparison_model.to_read_model(),
+        "explanation": explanation_read,
+        "candidateComparison": comparison_read,
         "providerUniverse": universe_view,
         "providerResolution": dict(resolution) if resolution else None,
         "selectionHistory": dict(history) if history else None,
         "source": "DERIVED_FROM_SELECTION_EVIDENCE",
     }
+
+
+def _scope_blocking_reasons(
+    explanation: Mapping, comparison: Mapping, selection: Mapping
+) -> dict:
+    """Separate account-level blockers from a subject's own rejection codes.
+
+    An eligible candidate can still be blocked from becoming the active
+    instrument by an account/provider condition.  Reporting that condition as
+    the candidate's ``rejectionReasons`` contradicts ``executionEligible`` in
+    the same payload, so it is surfaced as an explicit blocker instead.
+    """
+
+    result = dict(explanation or {})
+    if not result:
+        return result
+    subject = str(result.get("subject") or "").upper()
+    if subject not in ("TOP_CANDIDATE_PREVIEW", "ACTIVE_SELECTED_INSTRUMENT"):
+        return result
+    symbol = str(result.get("subjectSymbol") or "").upper()
+    row = None
+    for item in (comparison or {}).get("rows") or ():
+        if str(item.get("symbol") or "").upper() == symbol:
+            row = item
+            break
+    # Eligibility authority is the selection document; the comparison row is a
+    # secondary source because it is only populated when the scanner evidence
+    # was supplied to the projection.
+    status = str((selection or {}).get("status") or "").upper()
+    eligible = (row is not None and row.get("executionEligible") is True) or (
+        status in ("SELECTED", "EXECUTABLE_CANDIDATE_AVAILABLE")
+        and str((selection or {}).get("selectedSymbol") or "").upper() == symbol
+    )
+    if not eligible:
+        return result
+    structured = dict(result.get("structured") or {})
+    rejections = list(structured.get("rejectionReasons") or ())
+    if not rejections:
+        return result
+    aggregate = {
+        str(code) for code in ((selection or {}).get("rejectionAggregateCodes") or ())
+    }
+    declared = [
+        str(code) for code in ((selection or {}).get("blockingReasonCodes") or ())
+    ]
+    blockers = list(dict.fromkeys(declared)) or [code for code in rejections if code not in aggregate]
+    structured["rejectionReasons"] = []
+    if blockers:
+        structured["blockingReasons"] = blockers
+    result["structured"] = structured
+    result["reasonCodes"] = []
+    result["blockingReasonCodes"] = blockers
+    return result
 
 
 def _universe_document(selection: Mapping) -> Optional[dict]:

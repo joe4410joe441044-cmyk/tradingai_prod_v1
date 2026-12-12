@@ -45,6 +45,7 @@ from backend.auto_market_selection.market_data_resolution import (
     verify_instrument_market_data,
 )
 from backend.auto_market_selection.market_scanner import TickerSnapshot
+from backend.auto_market_selection.read_model_projection import build_ff03_selection_view
 from backend.auto_market_selection.nearby_candidates import (
     CandidateSelectionStatus,
     SimilarityStatus,
@@ -1371,3 +1372,91 @@ def test_report_builder_preview_never_looks_like_a_change():
     report = builder.build(request, allow_history_change=False)
     event = store.events(report.to_read_model()["accountId"], limit=1)[0]
     assert event.kind is SelectionEventKind.PREVIEW
+
+
+# ---------------------------------------------------------------------------
+# Live-acceptance regression: an eligible candidate plus an account gap must
+# never be reported as that candidate's rejection reason.
+# ---------------------------------------------------------------------------
+
+
+def _live_shape_inputs():
+    ranking = {
+        "rankingCycleId": "live-1",
+        "evaluatedAt": "2026-12-12T00:12:04Z",
+        "rankedCandidates": [{
+            "symbol": "GALAUSDT",
+            "rank": 1,
+            "rankingScore": Decimal("0.9653"),
+            "rankingFeatures": {
+                "spreadScore": Decimal("0.9"),
+                "liquidityScore": Decimal("0.8"),
+                "activityScore": Decimal("0.7"),
+            },
+        }],
+        "evaluatedCandidates": [{
+            "symbol": "GALAUSDT",
+            "rank": 1,
+            "rankingScore": Decimal("0.9653"),
+            "scannerEligible": True,
+            "executionEligible": True,
+            "rejectionReasons": [],
+        }],
+    }
+    audit = {
+        "scannerSummary": {
+            "scannerStatus": "CANDIDATES_AVAILABLE",
+            "evaluatedCount": 735,
+            "eligibleCount": 306,
+            "globalRejectionReasons": ["LIQUIDITY_INSUFFICIENT"],
+        },
+        "evaluatedAt": "2026-12-12T00:12:04Z",
+    }
+    provider_selection = {
+        "provider": "KUCOIN_FUTURES",
+        "status": "UNAVAILABLE",
+        "interpretation": "VENUE_READ_ONLY_CONTEXT",
+        "reasonCodes": ["ACCOUNT_IDENTITY_UNAVAILABLE"],
+        "counts": {"universeCount": 735, "evaluatedCount": 735, "marketEligibleCount": 306},
+        "orderAuthority": False,
+    }
+    return provider_selection, audit, ranking
+
+
+def test_eligible_candidate_reports_account_gap_as_blocker_not_rejection():
+    provider_selection, audit, ranking = _live_shape_inputs()
+    view = build_ff03_selection_view(
+        provider_selection=provider_selection,
+        audit_event=audit,
+        ranking_result=ranking,
+        selection_mode="MANUAL",
+        active_symbol=None,
+        selected_symbol="GALAUSDT",
+        market_top_symbol="GALAUSDT",
+        status="EXECUTABLE_CANDIDATE_AVAILABLE",
+        provider="KUCOIN_FUTURES",
+    )
+    explanation = view["explanation"]
+    assert explanation["subject"] == "TOP_CANDIDATE_PREVIEW"
+    assert explanation["subjectSymbol"] == "GALAUSDT"
+    assert explanation["reasonCodes"] == []
+    assert explanation["structured"]["rejectionReasons"] == []
+    assert explanation["structured"]["blockingReasons"] == ["ACCOUNT_IDENTITY_UNAVAILABLE"]
+    assert "market and execution eligible" in explanation["summary"]
+
+
+def test_no_selection_keeps_rejection_codes_on_the_subject():
+    _, audit, ranking = _live_shape_inputs()
+    view = build_ff03_selection_view(
+        audit_event=audit,
+        ranking_result=ranking,
+        selection_mode="MANUAL",
+        selected_symbol=None,
+        market_top_symbol="GALAUSDT",
+        status="NO_EXECUTABLE_SYMBOL",
+        provider="KUCOIN_FUTURES",
+    )
+    explanation = view["explanation"]
+    assert explanation["subject"] == "NO_ACTIVE_SELECTION"
+    assert "LIQUIDITY_INSUFFICIENT" in explanation["reasonCodes"]
+    assert explanation["structured"].get("blockingReasons") in (None, [])

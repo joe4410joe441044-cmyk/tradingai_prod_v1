@@ -111,6 +111,7 @@ export const normalizeSelectionExplanation = (value) => {
             detail: present(check?.detail) ? String(check.detail) : null,
         })),
         rejectionReasons: asArray(structured.rejectionReasons).map(String),
+        blockingReasons: asArray(structured.blockingReasons).map(String),
         selectedSymbol: present(structured.selectedSymbol) ? String(structured.selectedSymbol) : null,
         rankingScore: present(structured.rankingScore) ? String(structured.rankingScore) : null,
         reasonCodes: asArray(source.reasonCodes).map(String),

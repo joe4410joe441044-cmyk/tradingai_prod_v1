@@ -356,6 +356,9 @@ export default function AutoMarketSelectionCard({
                                 {explanation.rejectionReasons.length > 0 && (
                                     <Field label={bi("REJECTION REASONS", "除外理由")} value={explanation.rejectionReasons.join(" · ")} wrap />
                                 )}
+                                {explanation.blockingReasons.length > 0 && (
+                                    <Field label={bi("SELECTION BLOCKERS", "選定阻害要因")} value={explanation.blockingReasons.join(" · ")} wrap />
+                                )}
                             </div>
 
                             <div className="ams-section">
