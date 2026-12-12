@@ -15,11 +15,6 @@ from backend.execution.hyro_mcp_http_transport import (
     HyroMcpDiscoveryResult,
     HyroMcpToolDescriptor,
 )
-from backend.execution.hyro_protection_request import (
-    ProtectionFieldState,
-    build_set_trading_stop_request,
-    validate_set_trading_stop_request,
-)
 from backend.prop_trading.hyro_trial_read_service import (
     TOKEN_ENV,
     HyroTrialReadConfig,
@@ -43,64 +38,12 @@ NOW = datetime(2026, 12, 6, 14, 30, 0, tzinfo=timezone.utc)
 # set_trading_stop request builder / validator
 # ---------------------------------------------------------------------------
 
-def test_protection_builder_confirmed_fields_only():
-    built = build_set_trading_stop_request(
-        challenge_public_id=TRIAL, symbol="BTCUSDT",
-    )
-    assert built.confirmed is True
-    assert dict(built.payload) == {"challengePublicId": TRIAL, "symbol": "BTCUSDT"}
-    assert built.parameter_states["challengePublicId"] is ProtectionFieldState.CONFIRMED
-    assert built.parameter_states["symbol"] is ProtectionFieldState.CONFIRMED
 
 
-def test_protection_builder_unconfirmed_parameters_are_marked():
-    built = build_set_trading_stop_request(
-        challenge_public_id=TRIAL, symbol="BTCUSDT",
-        take_profit_price="101000.5", stop_loss_price="98000.0",
-        quantity="0.001", side="Buy",
-    )
-    assert built.confirmed is False
-    assert built.payload["takeProfitPrice"] == "101000.5"
-    assert built.payload["stopLossPrice"] == "98000.0"
-    assert built.payload["side"] == "Buy"
-    assert built.parameter_states["takeProfitPrice"] is ProtectionFieldState.UNCONFIRMED
-    assert built.parameter_states["quantity"] is ProtectionFieldState.UNCONFIRMED
 
 
-def test_protection_builder_rejects_invalid_inputs():
-    with pytest.raises(ValueError):
-        build_set_trading_stop_request(challenge_public_id="", symbol="BTCUSDT")
-    with pytest.raises(ValueError):
-        build_set_trading_stop_request(challenge_public_id=TRIAL, symbol="ETHBTC")
-    with pytest.raises(ValueError):
-        build_set_trading_stop_request(
-            challenge_public_id=TRIAL, symbol="BTCUSDT", stop_loss_price="-1",
-        )
-    with pytest.raises(ValueError):
-        build_set_trading_stop_request(
-            challenge_public_id=TRIAL, symbol="BTCUSDT", side="Hold",
-        )
 
 
-def test_protection_validator_rejects_unknown_and_missing_fields():
-    ok, code = validate_set_trading_stop_request(
-        {"challengePublicId": TRIAL, "symbol": "BTCUSDT"},
-    )
-    assert ok is True and code is None
-
-    ok, code = validate_set_trading_stop_request(
-        {"challengePublicId": TRIAL, "symbol": "BTCUSDT", "bogusField": "x"},
-    )
-    assert ok is False and code == "HYRO_PROTECTION_PAYLOAD_UNKNOWN_FIELD"
-
-    ok, code = validate_set_trading_stop_request({"symbol": "BTCUSDT"})
-    assert ok is False and code == "HYRO_PROTECTION_REQUIRED_FIELD_MISSING"
-
-    ok, code = validate_set_trading_stop_request(
-        {"challengePublicId": TRIAL, "symbol": "BTCUSDT"},
-        challenge_public_id="other",
-    )
-    assert ok is False and code == "HYRO_PROTECTION_CHALLENGE_MISMATCH"
 
 
 # ---------------------------------------------------------------------------

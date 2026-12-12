@@ -1,8 +1,5 @@
 import { authenticatedControlRequest } from "../auth/operatorAuth.js";
 
-export const HYRO_AUTOMATION_STATUS_PATH = "/api/prop-accounts/hyro-automation/status";
-export const HYRO_AUTOMATION_START_PATH = "/api/prop-accounts/hyro-automation/start";
-export const HYRO_AUTOMATION_STOP_PATH = "/api/prop-accounts/hyro-automation/stop";
 
 const STATES = new Set(["STOPPED", "STARTING", "RUNNING", "STOPPING", "BLOCKED"]);
 
@@ -84,36 +81,9 @@ export function validateHyroAutomationStatus(value) {
     return Object.freeze({ ...value, blockers: Object.freeze([...value.blockers]) });
 }
 
-async function request(path, method) {
-    try {
-        const response = await authenticatedControlRequest(path, {
-            method,
-            headers: { Accept: "application/json" },
-        });
-        let body = null;
-        try {
-            body = await response.json();
-        } catch {
-            body = null;
-        }
-        const automation = response.ok && body?.ok === true
-            ? validateHyroAutomationStatus(body.automation)
-            : null;
-        const manualEntry = response.ok && body?.ok === true
-            ? validateManualEntryReadiness(body.manualEntry)
-            : null;
-        if (automation) return { ok: true, automation, manualEntry };
-        return {
-            ok: false,
-            code: typeof body?.error?.code === "string"
-                ? body.error.code
-                : "HYRO_AUTOMATION_REQUEST_FAILED",
-        };
-    } catch {
-        return { ok: false, code: "HYRO_AUTOMATION_NETWORK_FAILED" };
-    }
-}
+// This recovery artifact carries no external execution authority.
+const unavailable = async () => ({ ok: false, code: "HYRO_EXECUTION_NOT_IN_RELEASE" });
 
-export const getHyroAutomationStatus = () => request(HYRO_AUTOMATION_STATUS_PATH, "GET");
-export const startHyroAutomation = () => request(HYRO_AUTOMATION_START_PATH, "POST");
-export const stopHyroAutomation = () => request(HYRO_AUTOMATION_STOP_PATH, "POST");
+export const getHyroAutomationStatus = unavailable;
+export const startHyroAutomation = unavailable;
+export const stopHyroAutomation = unavailable;

@@ -178,35 +178,3 @@ def test_kucoin_compatibility_is_compatible_for_matching_observation():
     assert compatibility.evaluate(now=NOW, max_age_seconds=60)[0] is (
         MarketDataCompatibilityStatus.COMPATIBLE
     )
-
-
-def test_kucoin_observations_wires_common_pipeline_to_runtime():
-    """The existing KuCoin ticker type flows into the CC runtime call path.
-
-    ``kucoin_observations`` is the runtime reuse point (the KuCoin counterpart
-    of ``public_observations`` for the Bybit feed).  It turns the existing
-    KuCoin public pipeline's ``FuturesTicker`` into a CC ``MarketObservation``
-    with ``data_venue=KUCOIN_FUTURES_PUBLIC`` and ``venue=HYRO_MCP``, attaching
-    only the official Hyro execution contract.
-    """
-
-    from backend.prop_trading.hyro_real_data_decision import kucoin_observations
-
-    observations = kucoin_observations(
-        [ticker()],
-        execution_venue="HYRO_MCP",
-        now=NOW,
-        contracts={"BTCUSDT": hyro_contract()},
-    )
-    obs = observations["BTCUSDT"]
-    assert obs.data_venue == KUCOIN_MARKET_DATA_VENUE
-    assert obs.venue == "HYRO_MCP"
-    assert obs.contract == hyro_contract()
-    assert obs.producer_kind == PRODUCER_LIVE_OBSERVATION
-
-    # Missing official Hyro contract -> fail closed, never KuCoin terms.
-    no_contract = kucoin_observations(
-        [ticker()], execution_venue="HYRO_MCP", now=NOW,
-    )
-    assert no_contract["BTCUSDT"].contract is None
-    assert "EXECUTION_CONTRACT_MISSING" in no_contract["BTCUSDT"].market_blockers(NOW)

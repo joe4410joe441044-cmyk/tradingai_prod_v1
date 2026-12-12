@@ -56,7 +56,6 @@ def _load(module_name, filename):
 
 
 ff02 = _load("work_ff_02_frozen_fixtures", "test_work_ff_02_provider_aware_hyro_selection.py")
-cc = _load("work_cc_cycle_fixtures", "test_hyro_market_strategy_cycle.py")
 
 
 def _kucoin_request(account=None):
@@ -197,45 +196,6 @@ def test_dashboard_projection_exposes_provider_selection_without_authority():
     assert build_auto_market_selection_status()["providerSelection"] is None
 
 
-def test_provider_selection_binds_to_existing_cycle_selection():
-    account, result = _make_selected()
-    observation = cc._observation("BTCUSDT", venue="HYRO_MCP")
-    selection = selection_from_provider_result(
-        result, [observation], now=cc.NOW, requested_leverage=_D("1"),
-    )
-    assert selection.selected_symbol == "BTCUSDT"
-
-
-def test_non_selected_provider_result_blocks_cycle_entry():
-    account = ff02.hyro_account()
-    result = select_provider_market(
-        ff02.hyro_request(
-            account,
-            prop=ff02.prop_evaluation(account, entry_allowed=False),
-        )
-    )
-    assert result.status is ProviderSelectionStatus.NO_EXECUTABLE_SYMBOL
-    decision = plan_entry_decision(
-        [], account=cc._account(), now=cc.NOW, policy=cc.POLICY,
-        provider_selection=result,
-    )
-    assert decision.status == DECISION_NO_EXECUTABLE_SYMBOL
-    assert decision.symbol is None
-
-
-def test_execution_time_revalidation_blocks_selected_symbol_when_cc_gate_fails():
-    account, result = _make_selected()
-    # Provider selected BTCUSDT, but the CC observation is no longer capital
-    # eligible at execution time; the existing CC gate must win.
-    observation = cc._observation("BTCUSDT", venue="HYRO_MCP", capital_eligible=False)
-    decision = plan_entry_decision(
-        [observation], account=cc._account(), now=cc.NOW, policy=cc.POLICY,
-        provider_selection=result,
-    )
-    assert decision.status == DECISION_NO_EXECUTABLE_SYMBOL
-    assert decision.symbol is None
-
-
 # ---------------------------------------------------------------------------
 # MM contract semantics (direct)
 # ---------------------------------------------------------------------------
@@ -318,69 +278,7 @@ def test_mm_serialization_exposes_evidence_and_never_order_authority():
 # CC market-data -> provider universe adapters
 # ---------------------------------------------------------------------------
 
-def test_cc_observation_maps_to_provider_universe_with_explicit_unknowns():
-    account = ff02.hyro_account()
-    observation = cc._observation("BTCUSDT", venue="HYRO_MCP")
-
-    instrument = provider_instrument_from_cc_observation(observation)
-    assert instrument.symbol == "BTCUSDT"
-    # CC reports a base-asset ("coin") quantity unit.
-    assert instrument.quantity_unit is QuantityUnit.BASE_ASSET
-    # Account eligibility / trading status are not authoritatively known here.
-    assert instrument.account_eligible is None
-    assert instrument.trading_status is None
-
-    universe = provider_universe_from_cc_observations(
-        account,
-        [observation],
-        universe_revision="cc-rev-1",
-        evaluated_at=cc.NOW,
-    )
-    assert universe.provider == "HYROTRADER"
-    assert universe.completeness is UniverseCompleteness.UNKNOWN
-    assert universe.freshness == "UNKNOWN"
-    assert len(universe.instruments) == 1
-
-    context = provider_selection_context_from_cc_account(
-        account, market_data_venue=ff02.HYRO_MD_VENUE,
-    )
-    assert context.account_identity.account_id == account.account_id
-
-    compatibility = market_data_compatibility_from_cc_observation(
-        observation, market_data_venue=ff02.HYRO_MD_VENUE, now=cc.NOW,
-    )
-    assert compatibility.market_data_venue == ff02.HYRO_MD_VENUE
-    # Price deviation is not independently verified offline.
-    assert compatibility.price_deviation_validated is None
-
-
 # ---------------------------------------------------------------------------
 # Offline end-to-end: provider selection -> existing CC cycle -> fake execution
 # ---------------------------------------------------------------------------
 
-def test_offline_e2e_provider_selection_drives_cc_cycle_to_fake_execution():
-    account = ff02.hyro_account()
-    result = select_provider_market(ff02.hyro_request(account))
-    assert result.status is ProviderSelectionStatus.SELECTED
-    assert result.selected_symbol == "BTCUSDT"
-
-    transport = cc.SyntheticTransport()
-    btc = cc._observation("BTCUSDT", "40000")
-    ports = cc.FixturePort(transport, {"BTCUSDT": btc})
-
-    report = cc.run_strategy_cycle(
-        ports=ports,
-        observations=[btc],
-        now=cc.NOW,
-        policy=cc.POLICY,
-        provider_selection=result,
-    )
-
-    assert report.status == cc.CYCLE_COMPLETED, report.to_dict()
-    assert report.selection is not None
-    assert report.selection.selected_symbol == "BTCUSDT"
-    assert report.symbol == "BTCUSDT"
-    assert report.mutations["place"] == 1
-    assert len(transport.count("place_order")) == 1
-    # Fake execution boundary only; no real/external order submission.
-    assert transport.count("place_order")[0][1]["symbol"] == "BTCUSDT"

@@ -14745,31 +14745,6 @@ class BotManager:
 
         engine = self.engine
 
-        # A Hyro route carries a separate external execution authority.  Revoke
-        # it before the generic BOT shutdown starts so STOP cannot race a new
-        # external submission and a later START cannot inherit that authority.
-        if getattr(engine, "external_execution_venue", None) == "HYRO_MCP":
-            from backend.prop_trading.hyro_automation_service import (
-                get_existing_hyro_automation_service,
-            )
-
-            hyro_service = getattr(
-                self, "_hyro_automation_service", None,
-            ) or get_existing_hyro_automation_service()
-            if (
-                hyro_service is None
-                or hyro_service.detach_bot_manager(self) is not True
-            ):
-                governance_state["execution_enabled"] = False
-                self._set_loop_state("STOPPED")
-                return {
-                    "status": "error",
-                    "reason": "HYRO_AUTOMATION_DETACH_FAILED",
-                    "success": False,
-                    "completed": False,
-                    "stateUnknown": True,
-                }
-
         # Bot shutdown revokes both selection and transient Live AUTO authority.
         self.stop_auto_market_selection_runtime()
         self.selection_mode = "MANUAL"

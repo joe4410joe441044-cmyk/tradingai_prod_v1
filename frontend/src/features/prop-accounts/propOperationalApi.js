@@ -18,9 +18,6 @@
 import { authenticatedControlRequest } from "../auth/operatorAuth.js";
 import { API } from "../../api/index.js";
 
-export const PROP_AUTOMATION_STATUS_PATH = "/api/prop-accounts/hyro-automation/status";
-export const PROP_AUTOMATION_START_PATH = "/api/prop-accounts/hyro-automation/start";
-export const PROP_AUTOMATION_STOP_PATH = "/api/prop-accounts/hyro-automation/stop";
 export const ACCOUNT_REGISTRY_LIST_PATH = "/api/accounts/registry/list";
 export const ACCOUNT_REGISTRY_CONTEXT_PATH = "/api/accounts/registry/context";
 
@@ -49,22 +46,6 @@ async function safeGet(path, { signal } = {}) {
     }
 }
 
-async function safePost(path, body, { signal } = {}) {
-    try {
-        const response = await authenticatedControlRequest(path, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body ?? {}),
-            signal,
-        });
-        const { status, ok, payload } = await readJson(response);
-        return { ok, status, data: payload };
-    } catch (error) {
-        return { ok: false, status: 0, data: null, error: String(error?.message ?? error) };
-    }
-}
-
 export function fetchRegistryAccounts(options) {
     return safeGet(ACCOUNT_REGISTRY_LIST_PATH, options);
 }
@@ -88,21 +69,23 @@ export function fetchPropConfiguration({ providerId, challengeId, phaseId, accou
     return safeGet(`${API.propConfigurationConfiguration()}?${query.toString()}`, options);
 }
 
-export function fetchAutomationStatus(options) {
-    return safeGet(PROP_AUTOMATION_STATUS_PATH, options);
+// This recovery artifact supports account observations only.
+const automationUnavailable = async () => ({
+    ok: false,
+    status: 0,
+    data: { code: "HYRO_EXECUTION_NOT_IN_RELEASE" },
+});
+
+export function fetchAutomationStatus() {
+    return automationUnavailable();
 }
 
-/**
- * PROP BOT start. Deliberately sends no configuration payload: the backend
- * consumes its own saved revision. A caller cannot smuggle account or sizing
- * overrides through this boundary.
- */
-export function startPropAutomation(options) {
-    return safePost(PROP_AUTOMATION_START_PATH, {}, options);
+export function startPropAutomation() {
+    return automationUnavailable();
 }
 
-export function stopPropAutomation(options) {
-    return safePost(PROP_AUTOMATION_STOP_PATH, {}, options);
+export function stopPropAutomation() {
+    return automationUnavailable();
 }
 
 /** Backend safe-code extraction for truthful blocker display. */
