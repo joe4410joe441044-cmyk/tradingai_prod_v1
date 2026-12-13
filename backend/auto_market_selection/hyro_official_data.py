@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Mapping, Optional, Protocol, Sequence, Tuple
+from typing import Any, Callable, Mapping, Optional, Protocol, Sequence, Tuple
 
 from backend.accounts.models import AccountIdentity
 from backend.auto_market_selection.provider_selection import (
@@ -764,12 +764,25 @@ class BybitDemoMarketDataProducer:
         source: BybitDemoMarketDataSource,
         *,
         execution_venue: str = "HYRO_MCP",
+        capital_authority: Callable[[str], bool] | None = None,
     ) -> None:
         self.source = source
         self.execution_venue = str(execution_venue).strip().upper() or "HYRO_MCP"
         self.data_venue = str(
             getattr(source, "data_venue", BYBIT_DEMO_DATA_VENUE)
         ).strip().upper()
+        # Whether an executable size is affordable is an *execution* fact, not a
+        # market-data fact.  Without an authority that can answer it (a confirmed
+        # available-margin source), every observation stays execution-ineligible.
+        self.capital_authority = capital_authority
+
+    def _capital_eligible(self, symbol: str) -> bool:
+        if self.capital_authority is None:
+            return False
+        try:
+            return self.capital_authority(symbol) is True
+        except Exception:
+            return False
 
     def produce(
         self, symbols: Sequence[str], *, now: datetime,
@@ -811,6 +824,7 @@ class BybitDemoMarketDataProducer:
                 sequence=snapshot.sequence,
                 data_venue=snapshot.data_venue,
                 producer_kind=self.producer_kind,
+                capital_eligible=self._capital_eligible(canonical),
             )
         return produced
 

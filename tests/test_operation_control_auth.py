@@ -51,6 +51,11 @@ SUPPORTED_PROTECTED_PATHS = frozenset({
     "/api/bot/live-order-entry/disarm",
     "/api/bot/control",
     "/api/bot/manual-trade",
+    # FIX-R5: the execution read surfaces are operator-only.  They expose the
+    # configured/effective execution account and the manual-order preparation
+    # state, so they are protected exactly like the control writes.
+    "/api/bot/status",
+    "/api/bot/manual-trade/preparation",
     "/api/bot/saved-mode",
     "/api/bot/paper-account/capital",
     "/api/governance/mode",
@@ -71,6 +76,13 @@ SUPPORTED_PROTECTED_PATHS = frozenset({
 CSRF_PATHS = SUPPORTED_PROTECTED_PATHS | frozenset({
     "/api/auth/logout",
     "/api/ai-advisor/conversation",
+})
+
+# FIX-R5: operator-session read surfaces.  They are not CSRF-protected because
+# the CSRF layer only guards unsafe methods, and they must stay GET-only.
+READ_ONLY_PROTECTED_PATHS = frozenset({
+    "/api/bot/status",
+    "/api/bot/manual-trade/preparation",
 })
 
 
@@ -581,3 +593,17 @@ class TestOperationControlRouteEnforcement:
             f"main.py CSRF set missing required control routes: "
             f"{SUPPORTED_PROTECTED_PATHS - declared}"
         )
+        # FIX-R5: the read-only execution surfaces joined the protected set.
+        # CSRF applies to unsafe methods only, so these two must be reachable
+        # by GET exclusively; if one ever becomes a write it must also enter
+        # the CSRF set (proven above by the superset check).
+        for path in READ_ONLY_PROTECTED_PATHS:
+            methods = {
+                method
+                for route in bot_api.router.routes
+                if f"/api/bot{route.path}" == path
+                for method in (route.methods or set())
+            }
+            assert methods <= {"GET", "HEAD", "OPTIONS"}, (
+                f"{path} is CSRF-exempt but exposes unsafe methods: {methods}"
+            )

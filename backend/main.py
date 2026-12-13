@@ -780,6 +780,12 @@ if _auth_configured:
         "/api/bot/live-order-entry/disarm",
         "/api/bot/control",
         "/api/bot/manual-trade",
+        # FIX-R5: execution read surfaces are operator-session protected.  They
+        # are GET-only, so the CSRF layer never applies to them (safe methods
+        # bypass it); they are listed so this set stays a superset of the
+        # operator-protected surface, which keeps the invariant test exact.
+        "/api/bot/status",
+        "/api/bot/manual-trade/preparation",
         "/api/bot/saved-mode",
         "/api/bot/set_mode",
         "/api/bot/paper-account/capital",
@@ -813,6 +819,14 @@ if _auth_configured:
         # Explicit Hyro execution-account binding (operator session + CSRF).
         "/api/prop-accounts/execution-binding",
         "/api/prop-accounts/execution-binding/clear",
+        # Hyro automation lifecycle (operator session + CSRF).  START/STOP and
+        # reconcile change runtime authority, so they are protected exactly like
+        # the BOT lifecycle routes above.
+        "/api/prop-accounts/hyro-automation/start",
+        "/api/prop-accounts/hyro-automation/stop",
+        "/api/prop-accounts/hyro-automation/reconcile",
+        # PROP runtime application record (operator session + CSRF).
+        "/api/prop-configuration/configuration/apply",
         # Knowledge Hub operator-login maintenance (write authorization).
         "/api/knowledge-hub/g12/approve",
         "/api/knowledge-hub/g12/import",
@@ -922,6 +936,76 @@ app.include_router(create_execution_binding_router())
 # fail-closed: /start requires a RUNNING paper BotManager with execution
 # disabled, no unresolved prior journal entry, and provider capabilities that
 # admit entries. Mounting the router does not grant any execution authority.
+
+# FIX-R2 wiring: a Hyro-routed MANUAL entry must name the PROP configuration
+# revision it was built against.  The provider resolves at most one
+# applied-and-verified configuration; anything else (none, several, unreadable)
+# returns None and the entry is denied instead of executing against an unknown
+# contract.
+#
+# FIX-U1: this block used to swallow every failure with a bare ``pass``, which
+# left the manager with no provider and no way to tell "never attempted" from
+# "attempted and failed".  The outcome is now recorded as a non-secret status
+# and logged, so an operator can see *that* wiring failed without learning any
+# value from it.  Both routes refuse without the provider: MANUAL denies an
+# entry, and (FIX-U1) BOT start refuses because the binding is NOT_CONFIGURED.
+# A partially configured environment still must not fail the whole application.
+PROP_CONFIGURATION_AUTHORITY_STATUS = "prop_configuration_authority_status"
+
+
+def wire_prop_configuration_authority(target_app) -> str:
+    """Wire the PROP configuration authority and record the outcome.
+
+    Returns ``"WIRED"`` or ``"WIRING_FAILED"`` and mirrors that value onto
+    ``target_app.state`` so a read-only status surface can report it.  Only the
+    exception *class* is logged: a message can carry a path, an identifier or a
+    secret, and this value is meant to be safe to expose.
+    """
+
+    try:
+        from backend.bot_manager import get_bot_manager as _get_bot_manager
+        from backend.prop_trading.configuration_store import (
+            PropConfigurationStore as _PropConfigurationStore,
+        )
+        from backend.prop_trading.prop_runtime_application import (
+            resolve_application_store as _resolve_application_store,
+        )
+        from backend.prop_trading.prop_runtime_authority import (
+            build_configuration_authority_provider as _build_config_authority,
+        )
+        from backend.prop_trading.execution_account_binding import (
+            resolve_store as _resolve_binding_store,
+        )
+
+        _get_bot_manager().set_configuration_authority_provider(
+            _build_config_authority(
+                configuration_store=_PropConfigurationStore(),
+                application_store=_resolve_application_store(),
+                # The armed account is the only source of truth for "which
+                # account is this runtime?", so the MANUAL gate compares the
+                # request's contract against *that* account's contract instead
+                # of trusting the account the request names.
+                execution_binding_store=_resolve_binding_store(),
+            )
+        )
+    except Exception as _wiring_error:
+        # The manager keeps its fail-closed default (no provider => Hyro MANUAL
+        # entries are denied and Hyro START is refused).
+        setattr(
+            target_app.state, PROP_CONFIGURATION_AUTHORITY_STATUS, "WIRING_FAILED"
+        )
+        logger.warning(
+            "PROP configuration authority not wired (%s); Hyro START and MANUAL "
+            "entry will refuse with HYRO_RUNTIME_CONFIGURATION_NOT_APPLIED / "
+            "CONFIGURATION_CONTEXT_UNAVAILABLE.",
+            type(_wiring_error).__name__,
+        )
+        return "WIRING_FAILED"
+    setattr(target_app.state, PROP_CONFIGURATION_AUTHORITY_STATUS, "WIRED")
+    return "WIRED"
+
+
+wire_prop_configuration_authority(app)
 
 app.include_router(trading_trace_router)
 

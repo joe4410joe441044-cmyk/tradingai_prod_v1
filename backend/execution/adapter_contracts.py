@@ -46,6 +46,10 @@ class AdapterErrorCode(str, Enum):
     VENUE_REJECTED = "VENUE_REJECTED"
     STATE_UNKNOWN = "STATE_UNKNOWN"
     PRIOR_EXECUTION_UNRESOLVED = "PRIOR_EXECUTION_UNRESOLVED"
+    # The route's captured account is no longer the configured account, or the
+    # runtime lease that proves the capture is missing or inconsistent.  Checked
+    # at the final send boundary, before any journal marker is written.
+    EXECUTION_AUTHORITY_INVALID = "EXECUTION_AUTHORITY_INVALID"
 
 
 _ADAPTER_SAFE_MESSAGES = {
@@ -59,6 +63,7 @@ _ADAPTER_SAFE_MESSAGES = {
     AdapterErrorCode.VENUE_REJECTED: "adapter request rejected",
     AdapterErrorCode.STATE_UNKNOWN: "adapter state unknown",
     AdapterErrorCode.PRIOR_EXECUTION_UNRESOLVED: "adapter prior execution unresolved",
+    AdapterErrorCode.EXECUTION_AUTHORITY_INVALID: "adapter execution authority invalid",
 }
 
 

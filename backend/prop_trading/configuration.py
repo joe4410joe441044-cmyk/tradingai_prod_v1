@@ -42,6 +42,11 @@ class PropChallenge(str, Enum):
     ONE_STEP = "ONE_STEP"
     TWO_STEP = "TWO_STEP"
     INSTANT = "INSTANT"
+    # The free trial is its own product with its own published rules; it is not
+    # a renamed paid challenge.  Before this existed a trial account could only
+    # be configured under a paid challenge id, which recorded another
+    # product's contract values against it.
+    FREE_TRIAL = "FREE_TRIAL"
 
 
 class PropChallengePhase(str, Enum):
@@ -64,6 +69,11 @@ class ContractVerificationStatus(str, Enum):
 
 class RuntimeConnectionStatus(str, Enum):
     NOT_CONNECTED = "NOT_CONNECTED"
+    # A saved revision was explicitly applied to the runtime boundary and the
+    # saved revision has not moved since.
+    APPLIED = "APPLIED"
+    # An older revision was applied and the saved document has since advanced.
+    APPLICATION_STALE = "APPLICATION_STALE"
     UNKNOWN = "UNKNOWN"
 
 
@@ -286,6 +296,26 @@ _PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
                     ),
                 },
             },
+            # Published free-trial terms (read 2026-12-12, see
+            # ``hyro_trading_rules.OFFICIAL_SOURCE_URLS``): 5% profit target, 5%
+            # daily loss limit, 10% maximum loss, seven-day trial, no payouts.
+            # The trial publishes no minimum-trading-day figure, so that rule
+            # stays UNKNOWN rather than borrowing a paid programme's number.
+            PropChallenge.FREE_TRIAL.value: {
+                "phases": [PropChallengePhase.PHASE_1.value],
+                "contractRules": {
+                    PropChallengePhase.PHASE_1.value: _reference(
+                        maximumLossLimit="10",
+                        dailyLossLimit="5",
+                        maximumLossPerTrade=CONTRACT_NONE,
+                        profitTarget="5",
+                        minimumTradingDays=CONTRACT_UNKNOWN,
+                        profitSplit=CONTRACT_UNKNOWN,
+                        profitDistribution=CONTRACT_UNKNOWN,
+                        fundedFromDayOne=CONTRACT_NO,
+                    ),
+                },
+            },
         },
         "contractVersion": _HYRO_REFERENCE_VERSION,
         "contractSource": _HYRO_REFERENCE_SOURCE,
@@ -310,6 +340,186 @@ class PropConfigurationError(ValueError):
             "message": self.message,
             "fields": ({self.field: self.message} if self.field else {}),
         }
+
+
+OFFICIAL_CONTRACT_VERIFICATION_CONFIRMATION = "RECORD_OFFICIAL_CONTRACT_VERIFICATION"
+OFFICIAL_CONTRACT_VERIFICATION_SCHEMA_VERSION = (
+    "tradingai-prop-contract-verification-evidence/v2"
+)
+ODD_EVIDENCE_FIELDS = frozenset(
+    {
+        "sourceKind",
+        "sourceReference",
+        "documentSha256",
+        "observedAt",
+        "verifiedBy",
+        "confirmation",
+    }
+)
+
+
+class ContractVerificationEvidenceError(ValueError):
+    """Refusal to record an official contract verification, with a safe code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.safe_code = code
+        self.message = message
+
+
+def validate_contract_verification_evidence(
+    evidence: Any,
+    *,
+    now: datetime,
+    max_age_days: int = 365,
+) -> Dict[str, str]:
+    """Validate the document that authorises a VERIFIED contract revision.
+
+    Nothing here is inferred: the operator (or an offline import step) must
+    present an explicit evidence record naming the official document, its
+    SHA256, and who read it.  A record that is malformed, incomplete, in the
+    future, or older than ``max_age_days`` is refused rather than repaired.
+    """
+
+    if not isinstance(evidence, Mapping):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "evidence must be an object",
+        )
+    if set(evidence) != ODD_EVIDENCE_FIELDS:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "evidence must carry exactly the documented fields",
+        )
+    if evidence.get("confirmation") != OFFICIAL_CONTRACT_VERIFICATION_CONFIRMATION:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_CONFIRMATION_REQUIRED",
+            "an explicit confirmation token is required",
+        )
+    if evidence.get("sourceKind") != "OFFICIAL_DOCUMENT":
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_SOURCE_REQUIRED",
+            "only an official document may verify a contract",
+        )
+    reference = evidence.get("sourceReference")
+    if (
+        not isinstance(reference, str)
+        or not reference.strip()
+        or len(reference) > 500
+        or any(character.isspace() for character in reference.strip())
+    ):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "sourceReference must be a single non-empty reference",
+        )
+    digest = evidence.get("documentSha256")
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "documentSha256 must be a lowercase SHA256 hex digest",
+        )
+    verifier = evidence.get("verifiedBy")
+    if (
+        not isinstance(verifier, str)
+        or not verifier.strip()
+        or len(verifier) > 200
+    ):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "verifiedBy must name the verification owner",
+        )
+    observed_text = evidence.get("observedAt")
+    if not isinstance(observed_text, str):
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "observedAt must be an ISO-8601 timestamp",
+        )
+    try:
+        observed = datetime.fromisoformat(observed_text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "observedAt must be an ISO-8601 timestamp",
+        ) from exc
+    if observed.tzinfo is None or observed.utcoffset() is None:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_INVALID",
+            "observedAt must carry an offset",
+        )
+    observed = observed.astimezone(timezone.utc)
+    moment = _utc(now)
+    if observed > moment:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_FROM_FUTURE",
+            "observedAt is in the future",
+        )
+    if (moment - observed).days > max_age_days:
+        raise ContractVerificationEvidenceError(
+            "PROP_CONTRACT_VERIFICATION_EVIDENCE_STALE",
+            "observedAt is older than the accepted window",
+        )
+    return {
+        "sourceKind": "OFFICIAL_DOCUMENT",
+        "sourceReference": reference.strip(),
+        "documentSha256": digest,
+        "observedAt": observed.isoformat().replace("+00:00", "Z"),
+        "verifiedBy": verifier.strip(),
+        "confirmation": OFFICIAL_CONTRACT_VERIFICATION_CONFIRMATION,
+    }
+
+
+# A recorded verification is not a permanent fact.  ``apply`` may only declare
+# it "in force" while the observation behind it is recent enough that the
+# provider document it cites can be assumed unchanged.  This window is shorter
+# than the 365-day limit that bounds the observation at recording time: a
+# verification accepted in December must not still arm a route the next autumn
+# without anyone re-reading the contract.
+CONTRACT_VERIFICATION_MAX_AGE_DAYS = 180
+
+
+def contract_verification_age_days(
+    configuration: Any, *, now: datetime
+) -> Optional[int]:
+    """Whole days since the verification was recorded, or ``None`` if unusable.
+
+    A missing, malformed, offset-less or future timestamp returns ``None``, so a
+    caller can never treat an unreadable record as fresh.
+    """
+
+    text = getattr(configuration, "contract_verified_at", None)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        verified_at = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if verified_at.tzinfo is None or verified_at.utcoffset() is None:
+        return None
+    verified_at = verified_at.astimezone(timezone.utc)
+    moment = _utc(now)
+    if verified_at > moment:
+        return None
+    return (moment - verified_at).days
+
+
+def contract_verification_is_fresh(
+    configuration: Any,
+    *,
+    now: datetime,
+    max_age_days: int = CONTRACT_VERIFICATION_MAX_AGE_DAYS,
+) -> bool:
+    """Whether the recorded verification may still authorise ``apply``."""
+
+    if not getattr(configuration, "is_contract_verified", False):
+        return False
+    age = contract_verification_age_days(configuration, now=now)
+    if age is None:
+        return False
+    return age <= max_age_days
 
 
 def provider_ids():
@@ -694,15 +904,46 @@ class PropConfiguration:
             == ContractVerificationStatus.VERIFIED.value
         )
 
-    def authority(self) -> Dict[str, Any]:
+    @property
+    def is_formally_bound(self) -> bool:
+        """Whether this configuration names a registry-issued account.
+
+        FIX-U2: ``UNLINKED`` is the draft state.  A draft can be saved and
+        verified, but it has no account to govern, so it can never be the
+        contract a runtime is adopted under.
+        """
+
+        return (
+            isinstance(self.account_id, str)
+            and bool(self.account_id.strip())
+            and self.account_id != UNLINKED_ACCOUNT_ID
+        )
+
+    def authority(
+        self, application: Mapping[str, Any] | None = None
+    ) -> Dict[str, Any]:
         """Return the explicit SAVED / VALIDATED / VERIFIED separation.
 
-        Runtime application and execution are deliberately ``NOT_CONNECTED``;
-        V5 never claims a saved configuration is in force.
+        ``runtimeEffective`` is only ``APPLIED`` when an explicit application
+        record names this exact configuration revision.  Without such a record
+        the value stays ``NOT_CONNECTED``: saving a document never claims it is
+        in force.  Execution is never reported from this projection at all.
+
+        FIX-U2 adds a second, deliberately distinct field.  ``runtimeEffective``
+        answers "was this revision recorded as applied"; ``runtimeAdopted``
+        answers "is this revision the contract the runtime runs under".  An
+        ``UNLINKED`` draft can answer the first with ``APPLIED`` (such a record
+        may pre-date this fix) while the answer to the second is always
+        ``False`` -- which is what the arming boundary enforces.
         """
         configured = (
             self.configuration_status
             != PropConfigurationStatus.NOT_CONFIGURED.value
+        )
+        runtime_effective = self._runtime_effective(application)
+        runtime_adopted = (
+            runtime_effective == RuntimeConnectionStatus.APPLIED.value
+            and self.is_formally_bound
         )
         return {
             "saved": configured,
@@ -710,12 +951,32 @@ class PropConfiguration:
             == PropConfigurationStatus.VALIDATED.value,
             "contractVerified": self.is_contract_verified,
             "contractVerificationStatus": self.contract_verification_status,
-            "runtimeEffective": RuntimeConnectionStatus.NOT_CONNECTED.value,
+            "accountBinding": "BOUND" if self.is_formally_bound else "UNLINKED",
+            "runtimeEffective": runtime_effective,
+            "runtimeAdopted": runtime_adopted,
             "executed": RuntimeConnectionStatus.NOT_CONNECTED.value,
-            "runtimeConnection": RuntimeConnectionStatus.NOT_CONNECTED.value,
+            "runtimeConnection": runtime_effective,
         }
 
-    def to_dict(self) -> Dict[str, Any]:
+    def _runtime_effective(self, application: Mapping[str, Any] | None) -> str:
+        if not isinstance(application, Mapping):
+            return RuntimeConnectionStatus.NOT_CONNECTED.value
+        applied_revision = application.get("appliedRevision")
+        if not isinstance(applied_revision, int) or isinstance(applied_revision, bool):
+            return RuntimeConnectionStatus.NOT_CONNECTED.value
+        if application.get("state") != "APPLIED":
+            return RuntimeConnectionStatus.NOT_CONNECTED.value
+        if applied_revision == self.configuration_revision:
+            return RuntimeConnectionStatus.APPLIED.value
+        if applied_revision < self.configuration_revision:
+            return RuntimeConnectionStatus.APPLICATION_STALE.value
+        # An applied revision ahead of the saved one means the two documents
+        # disagree; never guess which one is authoritative.
+        return RuntimeConnectionStatus.UNKNOWN.value
+
+    def to_dict(
+        self, application: Mapping[str, Any] | None = None
+    ) -> Dict[str, Any]:
         return {
             "schemaVersion": self.schema_version,
             "providerId": self.provider_id,
@@ -733,7 +994,7 @@ class PropConfiguration:
                 "verifiedAt": self.contract_verified_at,
                 "effectiveDate": self.contract_effective_date,
             },
-            "configurationAuthority": self.authority(),
+            "configurationAuthority": self.authority(application),
             "createdAt": _format_timestamp(self.created_at),
             "updatedAt": _format_timestamp(self.updated_at),
         }

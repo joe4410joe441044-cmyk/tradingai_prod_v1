@@ -5,7 +5,7 @@ not replace the server-authoritative challenge state returned by the Hyro MCP
 (``get_challenge`` / ``get_stage_metrics``), and they never turn a saved
 observation into a live trading decision.
 
-Sources (public, unauthenticated, read at 2026-12-06 UTC):
+Sources (public, unauthenticated, re-read at 2026-12-12 UTC):
 
 * Trading rules: https://www.hyrotrader.com/trading-rules/
 * Funded-account rules: https://www.hyrotrader.com/faq/rules/are-there-any-other-rules-for-a-funded-account/
@@ -36,8 +36,11 @@ OFFICIAL_SOURCE_URLS: tuple[str, ...] = (
     "https://www.hyrotrader.com/faq/getting-started/what-is-hyro-core/",
     "https://www.hyrotrader.com/faq/rules/what-is-the-difference-between-standard-trailing-and-swing-fixed-daily-drawdown/",
     "https://www.hyrotrader.com/faq/hyro-platform/what-leverage-can-i-use-on-hyro/",
+    # Free-trial terms (5% target / 5% daily / 10% maximum loss, seven days).
+    "https://www.hyrotrader.com/free-trial/",
+    "https://www.hyrotrader.com/blog/what-is-a-prop-firm/",
 )
-CONFIRMED_AT = "2026-12-06"
+CONFIRMED_AT = "2026-12-12"
 
 # Funded-account exposure limits apply to every funded account and to
 # Hyro Instant from day one.  They do NOT apply during the evaluation phase.
@@ -115,7 +118,10 @@ HYRO_PROGRAM_RULES: Mapping[str, HyroProgramRules] = {
         max_loss_per_trade_pct=None,
         profit_target_pct=Decimal("10"),
         min_trading_days=8,
-        per_day_profit_cap_pct=None,
+        # The Profit Distribution Rule is 40% of the target per day on Two-Step
+        # as well (official rules page, read 2026-12-12); the earlier table
+        # omitted it.
+        per_day_profit_cap_pct=Decimal("40"),
         profit_split_pct=80,
         funded_from_day_one=False,
     ),

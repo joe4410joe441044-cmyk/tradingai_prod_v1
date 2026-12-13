@@ -225,3 +225,26 @@ def test_symlinked_marker_is_not_trusted(tmp_path):
         value.read("hyro-abc")
     # entries() treats the unsafe link as an unresolved corrupt marker.
     assert value.blocker(binding=BINDING) is not None
+
+def test_directory_flush_failure_is_classified_not_raw_oserror(tmp_path, monkeypatch):
+    """Audit N1: a parent-directory fsync failure must surface as a safe code.
+
+    Callers only handle ``HyroExecutionJournalError``; a raw ``OSError`` would
+    leave the pre-send marker behind with no safe code reaching the operator.
+    """
+    value = journal(tmp_path)
+    calls = {"n": 0}
+    real_fsync = os.fsync
+
+    def flaky(fd):
+        calls["n"] += 1
+        if calls["n"] == 2:  # 1 = marker file, 2 = parent directory
+            raise OSError(22, "Invalid argument")
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", flaky)
+    with pytest.raises(HyroExecutionJournalError) as excinfo:
+        start(value)
+    assert excinfo.value.safe_code == "HYRO_JOURNAL_WRITE_FAILED"
+    # Fail closed: the marker exists, so the id can never be sent twice.
+    assert value.blocker(binding=BINDING) is not None
