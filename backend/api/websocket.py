@@ -150,7 +150,11 @@ async def websocket_endpoint(
             # BOT STATUS
             # =========================
 
-            data = bot.get_result()
+            # get_result waits on the execution-admission lock. The orderbook
+            # thread holds that lock across a Money Management refresh, so a
+            # synchronous call here blocks the event loop and every HTTP
+            # request, including /health and /api/money-management/status.
+            data = await asyncio.to_thread(bot.get_result)
 
             data = safe_json(data)
 

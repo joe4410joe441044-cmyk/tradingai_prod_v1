@@ -421,18 +421,43 @@ class MoneyManagementRuntimeHook:
                     now.astimezone(timezone.utc),
                     self._maximum_age,
                 )
-                result = dispatch_money_management_runtime_update(
-                    self._app,
-                    self._dispatcher,
-                    request,
-                    LossRuntimeEventType.BALANCE_UPDATE,
-                )
             except Exception:
                 self._record_dispatch_failure("authority refresh failed")
                 self._log_authority_refresh_observation(
                     "Authority Refresh Failed",
                     self._last_dispatch_status,
                     self._last_dispatch_reason,
+                    True,
+                )
+                return False
+        # The metrics read takes bot_manager.shutdown_lock. Stop already holds
+        # that lock and then calls set_active, which needs this hook lock.
+        # Dispatching inside the hook lock deadlocks those two orders and
+        # leaves the process unable to finish STOP or serve /health.
+        try:
+            result = dispatch_money_management_runtime_update(
+                self._app,
+                self._dispatcher,
+                request,
+                LossRuntimeEventType.BALANCE_UPDATE,
+            )
+        except Exception:
+            with self._lock:
+                self._record_dispatch_failure("authority refresh failed")
+                self._log_authority_refresh_observation(
+                    "Authority Refresh Failed",
+                    self._last_dispatch_status,
+                    self._last_dispatch_reason,
+                    True,
+                )
+            return False
+        with self._lock:
+            if not self._active:
+                self._record_dispatch_failure("authority refresh inactive")
+                self._log_authority_refresh_observation(
+                    "Authority Refresh Unavailable",
+                    None,
+                    "authority refresh inactive",
                     True,
                 )
                 return False
@@ -555,22 +580,32 @@ class MoneyManagementRuntimeHook:
                 now.astimezone(timezone.utc),
                 self._maximum_age,
             )
-            try:
-                result = dispatch_money_management_runtime_update(
-                    self._app,
-                    self._dispatcher,
-                    request,
-                    event_type,
-                )
-            except Exception:
-                _safe_log(self._logger, "warning", "Dispatch Failed")
+        try:
+            result = dispatch_money_management_runtime_update(
+                self._app,
+                self._dispatcher,
+                request,
+                event_type,
+            )
+        except Exception:
+            _safe_log(self._logger, "warning", "Dispatch Failed")
+            with self._lock:
                 self._record_dispatch_failure("runtime hook dispatch failed")
+            return MoneyManagementRuntimeHookResult(
+                MoneyManagementRuntimeHookStatus.FAILED,
+                event_type,
+                event_key,
+                None,
+                ("runtime hook dispatch failed",),
+            )
+        with self._lock:
+            if not self._active:
                 return MoneyManagementRuntimeHookResult(
-                    MoneyManagementRuntimeHookStatus.FAILED,
+                    MoneyManagementRuntimeHookStatus.SKIPPED,
                     event_type,
                     event_key,
                     None,
-                    ("runtime hook dispatch failed",),
+                    ("runtime hook stopped",),
                 )
             if not isinstance(result, LossRuntimeDispatchResult):
                 _safe_log(self._logger, "warning", "Dispatch Result Invalid")

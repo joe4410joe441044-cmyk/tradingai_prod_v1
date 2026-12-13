@@ -685,6 +685,49 @@ class AuthorityRefreshObservationTests(unittest.TestCase):
         self.assertIn("dispatchAttempted=false", text)
         self.assertIn("authorityAccepted=false", text)
 
+    def test_refresh_does_not_hold_hook_lock_while_waiting_for_shutdown(self):
+        hook = self.hook()
+        shutdown = threading.Lock()
+        refresh_waiting = threading.Event()
+        deactivated = threading.Event()
+
+        def fake_dispatch(*_args, **_kwargs):
+            refresh_waiting.set()
+            acquired = shutdown.acquire(timeout=2)
+            if acquired:
+                shutdown.release()
+            return self.observed_result(LossRuntimeDispatchStatus.APPLIED)
+
+        shutdown.acquire()
+        result = {}
+
+        def run_refresh():
+            with patch(
+                "backend.money_management.loss_runtime_hook."
+                "dispatch_money_management_runtime_update",
+                side_effect=fake_dispatch,
+            ):
+                result["value"] = hook.refresh_authority()
+
+        def deactivate():
+            hook.set_active(False)
+            deactivated.set()
+
+        worker = threading.Thread(target=run_refresh, daemon=True)
+        stopper = threading.Thread(target=deactivate, daemon=True)
+        worker.start()
+        self.assertTrue(refresh_waiting.wait(1))
+        stopper.start()
+        self.assertTrue(
+            deactivated.wait(1),
+            "set_active blocked while refresh waited on shutdown_lock",
+        )
+        shutdown.release()
+        worker.join(2)
+        stopper.join(2)
+        self.assertFalse(hook.active)
+        self.assertFalse(result.get("value"))
+
     def test_repeated_refresh_updates_observation_deterministically(self):
         logger = Mock()
         clock = [NOW]
