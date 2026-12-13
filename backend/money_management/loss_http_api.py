@@ -991,42 +991,6 @@ class MoneyManagementHttpBoundary:
             else None
         )
 
-    def _refresh_current_authority(self):
-        """Refresh in-memory authority without mutating trading state.
-
-        This is the same canonical refresh used by the execution-entry gate.
-        It is only attempted while the MM application is READY, RUNNING, and
-        runtime-available so stopped/recovery states keep their fail-closed
-        presentation.
-        """
-
-        hook_registration = self._hook_registration()
-        if hook_registration is None:
-            return None
-        state = getattr(self._app, "state", None)
-        # Only refresh when the canonical execution-entry gate is present. This
-        # keeps the legacy status contract (no projection publication/refresh)
-        # for compositions that do not participate in the entry authority path.
-        if not isinstance(
-            getattr(state, EXECUTION_ENTRY_GATE_STATE_ATTRIBUTE, None),
-            MoneyManagementExecutionEntryGateRegistration,
-        ):
-            return hook_registration
-        registration = getattr(state, "money_management", None)
-        if (
-            isinstance(registration, MoneyManagementApplicationRegistration)
-            and registration.composition_status
-            is CompositionReadinessStatus.READY
-            and registration.safe_status.lifecycle_state
-            is ApplicationLifecycleState.RUNNING
-            and registration.safe_status.runtime_available
-        ):
-            try:
-                hook_registration.hook.refresh_authority()
-            except Exception:
-                pass
-        return hook_registration
-
     def _configuration_response(
         self,
         configuration,
@@ -1506,7 +1470,14 @@ class MoneyManagementHttpBoundary:
             return None
 
     def get_status(self):
-        hook_registration = self._refresh_current_authority()
+        # A status read must not dispatch a runtime update. While the session
+        # is running, doing so held the runtime hook lock (and, through the
+        # metrics read, the bot shutdown lock) on every dashboard poll and
+        # made this GET wait behind the trading cycle. Freshness stays
+        # explicit: a missed cycle is NOT_EVALUATED or a metrics fault, never
+        # a silently reused success. The execution-entry gate still evaluates
+        # on the order path.
+        hook_registration = self._hook_registration()
         now = self._now()
         with self._lock:
             enabled = self._enabled

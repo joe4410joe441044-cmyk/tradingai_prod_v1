@@ -446,10 +446,16 @@ class ExecutionEntryPreviewTests(unittest.TestCase):
                 self.assertEqual(payload["entryAuthority"], authority)
                 self.assertEqual(harness.bot.control_authority, authority)
 
-    def test_status_uses_canonical_current_authority_when_gate_registered(self):
+    def test_status_reads_the_last_evaluation_and_does_not_dispatch(self):
         harness = build()
+        unread = harness.boundary.get_status().to_dict()
+        self.assertFalse(unread["available"])
+        self.assertTrue(harness.hook.refresh_authority())
+        reads = harness.source.calls
         payload = harness.boundary.get_status().to_dict()
+        again = harness.boundary.get_status().to_dict()
 
+        self.assertEqual(harness.source.calls, reads)
         self.assertTrue(payload["available"])
         self.assertTrue(payload["executionEntryAllowed"])
         self.assertEqual(payload["metricsStatus"], "AVAILABLE")
@@ -459,6 +465,7 @@ class ExecutionEntryPreviewTests(unittest.TestCase):
         self.assertNotIn(
             "TRADING_RUNTIME_METRICS_UNAVAILABLE", payload["blockReasons"]
         )
+        self.assertEqual(payload["revision"], again["revision"])
 
     def test_preview_route_is_explicit_non_ordering_post(self):
         harness = build(prime=True)

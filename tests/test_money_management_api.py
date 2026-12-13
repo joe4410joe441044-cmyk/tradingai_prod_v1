@@ -531,6 +531,46 @@ class MoneyManagementStatusApiTests(unittest.TestCase):
         self.assertEqual(first.revision, second.revision)
         self.assertEqual(first.sequence, second.sequence)
 
+    def test_running_status_read_does_not_dispatch_a_runtime_update(self):
+        from backend.money_management.loss_application_models import (
+            CompositionReadinessStatus,
+        )
+        from backend.money_management.loss_execution_integration import (
+            register_money_management_execution_entry_gate,
+        )
+
+        boundary, app, dispatcher, _, _ = ready_boundary()
+        registration = app.state.money_management
+        app.state.money_management = replace(
+            registration,
+            composition_status=CompositionReadinessStatus.READY,
+            safe_status=replace(
+                registration.safe_status,
+                lifecycle_state=ApplicationLifecycleState.RUNNING,
+                runtime_available=True,
+            ),
+        )
+        bot = app.state.money_management_runtime_hook.bot_manager
+        bot.set_money_management_execution_entry_guard = lambda guard: True
+        installed = register_money_management_execution_entry_gate(
+            app, lambda: bot
+        )
+        self.assertIsNotNone(installed)
+        calls = {"refresh": 0, "metrics": dispatcher._metrics_source.calls}
+        hook = app.state.money_management_runtime_hook.hook
+
+        def counting_refresh():
+            calls["refresh"] += 1
+            return False
+
+        hook.refresh_authority = counting_refresh
+        first = boundary.get_status()
+        second = boundary.get_status()
+        self.assertEqual(calls["refresh"], 0)
+        self.assertEqual(dispatcher._metrics_source.calls, calls["metrics"])
+        self.assertEqual(first.revision, second.revision)
+        self.assertIsNotNone(first.runtime_evaluation)
+
     def test_status_never_exposes_raw_runtime_or_secret_fields(self):
         boundary, _, _, _, _ = ready_boundary()
         rendered = repr(boundary.get_status().to_dict())
