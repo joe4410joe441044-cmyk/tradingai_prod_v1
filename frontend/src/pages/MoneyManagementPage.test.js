@@ -88,7 +88,7 @@ test("PROP has five honest screens and never reuses NORMAL monitoring, simulatio
     assert.match(page, /MoneyManagementPropTabWorkspace/);
     assert.match(page, /PROP_RUNTIME_NOT_CONNECTED/);
     assert.match(page, /className="mm-prop-runtime-status"/);
-    assert.match(page, /data-paper-protection/);
+    assert.doesNotMatch(page, /data-paper-protection|PAPER保護/);
     assert.match(page, /保護状態の読み方/);
     for (const screen of ["CONFIGURATION", "MONITORING", "SIMULATION", "ANALYSIS"]) assert.match(propTabs, new RegExp(screen));
     for (const boundary of ["NOT CONNECTED", "NOT IMPLEMENTED", "UNKNOWN"]) assert.match(propTabs, new RegExp(boundary));

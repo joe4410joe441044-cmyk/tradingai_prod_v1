@@ -130,10 +130,6 @@ export default function MoneyManagementPage() {
             {isProp && <div className="mm-prop-runtime-status" role="status">
                 <dl>
                     <div>
-                        <dt>PAPER保護</dt>
-                        <dd data-paper-protection={propContext.paperProtectionStatus}>{propContext.paperProtectionStatus === "NOT_APPLIED" ? "未適用" : propContext.paperProtectionStatus === "ACTIVE" ? "適用中" : propContext.paperProtectionStatus === "STOPPED" ? "停止" : "未接続"}</dd>
-                    </div>
-                    <div>
                         <dt>Hyro接続</dt>
                         <dd data-hyro-connection={propContext.hyroConnectionStatus}>{propContext.hyroConnectionStatus === "UNVERIFIED" ? "未確認" : propContext.hyroConnectionStatus}</dd>
                     </div>
@@ -144,7 +140,7 @@ export default function MoneyManagementPage() {
                 </dl>
                 <details>
                     <summary>保護状態の読み方</summary>
-                    <p>PAPER保護の表示はHyro接続を証明しません。Hyro接続はLIVE保護の適用を証明しません。表示値は {propContext.paperProtectionStatus} / {propContext.hyroConnectionStatus} / {propContext.propLiveProtectionStatus} です。</p>
+                    <p>Hyro接続はLIVE保護の適用を証明しません。表示値は {propContext.hyroConnectionStatus} / {propContext.propLiveProtectionStatus} です。</p>
                 </details>
             </div>}
             {isProp && <PropAccountScope context={propContext} onChange={setPropAccountType} />}

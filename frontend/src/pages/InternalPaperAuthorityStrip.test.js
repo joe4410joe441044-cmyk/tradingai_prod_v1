@@ -10,20 +10,19 @@ test("internal paper authority is visible and does not claim a Hyro connection",
     for (const label of [
         "TRADING_MODE",
         "MM_APPLIED_STATUS",
-        "PAPER_PROTECTION_STATUS",
         "HYRO_CONNECTION_STATUS",
         "PROP_LIVE_PROTECTION_STATUS",
     ]) {
         assert.match(strip, new RegExp(label));
     }
-    for (const state of ["NOT_APPLIED", "READY", "ACTIVE", "STOPPED", "UNVERIFIED"]) {
-        assert.match(strip, new RegExp(state));
-    }
-    assert.match(strip, /protectionDisplayStatus/);
     assert.match(strip, /data-hyro-connection="UNVERIFIED"/);
     assert.match(strip, /data-prop-live-protection="NOT_APPLIED"/);
     assert.match(strip, /HyroTrader口座ではありません/);
     assert.doesNotMatch(strip, /CONNECTED/);
     assert.match(dashboard, /<InternalPaperAuthorityStrip botStatus=\{botStatus\}/);
     assert.match(account, /<InternalPaperAuthorityStrip botStatus=\{botStatus\}/);
+});
+
+test("the PROP PAPER protection readout is gone from every screen", () => {
+    assert.doesNotMatch(strip, /PAPER_PROTECTION_STATUS|data-paper-protection|protectionDisplayStatus/);
 });

@@ -45,7 +45,7 @@ test("PHASE 3 PROP configuration keeps contract rules separate from personal MM"
     assert.match(source, /data-prop-config-group="emergency"/);
     assert.match(source, /EMERGENCY \/ SAFETY/);
     assert.match(source, /NOT CONNECTED/);
-    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 6);
+    assert.equal([...source.matchAll(/<PropSection\s/g)].length, 5);
     assert.doesNotMatch(source, /MoneyManagementConfigurationWorkspace/);
     assert.doesNotMatch(source, /updateMoneyManagementConfiguration|moneyManagement\.saveConfiguration/);
     assert.doesNotMatch(source, /placeOrder|createOrder|submitOrder|fetch\(/);
