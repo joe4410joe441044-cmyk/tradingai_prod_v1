@@ -115,27 +115,78 @@ class _Applications:
         return self._records.get(key)
 
 
-class TestWiredProviderIsAccountScoped:
-    def test_the_shipped_provider_answers_per_account(self):
-        provider = build_configuration_authority_provider(
-            configuration_store=_Store(
-                {
-                    _key(ACCOUNT_A): _configuration(ACCOUNT_A),
-                    _key(ACCOUNT_B): _configuration(ACCOUNT_B),
-                }
-            ),
-            application_store=_Applications(
-                {
-                    _key(ACCOUNT_A): _applied(3),
-                    _key(ACCOUNT_B): _applied(3),
-                }
-            ),
+class _Binding:
+    def __init__(self, account_id):
+        self.bound = account_id is not None
+        self.binding = (
+            None
+            if account_id is None
+            else type("Binding", (), {"account_id": account_id})()
         )
 
-        # Unscoped (legacy wiring) remains fail-closed on cross-account ambiguity.
+    def read(self):
+        return self
+
+
+def _stores(accounts):
+    configurations = {_key(a): _configuration(a) for a in accounts}
+    applied = {_key(a): _applied(3) for a in accounts}
+    return _Store(configurations), _Applications(applied)
+
+
+class TestWiredProviderIsAccountScoped:
+    def test_the_shipped_provider_answers_per_account(self):
+        configuration_store, application_store = _stores([ACCOUNT_A, ACCOUNT_B])
+        provider = build_configuration_authority_provider(
+            configuration_store=configuration_store,
+            application_store=application_store,
+        )
+
+        # Unscoped (no execution binding wired) remains fail-closed on
+        # cross-account ambiguity.
         assert provider() is None
         assert provider(ACCOUNT_A) == {"key": _key(ACCOUNT_A), "revision": 3}
         assert provider(ACCOUNT_B) == {"key": _key(ACCOUNT_B), "revision": 3}
+
+    def test_the_armed_account_is_answered_without_a_scope_argument(self):
+        """The MANUAL gate calls provider() and must get the armed account."""
+
+        configuration_store, application_store = _stores([ACCOUNT_A, ACCOUNT_B])
+        provider = build_configuration_authority_provider(
+            configuration_store=configuration_store,
+            application_store=application_store,
+            execution_binding_store=_Binding(ACCOUNT_A),
+        )
+
+        # Two accounts hold applied contracts, and the answer is still the
+        # armed account's contract -- so a request claiming B's key compares
+        # against A's key and is denied as a mismatch.
+        assert provider() == {"key": _key(ACCOUNT_A), "revision": 3}
+
+    def test_an_unbound_execution_binding_answers_none(self):
+        configuration_store, application_store = _stores([ACCOUNT_A])
+        provider = build_configuration_authority_provider(
+            configuration_store=configuration_store,
+            application_store=application_store,
+            execution_binding_store=_Binding(None),
+        )
+
+        assert provider() is None
+
+    def test_an_unreadable_execution_binding_answers_none(self):
+        configuration_store, application_store = _stores([ACCOUNT_A])
+
+        class Broken:
+            def read(self):
+                raise RuntimeError("unreadable")
+
+        provider = build_configuration_authority_provider(
+            configuration_store=configuration_store,
+            application_store=application_store,
+            execution_binding_store=Broken(),
+        )
+
+        assert provider() is None
 
     def test_an_unreadable_store_still_answers_none(self):
         class Broken:
@@ -210,3 +261,52 @@ class TestBindingReadPassesTheScope:
         # Exactly one attempt: the TypeError is the answer, not a signal to
         # fall back to the global question.
         assert calls == [ACCOUNT_A]
+
+
+class TestManualGateDoesNotTrustTheRequestAccount:
+    """Audit F1: the MANUAL gate must compare against the *armed* account.
+
+    Scoping the lookup by the account the request names would let a request
+    claim another account's contract and be validated against it, which is a
+    regression of the previous fail-closed behaviour.
+    """
+
+    @staticmethod
+    def _engine():
+        return SimpleNamespace(mode="paper", external_execution_venue="HYRO_MCP")
+
+    def _manager(self):
+        from backend.bot_manager.bot_manager import BotManager
+
+        configuration_store, application_store = _stores([ACCOUNT_A, ACCOUNT_B])
+        manager = BotManager()
+        manager.set_configuration_authority_provider(
+            build_configuration_authority_provider(
+                configuration_store=configuration_store,
+                application_store=application_store,
+                execution_binding_store=_Binding(ACCOUNT_A),
+            )
+        )
+        return manager
+
+    def test_the_armed_accounts_contract_is_accepted(self):
+        result = self._manager()._manual_trade_configuration_block(
+            self._engine(),
+            {
+                "expectedConfigurationKey": _key(ACCOUNT_A),
+                "expectedConfigurationRevision": 3,
+            },
+        )
+        assert result is None
+
+    def test_a_claim_for_another_accounts_contract_is_denied(self):
+        result = self._manager()._manual_trade_configuration_block(
+            self._engine(),
+            {
+                "expectedConfigurationKey": _key(ACCOUNT_B),
+                "expectedConfigurationRevision": 3,
+            },
+        )
+        assert result is not None
+        assert result["reason"] == "CONFIGURATION_CONTEXT_MISMATCH"
+        assert result["currentConfigurationKey"] == _key(ACCOUNT_A)

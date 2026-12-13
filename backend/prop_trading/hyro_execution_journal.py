@@ -245,6 +245,18 @@ class HyroExecutionJournal:
                 handle.write("\n")
                 handle.flush()
                 os.fsync(handle.fileno())
+            # This marker is the only duplicate-submission barrier across a
+            # crash, and a file fsync does not portably promise that the new
+            # directory entry survives.  Flush the parent like ``_write`` does.
+            try:
+                dir_fd = os.open(path.parent, os.O_RDONLY)
+            except OSError:
+                dir_fd = None
+            if dir_fd is not None:
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
         finally:
             os.umask(old_umask)
 

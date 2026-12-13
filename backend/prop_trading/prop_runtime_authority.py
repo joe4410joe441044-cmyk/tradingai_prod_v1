@@ -118,23 +118,54 @@ def build_configuration_authority_provider(
     *,
     configuration_store: Any,
     application_store: Any,
+    execution_binding_store: Any = None,
 ) -> Callable[..., dict[str, Any] | None]:
     """Build the provider the BotManager expects.
 
-    Called with no argument it answers for the whole store (still requiring a
-    single governing configuration).  Called with an account id it answers for
-    that account only, so an operator can switch the runtime account while
-    another account keeps its own applied contract.
+    Called with no argument it answers for the **account the runtime is armed
+    to**, read from the durable execution binding.  That is the only source of
+    truth for "which account is this runtime?", so a MANUAL request that claims
+    another account's contract is answered with this account's contract and the
+    claim fails to match — the gate keeps proving "the contract I was built
+    against is the one in force", which it would stop doing if it trusted the
+    account named by the request.
+
+    Called with an account id it answers for that account only (the START path
+    passes the account it is arming).  Without a readable execution binding the
+    unscoped question is answered, which still requires a single governing
+    configuration across the whole store.
 
     Returns ``None`` (never a guess) when the durable stores are unavailable,
     unreadable, or hold zero/multiple governing configurations for the question
     asked.
     """
 
+    def _armed_account() -> object:
+        """The bound account, or ``None`` when there is no honest answer."""
+
+        if execution_binding_store is None:
+            return None
+        snapshot = execution_binding_store.read()
+        if not getattr(snapshot, "bound", False):
+            return None
+        binding = getattr(snapshot, "binding", None)
+        account = getattr(binding, "account_id", None)
+        if not isinstance(account, str) or not account.strip():
+            return None
+        return account.strip()
+
     def provider(account_id: object = None) -> dict[str, Any] | None:
         if configuration_store is None or application_store is None:
             return None
         try:
+            scope = account_id
+            if scope is None and execution_binding_store is not None:
+                # A wired binding store is authoritative: no bound account
+                # means there is no honest answer about "the runtime", so the
+                # gate must not fall back to some other account's contract.
+                scope = _armed_account()
+                if scope is None:
+                    return None
             snapshot = configuration_store.load()
             configurations = getattr(snapshot, "configurations", None)
             if not isinstance(configurations, Mapping):
@@ -146,7 +177,7 @@ def build_configuration_authority_provider(
                 except Exception:
                     return None
             return resolve_governing_configuration(
-                configurations, applied, account_id
+                configurations, applied, scope
             )
         except Exception:
             return None

@@ -994,10 +994,14 @@ class HyroAutomationService:
             return result
 
     def submit_strategy_order(self, intent: HyroStrategyOrder):
-        """Internal BOT/MANUAL-common ingress; never exposed to the browser.
+        """Internal ingress; never exposed to the browser.  **Refuses to send.**
 
-        Enforces the same fail-closed protection gate as the shared-contract
-        adapter so no internal entry can bypass the HIGH-1/HIGH-3 barrier.
+        Enforces the same fail-closed protection and authority gates as the
+        shared-contract adapter, then refuses: it has no durable pre-send
+        marker of its own, so a send from here would be an unrecorded route to
+        the transport (audit F3).  Callers must use
+        ``build_execution_adapter().submit_order`` / ``submit_entry``, which own
+        the journal marker and the duplicate-submission blocker.
         """
 
         from backend.prop_trading.hyro_strategy_order_bridge import (
@@ -1030,7 +1034,18 @@ class HyroAutomationService:
                     safe_code=block,
                     observed_at=datetime.now(timezone.utc),
                 )
-            return self._adapter.submit_strategy_order(intent)
+            # AUDIT F3: a send from this ingress would carry no durable
+            # pre-send marker (the marker and the duplicate-submission blocker
+            # belong to ``HyroExecutionAdapter``).  It has no caller today, and
+            # leaving it able to send would keep a second, unrecorded route to
+            # the transport alive.  It refuses until it is wired through the
+            # journal exactly like ``submit_entry``.
+            return HyroOrderResult(
+                client_order_id=intent.client_order_id,
+                state=HyroOrderState.REJECTED,
+                safe_code="HYRO_STRATEGY_ORDER_JOURNAL_REQUIRED",
+                observed_at=datetime.now(timezone.utc),
+            )
 
     def build_execution_adapter(self, identity: AccountIdentity):
         """Build the shared-contract adapter for one explicit Hyro account."""

@@ -53,7 +53,6 @@ import traceback
 import math
 import errno
 import os
-import re
 import stat
 import threading
 import time
@@ -145,12 +144,6 @@ CONTROL_AUTHORITY_VALUES = (
     CONTROL_AUTHORITY_MANUAL,
 )
 CONTROL_AUTHORITY_OWNER = "BOT_MANAGER_BACKEND"
-
-# The exact shape a registry-issued PROP account id has.  A configuration key
-# ends with it, so a request that names one can be answered for that account
-# alone; anything else is asked the global question and still fails closed on
-# ambiguity.
-_BOUND_ACCOUNT_ID = re.compile(r"\Aacc_[0-9a-f]{32}\Z")
 
 # =========================
 # MANUAL PAPER TRADING
@@ -3777,7 +3770,10 @@ class BotManager:
 
         ``provider`` is a zero-argument callable returning either
         ``{"key": str, "revision": int}`` for the configuration the runtime is
-        bound to, or ``None`` when no configuration is bound.  The manager
+        bound to, or ``None`` when no configuration is bound.  The provider is
+        wired so that "the runtime" means the account the durable execution
+        binding names; the request's own account claim is never used to pick
+        which contract to compare against.  The manager
         never invents a revision: without a provider a Hyro-routed MANUAL entry
         is denied rather than executed against an unknown configuration.
         """
@@ -3803,39 +3799,24 @@ class BotManager:
                 "CONFIGURATION_CONTEXT_UNAVAILABLE",
                 request_id=request.get("requestId"),
             )
-        expected_key = request.get("expectedConfigurationKey")
-        # The contract this request claims must be the governing contract of the
-        # account it names.  Asking the provider for that account keeps another
-        # account's applied contract from making this request unanswerable
-        # (operator switching the runtime account), while a request that names no
-        # recognisable account is still asked the global question and therefore
-        # still fails closed on ambiguity.
-        claimed_account = (
-            expected_key.rsplit("|", 1)[-1].strip()
-            if isinstance(expected_key, str) and "|" in expected_key
-            else None
-        )
-        if claimed_account is not None and _BOUND_ACCOUNT_ID.match(claimed_account):
-            try:
-                current = provider(claimed_account)
-            except Exception:
-                return self._manual_trade_deny(
-                    "CONFIGURATION_CONTEXT_UNAVAILABLE",
-                    request_id=request.get("requestId"),
-                )
-        else:
-            try:
-                current = provider()
-            except Exception:
-                return self._manual_trade_deny(
-                    "CONFIGURATION_CONTEXT_UNAVAILABLE",
-                    request_id=request.get("requestId"),
-                )
+        # The provider answers for the account this runtime is armed to, so the
+        # comparison below proves the contract the operator was built against is
+        # still the one in force.  It is deliberately NOT asked about the account
+        # the request names: a request claiming another account's contract must
+        # fail to match, not be validated against that other account.
+        try:
+            current = provider()
+        except Exception:
+            return self._manual_trade_deny(
+                "CONFIGURATION_CONTEXT_UNAVAILABLE",
+                request_id=request.get("requestId"),
+            )
         if not isinstance(current, dict):
             return self._manual_trade_deny(
                 "CONFIGURATION_CONTEXT_UNAVAILABLE",
                 request_id=request.get("requestId"),
             )
+        expected_key = request.get("expectedConfigurationKey")
         expected_revision = request.get("expectedConfigurationRevision")
         if (
             not isinstance(expected_key, str)

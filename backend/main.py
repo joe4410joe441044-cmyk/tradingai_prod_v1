@@ -949,11 +949,19 @@ def wire_prop_configuration_authority(target_app) -> str:
         from backend.prop_trading.prop_runtime_authority import (
             build_configuration_authority_provider as _build_config_authority,
         )
+        from backend.prop_trading.execution_account_binding import (
+            resolve_store as _resolve_binding_store,
+        )
 
         _get_bot_manager().set_configuration_authority_provider(
             _build_config_authority(
                 configuration_store=_PropConfigurationStore(),
                 application_store=_resolve_application_store(),
+                # The armed account is the only source of truth for "which
+                # account is this runtime?", so the MANUAL gate compares the
+                # request's contract against *that* account's contract instead
+                # of trusting the account the request names.
+                execution_binding_store=_resolve_binding_store(),
             )
         )
     except Exception as _wiring_error:
