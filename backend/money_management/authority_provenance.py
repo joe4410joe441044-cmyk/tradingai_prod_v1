@@ -64,6 +64,167 @@ class SmallAccountState(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class RuntimeEvaluationState(str, Enum):
+    """Whether the runtime actually evaluated Money Management right now.
+
+    The distinction matters for the operator: an authority that has not been
+    evaluated yet (bot stopped, view with no runtime, disabled MM) is not the
+    same condition as a runtime that failed to produce a usable evaluation.
+    Both are reported as unavailable, but never with the same reason.
+    """
+
+    EVALUATED = "EVALUATED"
+    NOT_EVALUATED = "NOT_EVALUATED"
+    FAULT = "FAULT"
+
+
+# Safe reasons that mean the runtime tried and failed, never "not yet".
+_FAULT_SAFE_REASONS = frozenset(
+    (
+        "AUTHORITATIVE_EVALUATION_FAILED",
+        "AUTHORITATIVE_METRICS_INCOMPLETE",
+        "CASH_FLOW_AUTHORITY_UNAVAILABLE",
+        "INTERNAL_STATE_UNAVAILABLE",
+        "LIVE_MM_EQUITY_NOT_RECONCILED",
+    )
+)
+
+# Safe reasons that mean "there is nothing to evaluate yet".
+# ``AUTHORITATIVE_EVALUATION_NOT_ESTABLISHED`` belongs here: the hook has not
+# produced its first dispatch yet, which is the normal state right after START
+# and must never be reported as a Money Management fault.
+_NOT_EVALUATED_SAFE_REASONS = frozenset(
+    (
+        "AUTHORITATIVE_EVALUATION_NOT_ESTABLISHED",
+        "MONEY_MANAGEMENT_DISABLED",
+        "MONEY_MANAGEMENT_NOT_REGISTERED",
+        "MONEY_MANAGEMENT_UNAVAILABLE",
+        "RUNTIME_MODE_AUTHORITY_UNAVAILABLE",
+    )
+)
+
+# Metrics the runtime never captured: nothing has been evaluated yet.
+_NOT_EVALUATED_METRICS_STATUSES = frozenset(("UNAVAILABLE",))
+
+
+def classify_runtime_evaluation(
+    *,
+    enabled: bool,
+    lifecycle_running: bool,
+    runtime_available: bool,
+    bot_session_running: Optional[bool] = None,
+    metrics_status: Optional[str] = None,
+    projection_status: Optional[str] = None,
+    recovery_required: bool = False,
+    execution_entry_allowed: Optional[bool] = None,
+    block_reasons: Iterable[str] = (),
+    safe_reason: Optional[str] = None,
+    active_rule_count: int = 0,
+    saved_explicit: Optional[bool] = None,
+) -> dict:
+    """Separate "not evaluated yet" from "runtime fault".
+
+    ``NOT_EVALUATED`` is a state, not an error: the operator needs to know that
+    Money Management has not run, so an unavailable authority must not be read
+    as a Money Management block. ``FAULT`` means the runtime was expected to
+    evaluate and failed, so the fail-closed authority stays in place.
+    """
+
+    reason = None
+    if not enabled:
+        state = RuntimeEvaluationState.NOT_EVALUATED
+        reason = "MONEY_MANAGEMENT_DISABLED"
+    elif not lifecycle_running:
+        state = RuntimeEvaluationState.NOT_EVALUATED
+        reason = "MONEY_MANAGEMENT_NOT_RUNNING"
+    elif recovery_required:
+        # A required recovery outlives a stopped session: it must stay visible.
+        state = RuntimeEvaluationState.FAULT
+        reason = "RECOVERY_REQUIRED"
+    elif safe_reason in _FAULT_SAFE_REASONS:
+        state = RuntimeEvaluationState.FAULT
+        reason = safe_reason
+    elif bot_session_running is False:
+        # The MM runtime is up but no trading session is feeding it: the last
+        # evaluation ages out, which is not a fault.
+        state = RuntimeEvaluationState.NOT_EVALUATED
+        reason = "BOT_SESSION_STOPPED"
+    elif runtime_available:
+        state = RuntimeEvaluationState.EVALUATED
+    elif safe_reason in _NOT_EVALUATED_SAFE_REASONS:
+        state = RuntimeEvaluationState.NOT_EVALUATED
+        reason = safe_reason
+    elif metrics_status is not None and metrics_status != "AVAILABLE":
+        if metrics_status in _NOT_EVALUATED_METRICS_STATUSES:
+            state = RuntimeEvaluationState.NOT_EVALUATED
+        else:
+            state = RuntimeEvaluationState.FAULT
+        reason = f"METRICS_{metrics_status}"
+    elif projection_status in (None, "UNKNOWN"):
+        state = RuntimeEvaluationState.NOT_EVALUATED
+        reason = "FIRST_CYCLE_NOT_EVALUATED"
+    else:
+        # Fresh metrics and a resolved projection exist, but the composite
+        # availability flag is still false: the runtime answered, yet the
+        # authority is not usable.
+        state = RuntimeEvaluationState.FAULT
+        reason = "RUNTIME_AUTHORITY_INCOMPLETE"
+
+    if state is RuntimeEvaluationState.EVALUATED:
+        if execution_entry_allowed is True:
+            if saved_explicit is False:
+                # A legacy/unknown saved authority is never presented as an
+                # explicit "no rules" decision.
+                reason = "MM_AUTHORITY_NOT_EXPLICIT"
+            elif active_rule_count == 0:
+                reason = "MM_NO_ACTIVE_RULES"
+            else:
+                reason = "MM_ALLOW"
+        elif block_reasons:
+            reason = "MM_BLOCKED"
+        else:
+            reason = "MM_EVALUATED"
+
+    if state is RuntimeEvaluationState.EVALUATED:
+        entry_effect = (
+            "MM_NO_ACTIVE_RULES"
+            if saved_explicit is True and active_rule_count == 0
+            else "MM_EVALUATED"
+        )
+    elif state is RuntimeEvaluationState.NOT_EVALUATED:
+        entry_effect = "NOT_EVALUATED"
+    else:
+        entry_effect = "EVALUATION_FAULT"
+
+    return {
+        "state": state.value,
+        "reason": reason,
+        "activeRuleCount": int(active_rule_count),
+        "savedAuthorityExplicit": saved_explicit,
+        "entryEffect": entry_effect,
+    }
+
+
+def monitoring_runtime_evaluation(snapshot_freshness: Optional[str]) -> dict:
+    """Explain why a durable monitoring view never claims a live authority.
+
+    The monitoring read model has no runtime dependency by design. Reporting a
+    bare ``UNKNOWN`` made an honest "not evaluated here" indistinguishable from
+    a broken runtime, so the reason is now part of the contract.
+    """
+
+    return {
+        "state": RuntimeEvaluationState.NOT_EVALUATED.value,
+        "reason": "MONITORING_VIEW_IS_LAST_KNOWN",
+        "detail": (
+            "Monitoring view is a durable last-known observation. It never "
+            "resolves runtime mode and never grants execution authority."
+        ),
+        "liveAuthorityEndpoint": "/api/money-management/status",
+        "snapshotFreshness": snapshot_freshness,
+    }
+
+
 _BLOCK_REASON_TO_RULE = {
     "DAILY_LOSS_BLOCK": RULE_DAILY_LOSS,
     "WEEKLY_LOSS_BLOCK": RULE_WEEKLY_LOSS,
@@ -434,10 +595,13 @@ def classify_small_account(
 __all__ = [
     "PROVENANCE_SCHEMA_VERSION",
     "RuleRuntimeState",
+    "RuntimeEvaluationState",
     "SmallAccountState",
     "build_authority_provenance",
+    "classify_runtime_evaluation",
     "classify_small_account",
     "evaluated_and_blocked_rules",
+    "monitoring_runtime_evaluation",
     "rule_runtime_application_states",
     "saved_authority_state",
     "saved_rule_states",

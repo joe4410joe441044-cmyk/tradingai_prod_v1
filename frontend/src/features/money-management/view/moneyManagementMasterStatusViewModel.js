@@ -299,10 +299,31 @@ function warningStatus({ runtimeConnected, status }) {
   return "NONE";
 }
 
-function runtimeStateLabel({ runtimeConnected, provenance }) {
-  if (!runtimeConnected) return "UNKNOWN / NOT_CONNECTED";
-  if (provenance?.effectiveGlobalEnabled === true) return "ACTIVE";
+function runtimeStateLabel({ runtimeConnected, provenance, status }) {
+  if (!runtimeConnected) {
+    // A client-side failure (slow request, background tab) is not the same
+    // condition as a runtime that is not connected. Never collapse both into
+    // one "UNKNOWN / NOT_CONNECTED".
+    const clientReason = status?.clientSafeReason;
+    if (clientReason) return `UNAVAILABLE / ${clientReason}`;
+    const evaluation = status?.runtimeEvaluation;
+    if (evaluation?.state === "FAULT") {
+      return `FAULT / ${evaluation.reason ?? "EVALUATION_FAULT"}`;
+    }
+    if (evaluation?.state === "NOT_EVALUATED") {
+      return `NOT EVALUATED / ${evaluation.reason ?? "NOT_EVALUATED"}`;
+    }
+    return "UNKNOWN / NOT_CONNECTED";
+  }
   if (provenance?.effectiveGlobalEnabled === false) return "DISABLED";
+  if (provenance?.effectiveGlobalEnabled === true) {
+    const rules = provenance?.effectiveRules;
+    if (Array.isArray(rules) && rules.length === 0) {
+      // Global ON with every individual rule OFF applies no MM restriction.
+      return "ENABLED / NO ACTIVE RULES";
+    }
+    return "ACTIVE";
+  }
   return "UNKNOWN";
 }
 
@@ -536,9 +557,9 @@ export function createMoneyManagementMasterStatusViewModel({
     masterControl: savedGlobal.value,
     configurationStatus,
     savedAuthority: savedGlobal.savedState,
-    effectiveAuthority: runtimeStateLabel({ runtimeConnected, provenance }),
+    effectiveAuthority: runtimeStateLabel({ runtimeConnected, provenance, status }),
     executionAuthority: provenance?.executionAuthority ?? "UNKNOWN",
-    runtimeStatus: runtimeStateLabel({ runtimeConnected, provenance }),
+    runtimeStatus: runtimeStateLabel({ runtimeConnected, provenance, status }),
     configuredRules: Object.freeze(configuredRules),
     effectiveRules: Object.freeze(effectiveRules),
     capitalStatus,
@@ -559,7 +580,7 @@ export function createMoneyManagementMasterStatusViewModel({
     lastSaved,
     lastSavedTime: timeOrNull(lastSaved),
     runtimeConnected,
-    runtimeState: runtimeStateLabel({ runtimeConnected, provenance }),
+    runtimeState: runtimeStateLabel({ runtimeConnected, provenance, status }),
     runtimeAvailable: provenance?.runtimeAvailable === true,
     executionRevision: provenance?.executionRevision ?? null,
     mmBlockStatus: blockStatus({ runtimeConnected, status }),

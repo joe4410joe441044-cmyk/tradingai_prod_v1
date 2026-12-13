@@ -103,7 +103,9 @@ from .authority import (
 )
 from .authority_provenance import (
     build_authority_provenance,
+    classify_runtime_evaluation,
     classify_small_account,
+    monitoring_runtime_evaluation,
     unused_field_classification,
 )
 from .authority_resolver import get_runtime_authority_evidence
@@ -393,6 +395,7 @@ class MoneyManagementStatusResponse:
     mode: Optional[str] = None
     provenance: object = None
     small_account_authority: object = None
+    runtime_evaluation: object = None
 
     def to_dict(self):
         return {
@@ -428,6 +431,7 @@ class MoneyManagementStatusResponse:
             "baselineComplete": self.baseline_complete,
             "provenance": self.provenance,
             "smallAccountAuthority": self.small_account_authority,
+            "runtimeEvaluation": self.runtime_evaluation,
         }
 
 
@@ -789,10 +793,17 @@ class MoneyManagementHttpBoundary:
             authority
         )
         payload["runtimeEffective"] = "UNKNOWN"
+        effective_rules = list(authority.effective_rules())
+        payload["effectiveRuleCount"] = len(effective_rules)
         if authority.is_explicitly_disabled:
             payload["entryEffect"] = "MM_DISABLED"
         elif authority.needs_reconfirmation:
             payload["entryEffect"] = "AUTHORITY_UNKNOWN"
+        elif not effective_rules:
+            # Global ON with every individual rule OFF is a saved decision, not
+            # an unknown state: there is no Money Management restriction to
+            # apply, so the label must never imply a pending MM block.
+            payload["entryEffect"] = "MM_NO_ACTIVE_RULES"
         else:
             payload["entryEffect"] = "MM_EVALUATED"
         return payload
@@ -942,6 +953,11 @@ class MoneyManagementHttpBoundary:
             "LAST_KNOWN" if response.get("snapshot") else "UNAVAILABLE"
         )
         response["currentMMBlock"] = "UNKNOWN"
+        # Same honest contract with an explicit reason: the durable view is
+        # never a live evaluation, and that must not read as a runtime fault.
+        response["runtimeEvaluation"] = monitoring_runtime_evaluation(
+            response.get("freshness")
+        )
         return response
 
     @property
@@ -2024,6 +2040,40 @@ class MoneyManagementHttpBoundary:
             configured_symbol=configured_symbol,
             last_sizing=last_sizing,
         )
+        runtime_evaluation = classify_runtime_evaluation(
+            enabled=bool(enabled),
+            lifecycle_running=bool(lifecycle_running),
+            # ``available`` is the composite "authority established" flag: fresh
+            # metrics, a resolved projection and matching revisions. The looser
+            # ``runtime_available`` only means the runtime is wired up, which is
+            # already true before the first cycle has ever been evaluated.
+            runtime_available=bool(available),
+            bot_session_running=bot_session_running,
+            metrics_status=(
+                metrics_result.status.value
+                if isinstance(metrics_result, LossRuntimeMetricsReadResult)
+                else None
+            ),
+            projection_status=(
+                projection.entry_permission.value
+                if projection is not None
+                else None
+            ),
+            recovery_required=bool(
+                recovery_required
+                or (
+                    isinstance(safe_reason, str)
+                    and safe_reason == "RECOVERY_REQUIRED"
+                )
+            ),
+            execution_entry_allowed=bool(execution_allowed),
+            block_reasons=tuple(blocks),
+            safe_reason=safe_reason,
+            active_rule_count=len(
+                list((provenance or {}).get("effectiveRules") or ())
+            ),
+            saved_explicit=(provenance or {}).get("savedExplicit"),
+        )
         return MoneyManagementStatusResponse(
             available,
             enabled,
@@ -2074,6 +2124,7 @@ class MoneyManagementHttpBoundary:
             mode=actual_runtime_mode.value if actual_runtime_mode is not None else None,
             provenance=provenance,
             small_account_authority=small_account_authority,
+            runtime_evaluation=runtime_evaluation,
         )
 
     def preview_execution_entry(self):

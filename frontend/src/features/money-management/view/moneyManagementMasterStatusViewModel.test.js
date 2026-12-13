@@ -473,3 +473,101 @@ test("account context is explicit and never inferred from NORMAL configuration",
   assert.equal(vm.effectiveAuthority, "UNKNOWN / NOT_CONNECTED");
   assert.equal(vm.executionAuthority, "UNKNOWN");
 });
+
+test("a client-side failure is never collapsed into NOT_CONNECTED", () => {
+  const vm = createMoneyManagementMasterStatusViewModel({
+    accountContext: "NORMAL_TRADING",
+    configuration: configuration({ enabled: true }),
+    status: status({
+      available: false,
+      clientSafeReason: "CLIENT_STALE",
+      provenance: {
+        savedRevision: 24,
+        savedGlobalEnabled: true,
+        savedAuthorityState: "EXPLICIT_ON",
+        savedExplicit: true,
+        runtimeAvailable: true,
+        effectiveGlobalEnabled: true,
+        effectiveRevision: 24,
+        effectiveRules: [],
+        effectiveRuleStates: {},
+        executionAuthority: "KNOWN",
+      },
+    }),
+    displayState: "READY",
+  });
+  assert.equal(vm.effectiveAuthority, "UNAVAILABLE / CLIENT_STALE");
+  assert.equal(vm.runtimeStatus, "UNAVAILABLE / CLIENT_STALE");
+});
+
+test("an evaluated runtime distinguishes FAULT from NOT_EVALUATED", () => {
+  const fault = createMoneyManagementMasterStatusViewModel({
+    accountContext: "NORMAL_TRADING",
+    configuration: configuration({ enabled: true }),
+    status: status({
+      available: false,
+      runtimeEvaluation: { state: "FAULT", reason: "METRICS_STALE" },
+      provenance: { runtimeAvailable: false, effectiveGlobalEnabled: null },
+    }),
+    displayState: "READY",
+  });
+  assert.equal(fault.effectiveAuthority, "FAULT / METRICS_STALE");
+
+  const notEvaluated = createMoneyManagementMasterStatusViewModel({
+    accountContext: "NORMAL_TRADING",
+    configuration: configuration({ enabled: true }),
+    status: status({
+      available: false,
+      runtimeEvaluation: { state: "NOT_EVALUATED", reason: "MONEY_MANAGEMENT_NOT_RUNNING" },
+      provenance: { runtimeAvailable: false, effectiveGlobalEnabled: null },
+    }),
+    displayState: "READY",
+  });
+  assert.equal(notEvaluated.effectiveAuthority, "NOT EVALUATED / MONEY_MANAGEMENT_NOT_RUNNING");
+});
+
+test("global ON with every individual rule OFF reads as no active restriction", () => {
+  const vm = createMoneyManagementMasterStatusViewModel({
+    accountContext: "NORMAL_TRADING",
+    configuration: configuration({ enabled: true }),
+    status: status({
+      provenance: {
+        savedRevision: 24,
+        savedGlobalEnabled: true,
+        savedAuthorityState: "EXPLICIT_ON",
+        savedExplicit: true,
+        runtimeAvailable: true,
+        effectiveGlobalEnabled: true,
+        effectiveRevision: 24,
+        effectiveRules: [],
+        effectiveRuleStates: {},
+        executionAuthority: "KNOWN",
+      },
+    }),
+    displayState: "READY",
+  });
+  assert.equal(vm.effectiveAuthority, "ENABLED / NO ACTIVE RULES");
+});
+
+test("global ON with an effective rule still reads as ACTIVE", () => {
+  const vm = createMoneyManagementMasterStatusViewModel({
+    accountContext: "NORMAL_TRADING",
+    configuration: configuration({ enabled: true }),
+    status: status({
+      provenance: {
+        savedRevision: 24,
+        savedGlobalEnabled: true,
+        savedAuthorityState: "EXPLICIT_ON",
+        savedExplicit: true,
+        runtimeAvailable: true,
+        effectiveGlobalEnabled: true,
+        effectiveRevision: 24,
+        effectiveRules: ["dailyLoss"],
+        effectiveRuleStates: { dailyLoss: "EFFECTIVE" },
+        executionAuthority: "KNOWN",
+      },
+    }),
+    displayState: "READY",
+  });
+  assert.equal(vm.effectiveAuthority, "ACTIVE");
+});

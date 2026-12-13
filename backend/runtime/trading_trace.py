@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 from threading import RLock
 from typing import Any, Iterable, Mapping, Optional
 from uuid import uuid4
@@ -371,12 +372,146 @@ def classify_trace(events: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 class TradingTraceStore:
-    def __init__(self, jsonl_path: Optional[Path] = None, max_events: int = 10000):
+    def __init__(
+        self,
+        jsonl_path: Optional[Path] = None,
+        max_events: int = 10000,
+        *,
+        max_bytes: int = 0,
+        backup_count: int = 0,
+        retention_days: int = 0,
+        hold_sample_seconds: float = 0.0,
+    ):
         self._events: list[dict[str, Any]] = []
         self._lock = RLock()
         self.jsonl_path = Path(jsonl_path) if jsonl_path else None
         self.max_events = max_events
         self.persistence_errors = 0
+        # A diagnostic stream must never be able to fill the volume. A cap of
+        # 0 keeps the historical unbounded behaviour for callers that manage
+        # their own file lifecycle (tests, ad-hoc stores).
+        self.max_bytes = int(max_bytes) if int(max_bytes) > 0 else 0
+        self.backup_count = max(0, int(backup_count))
+        self.retention_days = max(0, int(retention_days))
+        self.hold_sample_seconds = max(0.0, float(hold_sample_seconds))
+        self.rotations = 0
+        self.bytes_written = 0
+        self._last_hold_at: dict[tuple, float] = {}
+        self._durable = self.jsonl_path is not None
+        if self._durable:
+            self._prune_expired()
+            self.bytes_written = self._current_size()
+
+    def _current_size(self) -> int:
+        if self.jsonl_path is None:
+            return 0
+        try:
+            return int(self.jsonl_path.stat().st_size)
+        except OSError:
+            return 0
+
+    def _prune_expired(self) -> None:
+        """Drop rotated files older than the retention window (mtime based)."""
+
+        if self.retention_days <= 0 or self.jsonl_path is None:
+            return
+        cutoff = time.time() - self.retention_days * 86400
+        for candidate in self._rotation_candidates():
+            try:
+                if candidate.stat().st_mtime < cutoff:
+                    candidate.unlink()
+            except OSError:
+                continue
+
+    def _rotation_candidates(self):
+        if self.jsonl_path is None:
+            return []
+        directory = self.jsonl_path.parent
+        name = self.jsonl_path.name
+        pattern = re.compile(
+            r"^" + re.escape(name) + r"\.(\d+)$"
+        )
+        try:
+            entries = list(directory.iterdir())
+        except OSError:
+            return []
+        found = []
+        for entry in entries:
+            match = pattern.match(entry.name)
+            if match:
+                found.append(entry)
+        return found
+
+    def _rotate(self) -> None:
+        path = self.jsonl_path
+        if path is None:
+            return
+        if self.backup_count <= 0:
+            # No backup budget configured: the cap is enforced by starting a
+            # fresh stream. The previous content is never silently kept.
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            self.bytes_written = 0
+            self.rotations += 1
+            return
+        oldest = Path(f"{path}.{self.backup_count}")
+        try:
+            if oldest.exists():
+                oldest.unlink()
+        except OSError:
+            pass
+        for index in range(self.backup_count - 1, 0, -1):
+            source = Path(f"{path}.{index}")
+            target = Path(f"{path}.{index + 1}")
+            if source.exists():
+                try:
+                    source.replace(target)
+                except OSError:
+                    continue
+        try:
+            path.replace(Path(f"{path}.1"))
+        except OSError:
+            pass
+        self.bytes_written = 0
+        self.rotations += 1
+        self._prune_expired()
+
+    def _hold_sampled_out(self, payload: Mapping[str, Any]) -> bool:
+        """Bound the volume of "nothing happened" decision cycles.
+
+        A suppressed decision is the dominant trace volume in normal operation
+        and carries no trade evidence. ``hold_sample_seconds`` keeps a periodic
+        sample so the reason is still observable while the file stays small.
+        """
+
+        if self.hold_sample_seconds <= 0:
+            return False
+        status = str(payload.get("status") or "").upper()
+        stage = str(payload.get("stage") or "").upper()
+        if status not in {"HOLD", "SUPPRESSED", "SKIPPED"}:
+            return False
+        key = (stage, status)
+        now = time.time()
+        previous = self._last_hold_at.get(key)
+        if previous is not None and now - previous < self.hold_sample_seconds:
+            return True
+        self._last_hold_at[key] = now
+        return False
+
+    def _write_durable(self, encoded: str) -> None:
+        path = self.jsonl_path
+        if path is None:
+            return
+        size = len(encoded.encode("utf-8")) + 1
+        if self.max_bytes and self.bytes_written + size > self.max_bytes:
+            self._rotate()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(encoded + "\n")
+        self.bytes_written += size
+
 
     def _attach_entry_parameter_linkage(self, payload: dict) -> dict:
         """Attach ENTRY parameter linkage to a completed trade event.
@@ -412,17 +547,35 @@ class TradingTraceStore:
                 payload = self._attach_entry_parameter_linkage(payload)
             except Exception:
                 pass
+        if self._hold_sampled_out(payload):
+            return
         with self._lock:
             self._events.append(payload)
             if len(self._events) > self.max_events:
                 self._events = self._events[-self.max_events:]
         if self.jsonl_path:
             try:
-                self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
-                with self.jsonl_path.open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
+                encoded = json.dumps(
+                    payload, sort_keys=True, separators=(",", ":")
+                )
+                self._write_durable(encoded)
             except (OSError, TypeError, ValueError):
                 self.persistence_errors += 1
+
+    def durability_state(self) -> dict[str, Any]:
+        """Report the effective retention policy for this stream."""
+
+        return {
+            "durable": bool(self._durable),
+            "path": str(self.jsonl_path) if self.jsonl_path else None,
+            "maxBytes": self.max_bytes,
+            "backupCount": self.backup_count,
+            "retentionDays": self.retention_days,
+            "holdSampleSeconds": self.hold_sample_seconds,
+            "bytesWritten": self.bytes_written,
+            "rotations": self.rotations,
+            "persistenceErrors": self.persistence_errors,
+        }
 
     def events(self, trace_id: str) -> list[dict[str, Any]]:
         with self._lock:
@@ -529,9 +682,123 @@ class TradingTraceStore:
         }
 
 
-trace_store = TradingTraceStore(Path(os.environ.get(
-    "TRADING_E2E_TRACE_PATH", "logs/runtime/trading_e2e_trace.jsonl"
-)))
+_TRUTHY = frozenset(("1", "true", "yes", "on", "enabled"))
+_FALSY = frozenset(("0", "false", "no", "off", "disabled", "none"))
+
+
+def _env_flag(raw: Optional[str]) -> Optional[bool]:
+    value = str(raw or "").strip().lower()
+    if value in _TRUTHY:
+        return True
+    if value in _FALSY:
+        return False
+    return None
+
+
+def _env_int(raw: Optional[str], default: int) -> int:
+    try:
+        parsed = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed >= 0 else default
+
+
+def _env_float(raw: Optional[str], default: float) -> float:
+    try:
+        parsed = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed >= 0 else default
+
+
+DEFAULT_TRACE_MAX_BYTES = 64 * 1024 * 1024
+DEFAULT_TRACE_BACKUPS = 2
+DEFAULT_TRACE_RETENTION_DAYS = 7
+
+
+@dataclass(frozen=True)
+class TraceDurabilityConfig:
+    """Explicit opt-in policy for the durable E2E trace stream."""
+
+    enabled: bool
+    path: Optional[Path]
+    max_bytes: int
+    backup_count: int
+    retention_days: int
+    hold_sample_seconds: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "path": str(self.path) if self.path else None,
+            "maxBytes": self.max_bytes,
+            "backupCount": self.backup_count,
+            "retentionDays": self.retention_days,
+            "holdSampleSeconds": self.hold_sample_seconds,
+        }
+
+
+def trace_durability_config(environ: Optional[Mapping[str, str]] = None) -> TraceDurabilityConfig:
+    """Resolve the durable trace policy from the environment.
+
+    Durable E2E tracing is OFF unless explicitly requested, either by setting
+    ``TRADING_E2E_TRACE_PATH`` (historical opt-in) or
+    ``TRADING_E2E_TRACE_ENABLED=true``. The old default path made tracing
+    permanent, which is how an unbounded 183 GB diagnostic file accumulated in
+    normal operation.
+    """
+
+    env = os.environ if environ is None else environ
+    explicit = _env_flag(env.get("TRADING_E2E_TRACE_ENABLED"))
+    raw_path = str(env.get("TRADING_E2E_TRACE_PATH") or "").strip()
+    enabled = explicit is True or (explicit is None and bool(raw_path))
+    if explicit is False:
+        enabled = False
+    if raw_path and raw_path.lower() in _FALSY:
+        enabled = False
+    path = None
+    if enabled:
+        path = (
+            Path(raw_path)
+            if raw_path and raw_path.lower() not in _FALSY
+            else Path("logs/runtime/trading_e2e_trace.jsonl")
+        )
+    return TraceDurabilityConfig(
+        enabled=enabled,
+        path=path,
+        max_bytes=_env_int(
+            env.get("TRADING_E2E_TRACE_MAX_BYTES"), DEFAULT_TRACE_MAX_BYTES
+        ),
+        backup_count=_env_int(
+            env.get("TRADING_E2E_TRACE_BACKUPS"), DEFAULT_TRACE_BACKUPS
+        ),
+        retention_days=_env_int(
+            env.get("TRADING_E2E_TRACE_RETENTION_DAYS"),
+            DEFAULT_TRACE_RETENTION_DAYS,
+        ),
+        hold_sample_seconds=_env_float(
+            env.get("TRADING_E2E_TRACE_HOLD_SAMPLE_SECONDS"), 0.0
+        ),
+    )
+
+
+TRACE_DURABILITY = trace_durability_config()
+
+trace_store = TradingTraceStore(
+    TRACE_DURABILITY.path,
+    max_bytes=TRACE_DURABILITY.max_bytes,
+    backup_count=TRACE_DURABILITY.backup_count,
+    retention_days=TRACE_DURABILITY.retention_days,
+    hold_sample_seconds=TRACE_DURABILITY.hold_sample_seconds,
+)
+
+
+def trace_retention_state() -> dict[str, Any]:
+    """Single read-only view of the effective trace durability policy."""
+
+    state = TRACE_DURABILITY.to_dict()
+    state.update(trace_store.durability_state())
+    return state
 
 
 def safe_record(**kwargs: Any) -> Optional[TraceEvent]:
