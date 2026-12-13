@@ -240,11 +240,19 @@ class HyroExecutionJournal:
                 raise HyroExecutionJournalError(
                     "HYRO_JOURNAL_WRITE_FAILED"
                 ) from None
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, sort_keys=True)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    json.dump(payload, handle, sort_keys=True)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except OSError:
+                # Classify like ``_write``: callers only catch this error type,
+                # and an unclassified OSError would leave the pre-send marker
+                # behind without a safe code reaching the operator.
+                raise HyroExecutionJournalError(
+                    "HYRO_JOURNAL_WRITE_FAILED"
+                ) from None
             # This marker is the only duplicate-submission barrier across a
             # crash, and a file fsync does not portably promise that the new
             # directory entry survives.  Flush the parent like ``_write`` does.
@@ -255,6 +263,10 @@ class HyroExecutionJournal:
             if dir_fd is not None:
                 try:
                     os.fsync(dir_fd)
+                except OSError:
+                    raise HyroExecutionJournalError(
+                        "HYRO_JOURNAL_WRITE_FAILED"
+                    ) from None
                 finally:
                     os.close(dir_fd)
         finally:
