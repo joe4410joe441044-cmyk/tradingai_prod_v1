@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from inspect import Parameter, signature
 from pathlib import Path
 from threading import RLock
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from backend.accounts.models import (
@@ -85,22 +86,55 @@ _CONFIGURATION_BLOCKS = frozenset(
 )
 
 
+def _provider_accepts_scope(provider: Callable[..., Any]) -> bool:
+    """Whether ``provider`` can be asked for one account.
+
+    Decided from the signature, not by catching ``TypeError``: a provider that
+    raises ``TypeError`` internally must surface as ``UNAVAILABLE`` rather than
+    be silently re-asked the global question.
+    """
+
+    try:
+        parameters = signature(provider).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        parameter.kind
+        in (
+            Parameter.POSITIONAL_ONLY,
+            Parameter.POSITIONAL_OR_KEYWORD,
+            Parameter.VAR_POSITIONAL,
+        )
+        for parameter in parameters
+    )
+
+
 def read_configuration_binding(
-    provider: Callable[[], dict[str, Any] | None] | None,
+    provider: Callable[..., dict[str, Any] | None] | None,
+    account_id: object = None,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Resolve the single governing configuration, or say why there is none.
+    """Resolve the governing configuration for one account, or say why none.
 
     Returns ``({"key", "revision"}, "BOUND")`` only for a complete answer.  A
     missing provider is ``NOT_CONFIGURED`` (a composition that never wired the
     authority); a provider that answers ``None``, raises, or returns a malformed
     record is ``UNAVAILABLE``, which is a *blocking* state — never "no
     configuration needed".
+
+    ``account_id`` scopes the question to one formally bound account when the
+    provider can answer per account.  A provider that only accepts no arguments
+    is asked the global question, which keeps every existing wiring and test
+    working unchanged.
     """
 
     if provider is None:
         return None, "NOT_CONFIGURED"
     try:
-        current = provider()
+        current = (
+            provider(account_id)
+            if account_id is not None and _provider_accepts_scope(provider)
+            else provider()
+        )
     except Exception:
         return None, "UNAVAILABLE"
     if not isinstance(current, dict):
@@ -315,21 +349,29 @@ class HyroAutomationService:
         self._bound_configuration = None
         self._configuration_binding = "NOT_CONFIGURED"
 
-    def seek_configuration_binding(self, manager: object | None) -> tuple[
-        dict[str, Any] | None, str, Callable[[], dict[str, Any] | None] | None
+    def seek_configuration_binding(
+        self,
+        manager: object | None,
+        account_id: object = None,
+    ) -> tuple[
+        dict[str, Any] | None, str, Callable[..., dict[str, Any] | None] | None
     ]:
         """Resolve the configuration provider this route must obey.
 
         An explicitly injected provider wins.  Otherwise the manager's own
         provider is used — the same wiring that governs the MANUAL path — so the
         BOT and MANUAL routes are bound to one configuration authority.
+
+        ``account_id`` scopes the lookup to the account being armed.  Another
+        account keeping its own applied contract must not make this account's
+        answer ambiguous.
         """
 
         provider = self._configuration_authority_override
         if provider is None:
             candidate = getattr(manager, "_configuration_authority_provider", None)
             provider = candidate if callable(candidate) else None
-        configuration, status = read_configuration_binding(provider)
+        configuration, status = read_configuration_binding(provider, account_id)
         return configuration, status, provider
 
     def entry_authority_block(self) -> str | None:
@@ -386,7 +428,8 @@ class HyroAutomationService:
                 return "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE"
             bound = self._bound_configuration or {}
             current, status = read_configuration_binding(
-                self._bound_configuration_provider
+                self._bound_configuration_provider,
+                account_id=configuration_key_account(str(bound.get("key") or "")),
             )
             if status != "BOUND" or current is None:
                 return "HYRO_ENTRY_CONFIGURATION_UNAVAILABLE"
@@ -795,7 +838,9 @@ class HyroAutomationService:
                 bound_configuration,
                 configuration_binding,
                 configuration_provider,
-            ) = self.seek_configuration_binding(manager)
+            ) = self.seek_configuration_binding(
+                manager, account_id=identity.account_id.value
+            )
             if configuration_binding != "BOUND" or bound_configuration is None:
                 # FIX-U1: arming requires one applied-and-verified configuration
                 # that names this account.  Every other answer refuses:

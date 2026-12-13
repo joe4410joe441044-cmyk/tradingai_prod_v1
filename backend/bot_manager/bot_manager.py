@@ -53,6 +53,7 @@ import traceback
 import math
 import errno
 import os
+import re
 import stat
 import threading
 import time
@@ -144,6 +145,12 @@ CONTROL_AUTHORITY_VALUES = (
     CONTROL_AUTHORITY_MANUAL,
 )
 CONTROL_AUTHORITY_OWNER = "BOT_MANAGER_BACKEND"
+
+# The exact shape a registry-issued PROP account id has.  A configuration key
+# ends with it, so a request that names one can be answered for that account
+# alone; anything else is asked the global question and still fails closed on
+# ambiguity.
+_BOUND_ACCOUNT_ID = re.compile(r"\Aacc_[0-9a-f]{32}\Z")
 
 # =========================
 # MANUAL PAPER TRADING
@@ -3796,19 +3803,39 @@ class BotManager:
                 "CONFIGURATION_CONTEXT_UNAVAILABLE",
                 request_id=request.get("requestId"),
             )
-        try:
-            current = provider()
-        except Exception:
-            return self._manual_trade_deny(
-                "CONFIGURATION_CONTEXT_UNAVAILABLE",
-                request_id=request.get("requestId"),
-            )
+        expected_key = request.get("expectedConfigurationKey")
+        # The contract this request claims must be the governing contract of the
+        # account it names.  Asking the provider for that account keeps another
+        # account's applied contract from making this request unanswerable
+        # (operator switching the runtime account), while a request that names no
+        # recognisable account is still asked the global question and therefore
+        # still fails closed on ambiguity.
+        claimed_account = (
+            expected_key.rsplit("|", 1)[-1].strip()
+            if isinstance(expected_key, str) and "|" in expected_key
+            else None
+        )
+        if claimed_account is not None and _BOUND_ACCOUNT_ID.match(claimed_account):
+            try:
+                current = provider(claimed_account)
+            except Exception:
+                return self._manual_trade_deny(
+                    "CONFIGURATION_CONTEXT_UNAVAILABLE",
+                    request_id=request.get("requestId"),
+                )
+        else:
+            try:
+                current = provider()
+            except Exception:
+                return self._manual_trade_deny(
+                    "CONFIGURATION_CONTEXT_UNAVAILABLE",
+                    request_id=request.get("requestId"),
+                )
         if not isinstance(current, dict):
             return self._manual_trade_deny(
                 "CONFIGURATION_CONTEXT_UNAVAILABLE",
                 request_id=request.get("requestId"),
             )
-        expected_key = request.get("expectedConfigurationKey")
         expected_revision = request.get("expectedConfigurationRevision")
         if (
             not isinstance(expected_key, str)

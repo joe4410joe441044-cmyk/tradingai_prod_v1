@@ -52,6 +52,7 @@ def _bound_account_segment(key: object) -> str | None:
 def resolve_governing_configuration(
     configurations: Mapping[str, Any] | None,
     applied: Mapping[str, Any] | None,
+    account_id: object = None,
 ) -> dict[str, Any] | None:
     """Return the single governing configuration, or ``None`` when ambiguous.
 
@@ -67,6 +68,13 @@ def resolve_governing_configuration(
     * an applied ``UNLINKED`` draft can never govern a route, and
     * a leftover ``UNLINKED`` record cannot make a correctly bound
       configuration ambiguous by inflating the candidate count.
+
+    When ``account_id`` names one formally bound account, only that account's
+    configurations are eligible.  Several accounts may each keep their own
+    applied contract (a saved one is not an active route), so uniqueness is
+    required *per account*, not across the whole store: an operator switching
+    the runtime account must not be refused because another account still has
+    an applied contract of its own.
     """
 
     if not isinstance(configurations, Mapping) or not isinstance(applied, Mapping):
@@ -96,6 +104,10 @@ def resolve_governing_configuration(
             # names.  A draft, or a pair that disagrees with itself, governs
             # nothing.
             continue
+        if account_id is not None and segment != account_id:
+            # Scoped lookup: another account's contract says nothing about the
+            # account being armed or entered for.
+            continue
         governing.append({"key": key, "revision": revision})
     if len(governing) != 1:
         return None
@@ -106,14 +118,20 @@ def build_configuration_authority_provider(
     *,
     configuration_store: Any,
     application_store: Any,
-) -> Callable[[], dict[str, Any] | None]:
-    """Build the zero-argument provider the BotManager expects.
+) -> Callable[..., dict[str, Any] | None]:
+    """Build the provider the BotManager expects.
+
+    Called with no argument it answers for the whole store (still requiring a
+    single governing configuration).  Called with an account id it answers for
+    that account only, so an operator can switch the runtime account while
+    another account keeps its own applied contract.
 
     Returns ``None`` (never a guess) when the durable stores are unavailable,
-    unreadable, or hold zero/multiple governing configurations.
+    unreadable, or hold zero/multiple governing configurations for the question
+    asked.
     """
 
-    def provider() -> dict[str, Any] | None:
+    def provider(account_id: object = None) -> dict[str, Any] | None:
         if configuration_store is None or application_store is None:
             return None
         try:
@@ -127,7 +145,9 @@ def build_configuration_authority_provider(
                     applied[key] = application_store.get(key)
                 except Exception:
                     return None
-            return resolve_governing_configuration(configurations, applied)
+            return resolve_governing_configuration(
+                configurations, applied, account_id
+            )
         except Exception:
             return None
 
